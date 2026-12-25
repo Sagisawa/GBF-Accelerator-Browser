@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { runExtensionHostInitialization } from '../../src/main/extensionHostStartup'
+import {
+  runExtensionHostInitialization,
+  waitForExtensionStartupBeforeNavigation,
+} from '../../src/main/extensionHostStartup'
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void
@@ -216,5 +219,65 @@ describe('runExtensionHostInitialization', () => {
     await expect(runExtensionHostInitialization({ tasks: [], diagnosticsSink: sink })).resolves
       .toBeUndefined()
     expect(sink).not.toHaveBeenCalled()
+  })
+})
+
+describe('waitForExtensionStartupBeforeNavigation', () => {
+  it('resolves immediately when extension startup already settled before navigation', async () => {
+    const result = await waitForExtensionStartupBeforeNavigation(Promise.resolve(), 0)
+    expect(result).toEqual({ settled: true, timedOut: false, aborted: false })
+  })
+
+  it('waits until extension startup settles before the timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      const ready = createDeferred<void>()
+      const pending = waitForExtensionStartupBeforeNavigation(ready.promise, 2500)
+
+      await vi.advanceTimersByTimeAsync(120)
+      ready.resolve()
+
+      await expect(pending).resolves.toEqual({ settled: true, timedOut: false, aborted: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds navigation delay when extension startup stalls past timeoutMs', async () => {
+    vi.useFakeTimers()
+    try {
+      const stalled = createDeferred<void>()
+      const pending = waitForExtensionStartupBeforeNavigation(stalled.promise, 1500)
+
+      await vi.advanceTimersByTimeAsync(1500)
+      await expect(pending).resolves.toEqual({ settled: false, timedOut: true, aborted: false })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resolves immediately when aborted before or during the gate wait', async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    const stalled = createDeferred<void>()
+    await expect(
+      waitForExtensionStartupBeforeNavigation(stalled.promise, 5000, { signal: preAborted.signal }),
+    ).resolves.toEqual({ settled: false, timedOut: false, aborted: true })
+
+    const liveController = new AbortController()
+    const pending = waitForExtensionStartupBeforeNavigation(stalled.promise, 5000, {
+      signal: liveController.signal,
+    })
+    liveController.abort()
+    await expect(pending).resolves.toEqual({ settled: false, timedOut: false, aborted: true })
+  })
+
+  it('treats a rejected promise defensively as settled without throwing', async () => {
+    const rejected = Promise.reject(new Error('boom'))
+    await expect(waitForExtensionStartupBeforeNavigation(rejected, 1000)).resolves.toEqual({
+      settled: true,
+      timedOut: false,
+      aborted: false,
+    })
   })
 })

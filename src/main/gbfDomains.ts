@@ -111,6 +111,21 @@ export function isGBFGameApiHost(rawHost: string): boolean {
 }
 
 /**
+ * Returns true when `rawUrl` is an HTTP(S) URL targeting a GBF game host where
+ * MV3 game content scripts run.
+ */
+export function isGBFGamePageUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false
+  try {
+    const parsed = new URL(rawUrl)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false
+    return isGBFGameApiHost(parsed.hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Resolves a `window.open(...)` URL initiated from Tarou views when it targets
  * a GBF game host (e.g. `#profile/<id>`). Rewrites the hardcoded
  * `game.granbluefantasy.jp` origin to match the active GBF origin/entry so

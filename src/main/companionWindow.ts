@@ -94,6 +94,7 @@ import {
   isAllowedPopupUrl,
   isExternalBrowsingUrl,
   isGBFGameApiHost,
+  isGBFGamePageUrl,
   shouldIgnoreGameMetricsForUrls,
   shouldOpenPopupUrlInCompanion,
   shouldResetGameMetricsForUrl,
@@ -553,6 +554,30 @@ export class CompanionWindowManager {
       if (entry.win.isDestroyed() || entry.windowKind === 'external') continue
       await this.applyEntryFocusEmulation(entry)
     }
+  }
+
+  private isEntryOnGbfGamePage(entry: CompanionWindowEntry): boolean {
+    if (entry.win.isDestroyed() || entry.windowKind === 'external') return false
+    const wc = entry.gameView.webContents
+    if (wc.isDestroyed()) return false
+    return isGBFGamePageUrl(wc.getURL())
+  }
+
+  hasOpenGbfGameWindow(): boolean {
+    for (const entry of this.windows.values()) {
+      if (this.isEntryOnGbfGamePage(entry)) return true
+    }
+    return false
+  }
+
+  reloadOpenGbfGameWindows(): number {
+    let reloaded = 0
+    for (const entry of this.windows.values()) {
+      if (!this.isEntryOnGbfGamePage(entry)) continue
+      this.reloadEntry(entry)
+      reloaded += 1
+    }
+    return reloaded
   }
 
   syncLanguage(): void {

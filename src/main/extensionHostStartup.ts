@@ -53,3 +53,75 @@ export async function runExtensionHostInitialization(options: {
     })
   })
 }
+
+export const DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS = 2500
+
+export interface ExtensionStartupNavigationGateResult {
+  settled: boolean
+  timedOut: boolean
+  aborted: boolean
+}
+
+/**
+ * Waits up to `timeoutMs` for MV3 extension registration to settle before committing the
+ * initial game navigation so static `content_scripts` are registered in Chromium before the
+ * first GBF document reaches `document_end`.
+ *
+ * The bounded timeout ensures a stalled filesystem or oversized staging copy can never trap
+ * startup on a blank window; callers can inspect `timedOut` to prompt a reload if a host
+ * finishes late.
+ */
+export async function waitForExtensionStartupBeforeNavigation(
+  readyPromise: Promise<unknown>,
+  timeoutMs: number = DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS,
+  options?: { signal?: AbortSignal },
+): Promise<ExtensionStartupNavigationGateResult> {
+  const signal = options?.signal
+  if (signal?.aborted) {
+    return { settled: false, timedOut: false, aborted: true }
+  }
+  const safeTimeoutMs =
+    typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+      ? Math.round(timeoutMs)
+      : 0
+
+  return new Promise<ExtensionStartupNavigationGateResult>((resolve) => {
+    let done = false
+    let timer: NodeJS.Timeout | null = null
+
+    const finish = (result: ExtensionStartupNavigationGateResult): void => {
+      if (done) return
+      done = true
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      signal?.removeEventListener('abort', onAbort)
+      resolve(result)
+    }
+
+    const onAbort = (): void => {
+      finish({ settled: false, timedOut: false, aborted: true })
+    }
+
+    signal?.addEventListener('abort', onAbort, { once: true })
+
+    void readyPromise.then(
+      () => finish({ settled: true, timedOut: false, aborted: false }),
+      () => finish({ settled: true, timedOut: false, aborted: false }),
+    )
+
+    if (safeTimeoutMs === 0) {
+      queueMicrotask(() => {
+        finish({ settled: false, timedOut: true, aborted: false })
+      })
+      return
+    }
+
+    timer = setTimeout(() => {
+      timer = null
+      finish({ settled: false, timedOut: true, aborted: false })
+    }, safeTimeoutMs)
+    timer.unref?.()
+  })
+}

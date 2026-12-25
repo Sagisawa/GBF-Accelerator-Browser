@@ -34,4 +34,17 @@ describe('ProfileRuntime.start dispose guard (source invariant)', () => {
     const nextSideEffect = afterAwait.search(/this\.windowManager\.setOn|this\.createWindows|new BrowserWindow/)
     expect(nextSideEffect).toBeGreaterThan(guardIndex)
   })
+
+  it('configures the game session before starting extension hosts and awaits the pre-navigation gate before initial navigation', () => {
+    const startBlock = src.slice(src.indexOf('async start(): Promise<void> {'))
+    const sessionIndex = startBlock.indexOf('await this.configureSession()')
+    const extInitIndex = startBlock.indexOf('runExtensionHostInitialization(')
+    const gateIndex = startBlock.indexOf('await waitForExtensionStartupBeforeNavigation(')
+    const navIndex = startBlock.indexOf('this.commitStartupNavigation()')
+
+    expect(sessionIndex).toBeGreaterThan(0)
+    expect(extInitIndex).toBeGreaterThan(sessionIndex)
+    expect(gateIndex).toBeGreaterThan(extInitIndex)
+    expect(navIndex).toBeGreaterThan(gateIndex)
+  })
 })

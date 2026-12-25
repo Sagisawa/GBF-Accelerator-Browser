@@ -770,4 +770,58 @@ describe('CompanionWindowManager external multi-tab', () => {
       dockManager.dispose()
     }
   })
+
+  it('detects and reloads only live GBF game companion windows while skipping external and auth windows', () => {
+    const dir = makeTempDir('ext-tabs-gbf-reload-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+    })
+
+    try {
+      expect(mgr.hasOpenGbfGameWindow()).toBe(false)
+      expect(mgr.reloadOpenGbfGameWindows()).toBe(0)
+
+      // External companion window must not count as a GBF game window.
+      mgr.open({ url: 'https://gbf.wiki/Dark_Opus_Weapons' })
+      const externalWc = createdWebContentsViews[0]!.webContents
+      expect(mgr.hasOpenGbfGameWindow()).toBe(false)
+      expect(mgr.reloadOpenGbfGameWindows()).toBe(0)
+
+      // Game companion window on Mobage OAuth must also be skipped.
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })
+      const authGameWc = createdWebContentsViews[1]!.webContents
+      authGameWc.urlOverride = 'https://connect.mobage.jp/login'
+      expect(mgr.hasOpenGbfGameWindow()).toBe(false)
+      expect(mgr.reloadOpenGbfGameWindows()).toBe(0)
+
+      // Live GBF game windows (web + steam) are detected and selectively reloaded.
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const webGbfWc = createdWebContentsViews[2]!.webContents
+      mgr.open({ url: 'https://steam.granbluefantasy.com/#mypage' })
+      const steamGbfWc = createdWebContentsViews[3]!.webContents
+
+      expect(mgr.hasOpenGbfGameWindow()).toBe(true)
+      expect(mgr.reloadOpenGbfGameWindows()).toBe(2)
+      expect(externalWc.reloadCalls).toBe(0)
+      expect(authGameWc.reloadCalls).toBe(0)
+      expect(webGbfWc.reloadCalls).toBe(1)
+      expect(steamGbfWc.reloadCalls).toBe(1)
+
+      // Destroyed GBF game windows are ignored.
+      webGbfWc.close()
+      expect(mgr.reloadOpenGbfGameWindows()).toBe(1)
+      expect(webGbfWc.reloadCalls).toBe(1)
+      expect(steamGbfWc.reloadCalls).toBe(2)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
 })

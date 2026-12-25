@@ -28,7 +28,12 @@ import {
 } from './extensionCapabilityNotice'
 import { ExtensionHostBridge } from './extensionHostBridge'
 import { ExtensionRegistry } from './extensionRegistry'
-import { runExtensionHostInitialization } from './extensionHostStartup'
+import {
+  DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS,
+  runExtensionHostInitialization,
+  waitForExtensionStartupBeforeNavigation,
+} from './extensionHostStartup'
+import { isGBFGamePageUrl } from './gbfDomains'
 import { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import { GameSessionController } from './gameSession'
@@ -57,6 +62,10 @@ import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 import { configureGameSession } from './sessionStartup'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
+
+export const TAROU_RELOAD_NEEDED_TOAST_ID = 'tarou-reload-required'
+export const TAROU_RELOAD_NEEDED_ACTION_ID = 'reload-gbf-for-tarou'
+const TAROU_RELOAD_NEEDED_TOAST_DURATION_MS = 7000
 
 export interface ProfileRuntimeOptions {
   profile: ProfileInfo
@@ -128,6 +137,7 @@ export class ProfileRuntime {
     })
   }
   private readonly capabilityNoticeTracker = new CapabilityNoticeTracker()
+  private readonly startupAbortController = new AbortController()
   private started = false
   private startupEngineWaitMs = 0
   private startupWindowsCreatedMs = 0
@@ -650,6 +660,11 @@ export class ProfileRuntime {
     })
     this.windowManager.setOnGameWebContentsCreated((wc) => {
       this.extensionBridge.attachToGameWebContents(wc)
+      wc.on('did-navigate', () => {
+        if (!this.companionWindows.hasOpenGbfGameWindow()) {
+          this.dismissToolbarToast(TAROU_RELOAD_NEEDED_TOAST_ID)
+        }
+      })
     })
 
     this.tarouHost.setOnStatusChange((status) => {
@@ -821,33 +836,40 @@ export class ProfileRuntime {
       })
     })
 
-    // Gate the first navigation on the session being ready. configureBaseline()
-    // must still run when the engine is unavailable so Mobage login keeps working.
+    // Gate both extension startup and the first game navigation on the session
+    // being ready. configureBaseline() must still run when the engine is
+    // unavailable so Mobage login keeps working, and MV3 service workers/panels
+    // must inherit the pinned CA, proxy, and permission handlers from the start.
     const engineWaitStartMs = Date.now()
     await (this.engineReadyForSession ?? this.engineManager.ready().then(() => undefined))
     if (this.disposed) return
     const engineWaitMs = Date.now() - engineWaitStartMs
     this.startupEngineWaitMs = engineWaitMs
 
-    await this.configureSession(() => this.commitStartupNavigation())
+    await this.configureSession()
     if (this.disposed || gameView.webContents.isDestroyed()) return
 
-    // The three hosts load independent MV3 extensions. They used to run strictly one after
-    // another, so a slow Tarou staging copy delayed userscripts by seconds. They now start
-    // together: the registry session is set once up front, Tarou mounts its side panel as soon
-    // as its own load settles, and a single failing host only costs its own feature.
+    // Start MV3 extension hosts concurrently and wait briefly before committing the
+    // initial GBF navigation so static content scripts (e.g. Tarou's AJAX capture
+    // bridge) are registered in Chromium before the first document commits.
     const gameSession = this.sessionCtrl.getSession()
     const gameTabId = gameView.webContents.id
     this.extensionRegistry.setSession(gameSession)
 
-    await runExtensionHostInitialization({
+    let startupNavigationCommitted = false
+    const extInitPromise = runExtensionHostInitialization({
       tasks: [
         {
           name: 'tarou',
           run: async () => {
             const tarouStatus = await this.tarouHost.init(gameSession, gameTabId)
-            if (this.disposed || !tarouStatus.sidePanelUrl) return
-            this.windowManager.mountPrimarySidePanel(tarouStatus.sidePanelUrl, gameSession)
+            if (this.disposed) return
+            if (tarouStatus.sidePanelUrl) {
+              this.windowManager.mountPrimarySidePanel(tarouStatus.sidePanelUrl, gameSession)
+            }
+            if (tarouStatus.loaded && startupNavigationCommitted) {
+              this.notifyTarouReloadNeeded()
+            }
           },
         },
         {
@@ -867,6 +889,31 @@ export class ProfileRuntime {
       ],
       diagnosticsSink: this.diagnosticsSink,
     })
+
+    const shouldGateNavigationOnExtensions =
+      this.tarouHost.getStatus().enabled ||
+      this.customExtensionHost.getStatus().masterEnabled ||
+      this.userscriptHost.getStatus().masterEnabled
+    if (shouldGateNavigationOnExtensions) {
+      const gate = await waitForExtensionStartupBeforeNavigation(
+        extInitPromise,
+        DEFAULT_EXTENSION_STARTUP_NAVIGATION_GATE_MS,
+        { signal: this.startupAbortController.signal },
+      )
+      if (this.disposed || gameView.webContents.isDestroyed()) return
+      if (gate.timedOut) {
+        this.diagnosticsSink?.({
+          category: 'app',
+          event: 'extension-startup-gate-timeout',
+          data: { tarouLoaded: this.tarouHost.getStatus().loaded },
+        })
+      }
+    }
+
+    startupNavigationCommitted = true
+    this.commitStartupNavigation()
+
+    await extInitPromise
   }
 
   private commitStartupNavigation(): void {
@@ -1074,6 +1121,43 @@ export class ProfileRuntime {
   }
 
   /**
+   * Prompts the user with a non-blocking reload action whenever Tarou finishes loading or
+   * reloading while a GBF game document is already open (Chromium does not retroactively
+   * inject static MV3 content_scripts into an already-loaded SPA document).
+   */
+  notifyTarouReloadNeeded(): boolean {
+    if (this.disposed || this.windowManager.isOnboardingActive()) return false
+    const mainWc = this.windowManager.getAliveGameWebContents()
+    const mainOnGbf = isGBFGamePageUrl(mainWc?.getURL() ?? '')
+    const hasCompanionOnGbf = this.companionWindows.hasOpenGbfGameWindow()
+    if (!mainOnGbf && !hasCompanionOnGbf) return false
+
+    const lang = this.appSettingsManager.getSettings().language
+    return this.notifyToolbarToast(
+      {
+        title: translate(lang, 'tarou.reloadNeededTitle'),
+        message: translate(lang, 'tarou.reloadNeededMessage'),
+      },
+      {
+        id: TAROU_RELOAD_NEEDED_TOAST_ID,
+        durationMs: TAROU_RELOAD_NEEDED_TOAST_DURATION_MS,
+        action: {
+          id: TAROU_RELOAD_NEEDED_ACTION_ID,
+          label: translate(lang, 'tarou.reloadNeededAction'),
+          onClick: () => {
+            if (this.disposed) return
+            const liveMainWc = this.windowManager.getAliveGameWebContents()
+            if (isGBFGamePageUrl(liveMainWc?.getURL() ?? '')) {
+              this.windowManager.reload()
+            }
+            this.companionWindows.reloadOpenGbfGameWindows()
+          },
+        },
+      },
+    )
+  }
+
+  /**
    * Peripheral only: announce a loaded extension whose declared APIs this host cannot honour.
    * Never gates loading and never runs for extensions without gaps, so other extensions keep
    * their current behaviour untouched. One toast per status change, de-duplicated by
@@ -1238,6 +1322,7 @@ export class ProfileRuntime {
   async dispose(options?: { fromWindowClose?: boolean }): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    this.startupAbortController.abort()
     this.closeInitiatedByDispose = !options?.fromWindowClose
 
     this.bookmarkManager.unregisterRuntime(this.profileId)

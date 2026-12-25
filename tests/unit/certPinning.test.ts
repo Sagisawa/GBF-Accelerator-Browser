@@ -8,6 +8,7 @@ import {
   isAllowedPopupUrl,
   isGBFAkamaiHost,
   isGBFGameApiHost,
+  isGBFGamePageUrl,
   isGBFMitmDomain,
   isPassthroughHost,
   isTrustedAuthOrigin,
@@ -41,10 +42,19 @@ describe('gbfDomains (aligned with Go proxy.go)', () => {
     expect(isGBFMitmDomain('accounts.google.com')).toBe(false)
   })
 
-  it('identifies dynamic game API hosts', () => {
+  it('identifies dynamic game API hosts and full GBF game page URLs', () => {
     expect(isGBFGameApiHost('game.granbluefantasy.jp')).toBe(true)
     expect(isGBFGameApiHost('gbf.game.mbga.jp')).toBe(true)
     expect(isGBFGameApiHost('prd-game-a1-granbluefantasy.akamaized.net')).toBe(false)
+
+    expect(isGBFGamePageUrl('https://game.granbluefantasy.jp/#mypage')).toBe(true)
+    expect(isGBFGamePageUrl('https://gbf.game.mbga.jp/#quest/assist')).toBe(true)
+    expect(isGBFGamePageUrl('https://steam.granbluefantasy.com/#top')).toBe(true)
+    expect(isGBFGamePageUrl('https://connect.mobage.jp/login')).toBe(false)
+    expect(isGBFGamePageUrl('https://gbf.wiki/Main_Page')).toBe(false)
+    expect(isGBFGamePageUrl('chrome-extension://abc/panel.html')).toBe(false)
+    expect(isGBFGamePageUrl('')).toBe(false)
+    expect(isGBFGamePageUrl('not-a-url')).toBe(false)
   })
 
   it('allows OAuth popup URLs while denying unsafe schemes', () => {

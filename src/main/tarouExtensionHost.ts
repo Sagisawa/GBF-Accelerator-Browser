@@ -186,6 +186,141 @@ export function discoverTarouSourceDir(options: {
   return { path: null, source: 'not-found' }
 }
 
+const DEFAULT_DEFERRED_DISCOVERY_GRACE_MS = 150
+const DEFAULT_DRIVE_SCAN_PROBE_TIMEOUT_MS = 1500
+
+interface TarouSourceCandidate {
+  resolved: string
+  label: string
+  isDriveScan: boolean
+}
+
+function resolveDriveProbeTimeoutMs(raw?: number): number {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0
+    ? Math.round(raw)
+    : DEFAULT_DRIVE_SCAN_PROBE_TIMEOUT_MS
+}
+
+async function probeCandidateWithTimeoutAsync(
+  run: () => Promise<boolean>,
+  timeoutMs: number,
+): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    let settled = false
+    const finish = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(ok)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    timer.unref?.()
+    void Promise.resolve()
+      .then(run)
+      .then(
+        (ok) => finish(Boolean(ok)),
+        () => finish(false),
+      )
+  })
+}
+
+async function resolveFirstValidDeferredCandidateAsync(
+  candidates: readonly TarouSourceCandidate[],
+  validateCandidate: (resolvedDir: string) => Promise<boolean>,
+  options?: {
+    earlierGraceMs?: number
+    driveProbeTimeoutMs?: number
+  },
+): Promise<TarouSourceCandidate | null> {
+  if (candidates.length === 0) return null
+  const earlierGraceMs =
+    typeof options?.earlierGraceMs === 'number' &&
+    Number.isFinite(options.earlierGraceMs) &&
+    options.earlierGraceMs >= 0
+      ? Math.round(options.earlierGraceMs)
+      : DEFAULT_DEFERRED_DISCOVERY_GRACE_MS
+  const driveProbeTimeoutMs = resolveDriveProbeTimeoutMs(options?.driveProbeTimeoutMs)
+
+  return new Promise<TarouSourceCandidate | null>((resolve) => {
+    const states: Array<'pending' | 'valid' | 'invalid'> = new Array(candidates.length).fill('pending')
+    const probeTimers: Array<NodeJS.Timeout | null> = new Array(candidates.length).fill(null)
+    let graceTimer: NodeJS.Timeout | null = null
+    let settled = false
+
+    const finish = (matchedIdx: number | null): void => {
+      if (settled) return
+      settled = true
+      if (graceTimer) {
+        clearTimeout(graceTimer)
+        graceTimer = null
+      }
+      for (let i = 0; i < probeTimers.length; i += 1) {
+        const timer = probeTimers[i]
+        if (timer) {
+          clearTimeout(timer)
+          probeTimers[i] = null
+        }
+      }
+      resolve(matchedIdx === null ? null : candidates[matchedIdx])
+    }
+
+    const tryResolve = (): void => {
+      if (settled) return
+      for (let i = 0; i < states.length; i += 1) {
+        if (states[i] === 'valid') {
+          finish(i)
+          return
+        }
+        if (states[i] === 'pending') {
+          const laterValidIdx = states.indexOf('valid', i + 1)
+          if (laterValidIdx !== -1 && !graceTimer) {
+            if (earlierGraceMs === 0) {
+              finish(laterValidIdx)
+              return
+            }
+            graceTimer = setTimeout(() => {
+              graceTimer = null
+              const bestIdx = states.indexOf('valid')
+              finish(bestIdx === -1 ? null : bestIdx)
+            }, earlierGraceMs)
+            graceTimer.unref?.()
+          }
+          return
+        }
+      }
+      finish(null)
+    }
+
+    const markCandidate = (idx: number, valid: boolean): void => {
+      if (settled || states[idx] !== 'pending') return
+      const timer = probeTimers[idx]
+      if (timer) {
+        clearTimeout(timer)
+        probeTimers[idx] = null
+      }
+      states[idx] = valid ? 'valid' : 'invalid'
+      tryResolve()
+    }
+
+    candidates.forEach((item, idx) => {
+      if (item.isDriveScan) {
+        const timer = setTimeout(() => {
+          probeTimers[idx] = null
+          markCandidate(idx, false)
+        }, driveProbeTimeoutMs)
+        timer.unref?.()
+        probeTimers[idx] = timer
+      }
+      void Promise.resolve()
+        .then(() => validateCandidate(item.resolved))
+        .then(
+          (ok) => markCandidate(idx, Boolean(ok)),
+          () => markCandidate(idx, false),
+        )
+    })
+  })
+}
+
 export async function discoverTarouSourceDirAsync(options: {
   persistedDir?: string | null
   envDir?: string | null
@@ -193,29 +328,50 @@ export async function discoverTarouSourceDirAsync(options: {
   drives?: string[]
   platform?: NodeJS.Platform
   homeDir?: string
+  /** Optional validator override (primarily for deterministic unit testing). */
+  validateCandidateAsync?: (resolvedDir: string) => Promise<boolean>
+  /** Optional grace window (ms) to let higher-precedence drives finish after a later drive hits. */
+  earlierGraceMs?: number
+  /** Optional per-drive probe timeout (ms) bounding slow/unresponsive drives during discovery. */
+  driveProbeTimeoutMs?: number
 }): Promise<{ path: string | null; source: string }> {
   const candidates = buildTarouSourceCandidates(options)
   const priorityEnd = candidates.findIndex((item) => item.isDriveScan)
   const priorityCandidates = priorityEnd === -1 ? candidates : candidates.slice(0, priorityEnd)
   const deferredCandidates = priorityEnd === -1 ? [] : candidates.slice(priorityEnd)
+  const validateDeferred =
+    options.validateCandidateAsync ??
+    (async (resolvedDir: string) => (await validateTarouDirAsync(resolvedDir)).valid)
+
+  const driveProbeTimeoutMs = resolveDriveProbeTimeoutMs(options.driveProbeTimeoutMs)
 
   for (const item of priorityCandidates) {
     const isExplicit = item.label === 'saved-config' || item.label === 'env:TAROU_EXTENSION_DIR'
-    const ok = isExplicit
-      ? (await validateMv3ExtensionDirAsync(item.resolved)).valid
-      : (await validateTarouDirAsync(item.resolved)).valid
+    const runValidate = async (): Promise<boolean> =>
+      options.validateCandidateAsync
+        ? Boolean(await options.validateCandidateAsync(item.resolved))
+        : isExplicit
+          ? (await validateMv3ExtensionDirAsync(item.resolved)).valid
+          : (await validateTarouDirAsync(item.resolved)).valid
+    const ok =
+      item.label === 'default-drive-d'
+        ? await probeCandidateWithTimeoutAsync(runValidate, driveProbeTimeoutMs)
+        : await runValidate().catch(() => false)
     if (ok) {
       return { path: item.resolved, source: item.label }
     }
   }
 
   if (deferredCandidates.length > 0) {
-    const results = await Promise.all(
-      deferredCandidates.map(async (item) => (await validateTarouDirAsync(item.resolved)).valid),
+    const matched = await resolveFirstValidDeferredCandidateAsync(
+      deferredCandidates,
+      validateDeferred,
+      {
+        earlierGraceMs: options.earlierGraceMs,
+        driveProbeTimeoutMs: options.driveProbeTimeoutMs,
+      },
     )
-    const matchedIdx = results.indexOf(true)
-    if (matchedIdx !== -1) {
-      const matched = deferredCandidates[matchedIdx]
+    if (matched) {
       return { path: matched.resolved, source: matched.label }
     }
   }
@@ -307,6 +463,8 @@ export class TarouExtensionHost {
     this.registry = options.registry ?? new ExtensionRegistry({ bridge: options.bridge })
     this.getLanguage = options.getLanguage ?? (() => 'zh')
     this.loadConfig()
+    this.status.enabled = this.config.enabled
+    this.status.sourceDir = this.config.sourceDir
     this.status.soundEnabled = this.isSoundEnabled()
     this.status.autoScaleEnabled = this.isAutoScaleEnabled()
     this.styleController.setAutoScaleEnabled(this.isAutoScaleEnabled())

@@ -778,6 +778,40 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     expect(reloadedHost.getStatus().soundEnabled).toBe(true)
   })
 
+  it('syncs persisted enabled=false and sourceDir into getStatus() before init() runs', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-disabled-init-'))
+    tempDirs.push(tmp)
+    fs.writeFileSync(
+      path.join(tmp, 'tarou-host.json'),
+      JSON.stringify({ enabled: false, sourceDir: 'E:\\Chrome-Extension-Tarou' }),
+      'utf8',
+    )
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'Granblue Fantasy',
+      }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+
+    const host = new TarouExtensionHost({
+      userDataDir: tmp,
+      appRootDir: tmp,
+      bridge,
+    })
+    expect(host.getStatus().enabled).toBe(false)
+    expect(host.getStatus().sourceDir).toBe('E:\\Chrome-Extension-Tarou')
+  })
+
   it('defaults Tarou autoScaleEnabled to false, persists in tarou-host.json, and resets on resetConfig', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-autoscale-'))
     tempDirs.push(tmp)
@@ -1133,6 +1167,108 @@ describe('TarouExtensionHost timer cleanup, discovery, and i18n', () => {
       source: 'default-mac-home',
     })
     expect(asyncMacHome).toEqual(syncMacHome)
+  })
+
+  it('returns immediately from discoverTarouSourceDirAsync without waiting on hung trailing or stalled earlier drives', async () => {
+    vi.useFakeTimers()
+    try {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tarou-slow-drive-'))
+      tempDirs.push(tmp)
+
+      // 1) Earlier drive (C) is valid; trailing drive (Z) hangs forever -> resolves immediately.
+      const hungPromise = new Promise<boolean>(() => {})
+      const fastEarlier = await discoverTarouSourceDirAsync({
+        appRootDir: tmp,
+        drives: ['C', 'E', 'Z'],
+        earlierGraceMs: 150,
+        driveProbeTimeoutMs: 1500,
+        validateCandidateAsync: async (dir) => {
+          if (dir.startsWith('C:')) return true
+          if (dir.startsWith('Z:')) return hungPromise
+          return false
+        },
+      })
+      expect(fastEarlier).toEqual({
+        path: path.resolve('C:\\Chrome-Extension-Tarou'),
+        source: 'scan:C',
+      })
+
+      // 2) Both C and E are valid; E responds faster, C responds within earlierGraceMs -> C wins.
+      const precedencePending = discoverTarouSourceDirAsync({
+        appRootDir: tmp,
+        drives: ['C', 'E', 'Z'],
+        earlierGraceMs: 150,
+        driveProbeTimeoutMs: 1500,
+        validateCandidateAsync: (dir) => {
+          if (dir.startsWith('E:')) return Promise.resolve(true)
+          if (dir.startsWith('C:')) {
+            return new Promise((resolve) => setTimeout(() => resolve(true), 40))
+          }
+          if (dir.startsWith('Z:')) return hungPromise
+          return Promise.resolve(false)
+        },
+      })
+      await vi.advanceTimersByTimeAsync(40)
+      await expect(precedencePending).resolves.toEqual({
+        path: path.resolve('C:\\Chrome-Extension-Tarou'),
+        source: 'scan:C',
+      })
+
+      // 3) Earlier drive (C) hangs; later drive (E) is valid -> resolves with E after earlierGraceMs.
+      const laterFallbackPending = discoverTarouSourceDirAsync({
+        appRootDir: tmp,
+        drives: ['C', 'E'],
+        earlierGraceMs: 150,
+        driveProbeTimeoutMs: 1500,
+        validateCandidateAsync: (dir) => {
+          if (dir.startsWith('C:')) return hungPromise
+          if (dir.startsWith('E:')) return Promise.resolve(true)
+          return Promise.resolve(false)
+        },
+      })
+      await vi.advanceTimersByTimeAsync(150)
+      await expect(laterFallbackPending).resolves.toEqual({
+        path: path.resolve('E:\\Chrome-Extension-Tarou'),
+        source: 'scan:E',
+      })
+
+      // 4) No drive has Tarou and Z hangs -> driveProbeTimeoutMs bounds discovery cleanly.
+      const allMissingPending = discoverTarouSourceDirAsync({
+        appRootDir: tmp,
+        drives: ['C', 'Z'],
+        earlierGraceMs: 150,
+        driveProbeTimeoutMs: 1500,
+        validateCandidateAsync: (dir) => {
+          if (dir.startsWith('Z:')) return hungPromise
+          return Promise.resolve(false)
+        },
+      })
+      await vi.advanceTimersByTimeAsync(1500)
+      await expect(allMissingPending).resolves.toEqual({
+        path: null,
+        source: 'not-found',
+      })
+
+      // 5) Windows default-drive-d hangs while E is valid -> driveProbeTimeoutMs bounds D and falls through to E.
+      const stalledDriveDPending = discoverTarouSourceDirAsync({
+        appRootDir: tmp,
+        platform: 'win32',
+        earlierGraceMs: 150,
+        driveProbeTimeoutMs: 1500,
+        validateCandidateAsync: (dir) => {
+          if (dir.startsWith('D:')) return hungPromise
+          if (dir.startsWith('E:')) return Promise.resolve(true)
+          return Promise.resolve(false)
+        },
+      })
+      await vi.advanceTimersByTimeAsync(1500)
+      await expect(stalledDriveDPending).resolves.toEqual({
+        path: path.resolve('E:\\Chrome-Extension-Tarou'),
+        source: 'scan:E',
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('copies resource directories instead of symlinking when staging from macOS TCC-protected folders and re-stages on asset updates', () => {

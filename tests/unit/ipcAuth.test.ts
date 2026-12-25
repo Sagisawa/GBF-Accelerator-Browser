@@ -190,6 +190,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         toggleMute: vi.fn(() => ({})),
         toggleDevTools: vi.fn(() => ({})),
         copyCurrentUrl: vi.fn(() => 'https://game.granbluefantasy.jp/'),
+        mountPrimarySidePanel: vi.fn(),
       },
       windowDockManager: {
         setToolPanelMode: vi.fn(() => ({})),
@@ -226,9 +227,26 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       },
       tarouHost: {
         getStatus: vi.fn(() => ({ enabled: false, loaded: false })),
-        setEnabled: vi.fn(async () => ({ enabled: true, loaded: false, sidePanelUrl: null })),
-        reload: vi.fn(async () => ({ enabled: true, loaded: false, sidePanelUrl: null })),
+        setSourceDir: vi.fn(async (): Promise<{
+          enabled: boolean
+          loaded: boolean
+          sidePanelUrl: string | null
+          error: string | null
+        }> => ({ enabled: true, loaded: false, sidePanelUrl: null, error: null })),
+        setEnabled: vi.fn(async (): Promise<{
+          enabled: boolean
+          loaded: boolean
+          sidePanelUrl: string | null
+          error: string | null
+        }> => ({ enabled: true, loaded: false, sidePanelUrl: null, error: null })),
+        reload: vi.fn(async (): Promise<{
+          enabled: boolean
+          loaded: boolean
+          sidePanelUrl: string | null
+          error: string | null
+        }> => ({ enabled: true, loaded: false, sidePanelUrl: null, error: null })),
       },
+      notifyTarouReloadNeeded: vi.fn(() => true),
       userscriptHost: {
         getStatus: vi.fn(() => ({
           masterEnabled: false,
@@ -1643,6 +1661,69 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       await expect(async () => handler(unknownEvent, true)).rejects.toThrow('Unauthorized IPC sender')
       await expect(async () => handler(gameEvent, true)).rejects.toThrow('Unauthorized IPC sender')
     }
+
+    bridge.dispose()
+  })
+
+  it('notifies reload needed on Tarou select/enable/reload only when Tarou loaded cleanly', async () => {
+    const { bridge, runtime, shellEvent } = setupBridge()
+
+    const reloadHandler = ipcHandlers.get(IPC_CHANNELS.TAROU_RELOAD)!
+    const enableHandler = ipcHandlers.get(IPC_CHANNELS.TAROU_SET_ENABLED)!
+    const selectHandler = ipcHandlers.get(IPC_CHANNELS.TAROU_SELECT_DIR)!
+
+    // Failed / unloaded states must not emit a reload prompt.
+    await reloadHandler(shellEvent)
+    await enableHandler(shellEvent, false)
+    expect(runtime.notifyTarouReloadNeeded).not.toHaveBeenCalled()
+
+    // Successful reload prompts reload once.
+    runtime.tarouHost.reload.mockResolvedValueOnce({
+      enabled: true,
+      loaded: true,
+      sidePanelUrl: 'chrome-extension://tarou/panel.html',
+      error: null,
+    })
+    await reloadHandler(shellEvent)
+    expect(runtime.notifyTarouReloadNeeded).toHaveBeenCalledTimes(1)
+
+    // Successful enable prompts reload.
+    runtime.tarouHost.setEnabled.mockResolvedValueOnce({
+      enabled: true,
+      loaded: true,
+      sidePanelUrl: 'chrome-extension://tarou/panel.html',
+      error: null,
+    })
+    await enableHandler(shellEvent, true)
+    expect(runtime.notifyTarouReloadNeeded).toHaveBeenCalledTimes(2)
+
+    // Selecting an invalid folder while previously loaded returns loaded=true with error!=null -> no prompt.
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['D:\\InvalidDir'],
+    })
+    runtime.tarouHost.setSourceDir.mockResolvedValueOnce({
+      enabled: true,
+      loaded: true,
+      sidePanelUrl: 'chrome-extension://tarou/panel.html',
+      error: 'Invalid dir',
+    })
+    await selectHandler(shellEvent)
+    expect(runtime.notifyTarouReloadNeeded).toHaveBeenCalledTimes(2)
+
+    // Selecting a valid folder that loads cleanly prompts reload.
+    vi.mocked(dialog.showOpenDialog).mockResolvedValueOnce({
+      canceled: false,
+      filePaths: ['D:\\Chrome-Extension-Tarou'],
+    })
+    runtime.tarouHost.setSourceDir.mockResolvedValueOnce({
+      enabled: true,
+      loaded: true,
+      sidePanelUrl: 'chrome-extension://tarou/panel.html',
+      error: null,
+    })
+    await selectHandler(shellEvent)
+    expect(runtime.notifyTarouReloadNeeded).toHaveBeenCalledTimes(3)
 
     bridge.dispose()
   })
