@@ -104,6 +104,7 @@ function scrollActiveOptionIntoView(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     if (!open.value) {

@@ -34,7 +34,9 @@ import { useShellStore } from '../stores/shellStore'
 import { useGlassTabBar } from '../composables/useGlassTabBar'
 import {
   buildQuickSearchIndex,
+  type QuickSearchActionId,
   type QuickSearchItem,
+  type SettingsSectionAnchor,
 } from '../lib/settingsSearchIndex'
 import BrandLogo from '../components/ui/BrandLogo.vue'
 import QuickSearchBox from '../components/ui/QuickSearchBox.vue'
@@ -163,7 +165,7 @@ function focusQuickSearchFromShortcut(): void {
   })
 }
 
-async function scrollAndFlashAnchor(anchor: string): Promise<void> {
+async function scrollAndFlashAnchor(anchor: SettingsSectionAnchor): Promise<void> {
   await nextTick()
   const root = scrollContainerRef.value
   if (!root) return
@@ -173,46 +175,50 @@ async function scrollAndFlashAnchor(anchor: string): Promise<void> {
   flashSection(target)
 }
 
+const quickSearchActionHandlers: Record<QuickSearchActionId, () => void> = {
+  'toggle-theme': () => void store.toggleTheme(),
+  'open-companion': () => void store.openCompanionUrl(),
+  'open-top-bar-bookmarks': () => void store.openBookmarkManager('top-bar'),
+  'run-healthcheck': () => store.requestNetworkHealthCheck(),
+  'clear-ram-cache': () => {
+    store.setActiveTab('accelerator')
+    void store.clearEngineCache(true)
+  },
+  'reopen-onboarding': () => void store.completeOnboarding(false),
+}
+
+const anchorExpandHandlers: Partial<Record<SettingsSectionAnchor, () => void>> = {
+  'top-bar': () => {
+    topBarOptionsExpandTrigger.value += 1
+  },
+  immersive: () => {
+    immersiveExpandTrigger.value += 1
+  },
+  companion: () => {
+    companionExpandTrigger.value += 1
+  },
+}
+
 function handleQuickSearchSelect(item: QuickSearchItem): void {
   if (item.kind === 'profile') {
     void store.switchProfile(item.profileId)
     return
   }
   if (item.kind === 'action') {
-    if (item.actionId === 'toggle-theme') {
-      void store.toggleTheme()
-    } else if (item.actionId === 'open-companion') {
-      void store.openCompanionUrl()
-    } else if (item.actionId === 'run-healthcheck') {
-      store.requestNetworkHealthCheck()
-    } else if (item.actionId === 'clear-ram-cache') {
-      store.setActiveTab('accelerator')
-      void store.clearEngineCache(true)
-    } else if (item.actionId === 'reopen-onboarding') {
-      void store.completeOnboarding(false)
-    }
+    quickSearchActionHandlers[item.actionId]()
     return
   }
   if (item.tab !== 'experimental') {
     store.setActiveTab(item.tab)
     return
   }
-  if (item.subTab) {
-    activeSubTab.value = item.subTab
-  }
-  if (item.sectionAnchor === 'top-bar') {
-    topBarOptionsExpandTrigger.value += 1
-  } else if (item.sectionAnchor === 'immersive') {
-    immersiveExpandTrigger.value += 1
-  } else if (item.sectionAnchor === 'companion') {
-    companionExpandTrigger.value += 1
-  } else if (item.sectionAnchor === 'topToolbar') {
+  activeSubTab.value = item.subTab
+  if (item.sectionAnchor === 'topToolbar') {
     topToolbarEditorOpen.value = true
     return
   }
-  if (item.sectionAnchor) {
-    void scrollAndFlashAnchor(item.sectionAnchor)
-  }
+  anchorExpandHandlers[item.sectionAnchor]?.()
+  void scrollAndFlashAnchor(item.sectionAnchor)
 }
 
 function getSubTabStickyThreshold(): number | null {

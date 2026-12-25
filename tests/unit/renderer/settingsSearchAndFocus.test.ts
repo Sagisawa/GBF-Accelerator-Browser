@@ -80,6 +80,66 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
 
     const ramHits = filterQuickSearchItems(items, '内存')
     expect(ramHits.some((item) => item.id === 'act-clear-ram')).toBe(true)
+
+    // Newly indexed cards & sections + space-insensitive / multi-token matching
+    expect(filterQuickSearchItems(items, 'debug')[0]?.id).toBe('sec-debug-mode')
+    expect(filterQuickSearchItems(items, 'debug模式')[0]?.id).toBe('sec-debug-mode')
+    expect(filterQuickSearchItems(items, 'debug mode')[0]?.id).toBe('sec-debug-mode')
+    expect(filterQuickSearchItems(items, '调试')[0]?.id).toBe('sec-debug-mode')
+    expect(filterQuickSearchItems(items, '详尽日志')[0]?.id).toBe('sec-debug-mode')
+
+    expect(filterQuickSearchItems(items, '通知')[0]?.id).toBe('sec-notifications')
+    expect(filterQuickSearchItems(items, 'toast')[0]?.id).toBe('sec-notifications')
+    expect(filterQuickSearchItems(items, '桌面弹窗')[0]?.id).toBe('sec-notifications')
+
+    expect(filterQuickSearchItems(items, '攻略站')[0]?.id).toBe('sec-bookmarks-topbar')
+    expect(filterQuickSearchItems(items, 'wiki')[0]?.id).toBe('sec-bookmarks-topbar')
+    expect(filterQuickSearchItems(items, '顶部书签栏')[0]?.id).toBe('sec-bookmarks-topbar')
+
+    expect(filterQuickSearchItems(items, '触控板')[0]?.id).toBe('sec-trackpad-swipe')
+    expect(filterQuickSearchItems(items, '双指轻扫').some((i) => i.id === 'sec-trackpad-swipe')).toBe(true)
+
+    // Previously dead-end user queries across existing cards & tabs
+    expect(filterQuickSearchItems(items, '拉手').some((i) => i.id === 'sec-immersive')).toBe(true)
+    expect(filterQuickSearchItems(items, '汉化').some((i) => i.id === 'sec-userscripts')).toBe(true)
+    expect(filterQuickSearchItems(items, '油猴').some((i) => i.id === 'sec-userscripts')).toBe(true)
+    expect(filterQuickSearchItems(items, '岛风').some((i) => i.id === 'tab-accelerator')).toBe(true)
+    expect(filterQuickSearchItems(items, '直连').some((i) => i.id === 'tab-accelerator')).toBe(true)
+    expect(filterQuickSearchItems(items, 'tls').some((i) => i.id === 'tab-accelerator')).toBe(true)
+    expect(filterQuickSearchItems(items, '测速').some((i) => i.id === 'tab-accelerator')).toBe(true)
+    expect(filterQuickSearchItems(items, '恢复出厂').some((i) => i.id === 'sec-data-backup')).toBe(true)
+    expect(filterQuickSearchItems(items, '小号').some((i) => i.id === 'tab-accounts')).toBe(true)
+    expect(filterQuickSearchItems(items, '侧键').some((i) => i.id === 'tab-floating-ball')).toBe(true)
+    expect(filterQuickSearchItems(items, '自动缩放').some((i) => i.id === 'tab-tarou')).toBe(true)
+    expect(filterQuickSearchItems(items, 'devtools').some((i) => i.id === 'sec-top-toolbar')).toBe(true)
+    expect(filterQuickSearchItems(items, '主窗连体').some((i) => i.id === 'sec-appearance')).toBe(true)
+    expect(filterQuickSearchItems(items, '参战id自动粘贴').some((i) => i.id === 'sec-interaction')).toBe(true)
+
+    // Hyphenated and space-collapsed variants resolve via unified compact normalization
+    expect(filterQuickSearchItems(items, 'debug-mode')[0]?.id).toBe('sec-debug-mode')
+    expect(filterQuickSearchItems(items, 'auto-snap').some((i) => i.id === 'sec-companion')).toBe(true)
+    expect(filterQuickSearchItems(items, 'two-finger')[0]?.id).toBe('sec-trackpad-swipe')
+    expect(filterQuickSearchItems(items, 'boss-key')[0]?.id).toBe('sec-interaction')
+    expect(filterQuickSearchItems(items, 'user-script').some((i) => i.id === 'sec-userscripts')).toBe(true)
+    expect(filterQuickSearchItems(items, 'full-auto').some((i) => i.id === 'sec-window')).toBe(true)
+
+    // Edge cases: punctuation-only query returns nothing; no short-word or Tarou noise leakage
+    expect(filterQuickSearchItems(items, '-')).toEqual([])
+    expect(filterQuickSearchItems(items, '---')).toEqual([])
+    expect(filterQuickSearchItems(items, 'go')[0]?.id).toBe('sec-top-bar')
+    expect(filterQuickSearchItems(items, 'tarou').some((i) => i.id === 'sec-notifications')).toBe(false)
+
+    // Non-macOS index must omit the macOS-only trackpad swipe entry
+    const winItems = buildQuickSearchIndex({
+      t: (key, params) => translate('zh', key, params),
+      profiles: [],
+      currentProfileId: DEFAULT_PROFILE_ID,
+      isMac: false,
+      isGreeEntry: false,
+      engineConnected: true,
+      displayProfileName: (p) => p.name,
+    })
+    expect(winItems.some((item) => item.id === 'sec-trackpad-swipe')).toBe(false)
   })
 
   it('resolves every quick-search label and description to real localized text in zh/en/ja', () => {
@@ -94,16 +154,20 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
         displayProfileName: (p) => p.name,
       })
       for (const item of items) {
-        expect(item.label, `${lang} label for ${item.id}`).not.toMatch(/^(settings|tabs|toolbar|accelerator)\./)
-        expect(item.description, `${lang} description for ${item.id}`).not.toMatch(
-          /^(settings|tabs|toolbar|accelerator)\./,
+        expect(item.label, `${lang} label for ${item.id}`).not.toMatch(
+          /^(settings|tabs|toolbar|accelerator|bookmarks)\./,
         )
-        expect(item.badge, `${lang} badge for ${item.id}`).not.toMatch(/^(settings|tabs|toolbar|accelerator)\./)
+        expect(item.description, `${lang} description for ${item.id}`).not.toMatch(
+          /^(settings|tabs|toolbar|accelerator|bookmarks)\./,
+        )
+        expect(item.badge, `${lang} badge for ${item.id}`).not.toMatch(
+          /^(settings|tabs|toolbar|accelerator|bookmarks)\./,
+        )
       }
     }
   })
 
-  it('supports keyboard navigation, Enter selection, and Escape dismissal', async () => {
+  it('supports keyboard navigation, Enter selection, Escape dismissal, and ignores IME composition keys', async () => {
     const items = sampleItems()
     const wrapper = mount(QuickSearchBox, {
       props: { items, isMac: true },
@@ -117,6 +181,12 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
     const options = wrapper.findAll('[role="option"]')
     expect(options.length).toBeGreaterThanOrEqual(1)
     expect(options[0].attributes('aria-selected')).toBe('true')
+
+    // IME composition Enter/Escape must not select or clear mid-composition
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    expect(wrapper.emitted('select')).toBeUndefined()
+    await input.trigger('keydown', { key: 'Escape', isComposing: true })
+    expect((input.element as HTMLInputElement).value).toBe('沉浸')
 
     await input.trigger('keydown', { key: 'Enter' })
     const emitted = wrapper.emitted('select')
@@ -133,6 +203,74 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
     expect(wrapper.find('[data-testid="settings-quick-search-results"]').exists()).toBe(false)
 
     wrapper.unmount()
+  })
+
+  it('navigates and flashes debug-mode, notifications, and opens top-bar bookmarks from quick search', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    const openBookmarkManagerSpy = vi
+      .spyOn(store, 'openBookmarkManager')
+      .mockResolvedValue(undefined)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(SettingsCenterTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            UpdateCard: true,
+            WindowBehaviorCard: true,
+            UserscriptsCard: true,
+            CustomExtensionsCard: true,
+          },
+        },
+      })
+
+      const input = wrapper.get('[data-testid="settings-quick-search-input"]')
+
+      // 1. Search "通知" -> flashes ExtensionNotificationsCard in general sub-tab
+      await input.trigger('focus')
+      await input.setValue('通知')
+      await nextTick()
+      await input.trigger('keydown', { key: 'Enter' })
+      await nextTick()
+      await nextTick()
+
+      const notifyAnchor = wrapper.find('[data-settings-section="notifications"]')
+      expect(notifyAnchor.exists()).toBe(true)
+      expect(notifyAnchor.classes()).toContain('section-focus-flash')
+      expect(scrollSpy.mock.contexts.at(-1)).toBe(notifyAnchor.element)
+
+      // 2. Search "debug" -> switches to maintenance sub-tab and flashes debug-mode block inside DataBackupCard
+      await input.trigger('focus')
+      await input.setValue('debug')
+      await nextTick()
+      await input.trigger('keydown', { key: 'Enter' })
+      await nextTick()
+      await nextTick()
+
+      const debugAnchor = wrapper.find('[data-settings-section="debug-mode"]')
+      expect(debugAnchor.exists()).toBe(true)
+      expect(debugAnchor.classes()).toContain('section-focus-flash')
+      expect(scrollSpy.mock.contexts.at(-1)).toBe(debugAnchor.element)
+
+      // 3. Search "攻略站" -> opens Bookmarks tab focused on top-bar curation card
+      await input.trigger('focus')
+      await input.setValue('攻略站')
+      await nextTick()
+      await input.trigger('keydown', { key: 'Enter' })
+      await nextTick()
+
+      expect(openBookmarkManagerSpy).toHaveBeenCalledWith('top-bar')
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
   })
 })
 

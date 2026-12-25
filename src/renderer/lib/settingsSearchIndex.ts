@@ -2,44 +2,63 @@ import type { ActiveRightTab, ProfileInfo } from '@shared/types'
 
 export type SettingsSubTabId = 'general' | 'extensions' | 'maintenance'
 
+export type SettingsSectionAnchor =
+  | 'appearance'
+  | 'window-behavior'
+  | 'top-bar'
+  | 'topToolbar'
+  | 'immersive'
+  | 'companion'
+  | 'interaction'
+  | 'notifications'
+  | 'gree-touch'
+  | 'gree-focus'
+  | 'userscripts'
+  | 'extensions'
+  | 'raid-anim'
+  | 'update'
+  | 'data-backup'
+  | 'debug-mode'
+  | 'onboarding'
+
+export type PanelTabId = Exclude<ActiveRightTab, 'experimental'>
+
 export type QuickSearchActionId =
   | 'toggle-theme'
   | 'open-companion'
+  | 'open-top-bar-bookmarks'
   | 'run-healthcheck'
   | 'clear-ram-cache'
   | 'reopen-onboarding'
 
+interface QuickSearchItemBase {
+  id: string
+  label: string
+  description: string
+  badge: string
+  keywords: readonly string[]
+}
+
 export type QuickSearchItem =
-  | {
-      id: string
+  | (QuickSearchItemBase & {
       kind: 'section'
-      label: string
-      description: string
-      badge: string
-      keywords: readonly string[]
-      tab: ActiveRightTab
-      subTab?: SettingsSubTabId
-      sectionAnchor?: string
-    }
-  | {
-      id: string
+      tab: 'experimental'
+      subTab: SettingsSubTabId
+      sectionAnchor: SettingsSectionAnchor
+    })
+  | (QuickSearchItemBase & {
+      kind: 'section'
+      tab: PanelTabId
+    })
+  | (QuickSearchItemBase & {
       kind: 'action'
-      label: string
-      description: string
-      badge: string
-      keywords: readonly string[]
       actionId: QuickSearchActionId
-    }
-  | {
-      id: string
+    })
+  | (QuickSearchItemBase & {
       kind: 'profile'
-      label: string
-      description: string
-      badge: string
-      keywords: readonly string[]
       profileId: string
       color: string
-    }
+    })
 
 export interface BuildQuickSearchIndexParams {
   t: (key: string, params?: Record<string, string | number>) => string
@@ -51,18 +70,21 @@ export interface BuildQuickSearchIndexParams {
   displayProfileName: (profile: ProfileInfo) => string
 }
 
-export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): QuickSearchItem[] {
-  const { t, profiles, currentProfileId, isMac, isGreeEntry, engineConnected, displayProfileName } =
-    params
+type TranslateFn = BuildQuickSearchIndexParams['t']
 
+function stripTrailingParen(text: string): string {
+  return text.replace(/\s*\(\s*\)\s*$/, '')
+}
+
+function buildSettingsSectionItems(
+  t: TranslateFn,
+  isGreeEntry: boolean,
+): QuickSearchItem[] {
   const badgeGeneral = t('settings.quickSearch.badgeGeneral')
   const badgeExtensions = t('settings.quickSearch.badgeExtensions')
   const badgeMaintenance = t('settings.quickSearch.badgeMaintenance')
-  const badgeTab = t('settings.quickSearch.badgeTab')
-  const badgeAction = t('settings.quickSearch.badgeAction')
-  const badgeAccount = t('settings.quickSearch.badgeAccount')
 
-  const items: QuickSearchItem[] = [
+  return [
     {
       id: 'sec-appearance',
       kind: 'section',
@@ -70,31 +92,13 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: `${t('settings.appearance.themeLabel')} · ${t('settings.appearance.languageLabel')} · ${t('settings.appearance.panelFontScaleLabel')}`,
       badge: badgeGeneral,
       keywords: [
-        'theme',
-        'dark',
-        'light',
-        'language',
-        'font',
-        'scale',
-        'home',
-        'entry',
-        'steam',
-        'gree',
-        'web',
-        'inline',
-        'detached',
-        '主题',
-        '深色',
-        '浅色',
-        '语言',
-        '字体',
-        '字号',
-        '入口',
-        '首页',
-        '面板',
-        'テーマ',
-        '言語',
-        'フォント',
+        'appearance', 'theme', 'dark', 'light', 'language', 'font', 'scale', 'size',
+        'homepage', 'startup', 'mypage', 'entry', 'platform', 'steam', 'gree', 'web',
+        'inline', 'detached', 'attachment',
+        '外观', '配色', '主题', '深色', '浅色', '暗黑', '语言', '中文', '日语', '英文',
+        '字体', '字号', '入口', '网页端', '首页', '主页', '主窗连体', '独立窗口',
+        '外観', 'カラー', 'テーマ', 'ダーク', 'ライト', '言語', 'フォント', '文字サイズ',
+        '起動', 'マイページ', '一体型', '独立', 'プラットフォーム',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -104,31 +108,13 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       id: 'sec-window',
       kind: 'section',
       label: t('settings.window.title'),
-      description: `${t('settings.window.gameZoomLabel')} · ${t('settings.window.windowOpacityLabel')} · ${t('settings.window.alwaysOnTop', { shortcut: '' }).replace(/\s*\(\s*\)\s*$/, '')}`,
+      description: `${t('settings.window.gameZoomLabel')} · ${t('settings.window.windowOpacityLabel')} · ${stripTrailingParen(t('settings.window.alwaysOnTop', { shortcut: '' }))}`,
       badge: badgeGeneral,
       keywords: [
-        'window',
-        'zoom',
-        'opacity',
-        'transparent',
-        'pin',
-        'top',
-        'background',
-        'throttle',
-        'overlay',
-        'unfocused',
-        '窗口',
-        '缩放',
-        '透明',
-        '置顶',
-        '后台',
-        '节流',
-        '失焦',
-        'ウィンドウ',
-        '透明度',
-        '最前面',
-        'バックグラウンド',
-        '非アクティブ',
+        'window', 'zoom', 'opacity', 'transparent', 'dim', 'pin', 'always on top',
+        'background', 'throttle', 'fullauto', 'power', 'overlay', 'persistent', 'unfocused',
+        '窗口', '缩放', '透明', '半透明', '置顶', '后台', '节流', '挂机', '失焦', '悬浮',
+        'ウィンドウ', '倍率', '透明度', '最前面', '常に手前', 'バックグラウンド', 'スロットリング', '非アクティブ',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -141,23 +127,10 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: `${t('settings.window.topBarCardTitle')} · ${t('settings.window.addressBarOptionsTitle')}`,
       badge: badgeGeneral,
       keywords: [
-        'topbar',
-        'chrome',
-        'address',
-        'url',
-        'bookmark',
-        'search',
-        'google',
-        'bing',
-        '顶栏',
-        '地址栏',
-        '书签栏',
-        '搜索',
-        '关键词',
-        '上部バー',
-        'アドレスバー',
-        'ブックマーク',
-        '検索',
+        'top bar', 'chrome', 'layout', 'order', 'inline', 'address', 'url', 'globe',
+        'bookmark', 'search engine', 'google', 'bing',
+        '顶栏', '地址栏', '内嵌', '网址', '书签栏', '排列顺序', '附加行', '搜索引擎', '谷歌', '必应', '关键词',
+        '上部バー', 'レイアウト', 'アドレスバー', '埋込', 'ブックマーク', '並び順', '検索エンジン',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -170,25 +143,11 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: `${t('settings.window.topToolbarItemMute')} · ${t('settings.window.topToolbarItemAlwaysOnTop')} · ${t('settings.window.topToolbarItemProfile')}`,
       badge: badgeGeneral,
       keywords: [
-        'toolbar',
-        'topbar',
-        'titlebar',
-        'customize',
-        'mute',
-        'pin',
-        'drag',
-        'button',
-        '顶部栏',
-        '顶栏',
-        '工具栏',
-        '自定义',
-        '静音',
-        '置顶',
-        '拖动',
-        'ボタン',
-        'ミュート',
-        'ツールバー',
-        'カスタマイズ',
+        'toolbar', 'titlebar', 'customize', 'mute', 'pin', 'drag', 'button', 'reorder',
+        'overflow', 'devtools', 'f12', 'copy',
+        '顶部栏', '顶栏', '工具栏', '自定义', '按钮', '排序', '常驻', '静音', '置顶',
+        '拖动区', '开发者工具', '复制网址', '常用网址',
+        'ボタン', 'ミュート', 'ツールバー', 'カスタマイズ', '開発者ツール', '並び替え', 'ドラッグ',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -197,24 +156,14 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
     {
       id: 'sec-immersive',
       kind: 'section',
-      label: t('settings.window.immersiveModeLabel', { shortcut: '' }).replace(/\s*\(\s*\)\s*$/, ''),
+      label: stripTrailingParen(t('settings.window.immersiveModeLabel', { shortcut: '' })),
       description: t('settings.window.immersiveTriggerLabel'),
       badge: badgeGeneral,
       keywords: [
-        'immersive',
-        'fullscreen',
-        'hover',
-        'delay',
-        'handle',
-        'drag',
-        'toolbar',
-        '沉浸',
-        '全屏',
-        '悬停',
-        '延迟',
-        '把手',
-        '顶栏',
-        '没入',
+        'immersive', 'fullscreen', 'minimal', 'hover', 'delay', 'handle', 'drag area',
+        'opacity', 'shortcut', 'toolbar',
+        '沉浸', '极简', '全屏', '悬停', '延迟', '拉手', '把手', '拖动区域', '不透明度', '呼出', '隐藏顶栏',
+        '没入', 'ハンドル', 'ホバー', 'ドラッグ',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -227,19 +176,9 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: `${t('settings.window.windowAutoSnapEnabled')} · ${t('settings.window.companionStartPageLabel')}`,
       badge: badgeGeneral,
       keywords: [
-        'companion',
-        'dock',
-        'dual',
-        'split',
-        'snap',
-        'multi',
-        '伴随',
-        '双开',
-        '多窗口',
-        '吸附',
-        '停靠',
-        'コンパニオン',
-        '吸着',
+        'companion', 'dock', 'dual', 'split', 'auto snap', 'multi window', 'start page', 'mypage', 'close',
+        '伴随窗', '副窗', '双开', '多窗口', '自动吸附', '停靠', '默认页面', '全部关闭',
+        'マルチウィンドウ', 'コンパニオン', '自動吸着', '開始ページ',
       ],
       tab: 'experimental',
       subTab: 'general',
@@ -252,23 +191,29 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: `${t('settings.gameInput.raidAutoPaste')} · ${t('settings.bossKey.title')}`,
       badge: badgeGeneral,
       keywords: [
-        'boss',
-        'hotkey',
-        'shortcut',
-        'raid',
-        'paste',
-        'clipboard',
-        '老板键',
-        '救援码',
-        '参战',
-        '自动粘贴',
-        '快捷键',
-        'ボスキー',
-        '救援ID',
+        'interaction', 'boss key', 'hotkey', 'shortcuts', 'keybind', 'hide', 'mute', 'f9',
+        'raid id', 'auto paste', 'clipboard',
+        '交互', '老板键', '一键隐藏', '静音', '救援码', '援护码', '参战', '自动粘贴', '剪贴板', '快捷键', '热键',
+        '操作', 'ボスキー', 'ショートカット', 'ホットキー', '救援ID', '参戦', '自動貼り付け',
       ],
       tab: 'experimental',
       subTab: 'general',
       sectionAnchor: 'interaction',
+    },
+    {
+      id: 'sec-notifications',
+      kind: 'section',
+      label: t('settings.notifications.title'),
+      description: `${t('settings.notifications.inGameToast')} · ${t('settings.notifications.desktopPopup')}`,
+      badge: badgeGeneral,
+      keywords: [
+        'notifications', 'notify', 'toast', 'popup', 'desktop', 'alert', 'banner', 'bell',
+        '通知', '提醒', '气泡', '弹窗', '桌面通知', '桌面弹窗', '右下角',
+        'デスクトップ', 'トースト', 'ポップアップ',
+      ],
+      tab: 'experimental',
+      subTab: 'general',
+      sectionAnchor: 'notifications',
     },
     ...(isGreeEntry
       ? [
@@ -278,10 +223,14 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
             label: t('settings.greeTouch.title'),
             description: t('settings.greeTouch.modeLabel'),
             badge: badgeGeneral,
-            keywords: ['gree', 'touch', 'mobile', 'sp', 'canvas', '触摸', '仿真', 'タッチ'],
+            keywords: [
+              'gree', 'touch', 'mobile', 'sp', 'canvas', 'cursor', 'multitouch',
+              '触摸', '触控', '仿真', '圆圈', '光标', '多指',
+              'タッチ', 'カーソル',
+            ],
             tab: 'experimental' as const,
             subTab: 'general' as const,
-            sectionAnchor: 'gree-touch',
+            sectionAnchor: 'gree-touch' as const,
           },
           {
             id: 'sec-gree-focus',
@@ -289,10 +238,14 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
             label: t('settings.greeFocus.title'),
             description: t('settings.greeFocus.badge'),
             badge: badgeGeneral,
-            keywords: ['gree', 'focus', 'audio', 'bgm', 'sound', '焦点', '音频', '声音', '音声'],
+            keywords: [
+              'gree', 'focus', 'audio', 'bgm', 'sound', 'background', 'mute',
+              '焦点', '后台声音', '音频', '静音', '失焦',
+              '音声', 'バックグラウンド', 'ミュート',
+            ],
             tab: 'experimental' as const,
             subTab: 'general' as const,
-            sectionAnchor: 'gree-focus',
+            sectionAnchor: 'gree-focus' as const,
           },
         ]
       : []),
@@ -302,7 +255,12 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.userscripts.title'),
       description: t('settings.subTabs.extensions'),
       badge: badgeExtensions,
-      keywords: ['userscript', 'tampermonkey', 'script', 'gm', 'clipboard', '用户脚本', '脚本', 'スクリプト'],
+      keywords: [
+        'userscript', 'user.js', 'tampermonkey', 'violentmonkey', 'greasemonkey',
+        'gm', 'blhxfy', 'translate', 'clipboard', 'require', 'experimental', 'labs',
+        '用户脚本', '油猴', '暴力猴', '汉化', '翻译', '剪贴板', '粘贴板',
+        'ユーザースクリプト', 'クリップボード', '翻訳', '実験',
+      ],
       tab: 'experimental',
       subTab: 'extensions',
       sectionAnchor: 'userscripts',
@@ -313,7 +271,12 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.customExtensions.title'),
       description: t('settings.subTabs.extensions'),
       badge: badgeExtensions,
-      keywords: ['extension', 'chrome', 'mv3', 'unpacked', 'addon', '扩展', '插件', '拡張'],
+      keywords: [
+        'extension', 'chrome', 'mv3', 'mv2', 'manifest', 'crx', 'unpacked', 'addon',
+        'developer', 'side panel', 'popup', 'options', 'experimental', 'labs',
+        '扩展', '插件', '已解压', '开发者', '侧栏', '弹窗',
+        'カスタム拡張', 'アドオン', '開発者', '実験',
+      ],
       tab: 'experimental',
       subTab: 'extensions',
       sectionAnchor: 'extensions',
@@ -324,7 +287,11 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.raidAnim.title'),
       description: t('settings.raidAnim.badge'),
       badge: badgeExtensions,
-      keywords: ['raid', 'animation', 'css', 'skip', 'fps', '动画', '展开', '演出', 'アニメ'],
+      keywords: [
+        'raid', 'animation', 'css', 'skip', 'fps', 'command', 'transition', 'battle',
+        '动画', '展开', '演出', '指令栏', '技能栏', '过渡', '战斗',
+        'アニメーション', 'コマンド', '実験',
+      ],
       tab: 'experimental',
       subTab: 'extensions',
       sectionAnchor: 'raid-anim',
@@ -335,7 +302,12 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.update.title'),
       description: t('settings.subTabs.maintenance'),
       badge: badgeMaintenance,
-      keywords: ['update', 'release', 'version', 'download', 'dmg', 'zip', '更新', '版本', '升级', 'アップデート'],
+      keywords: [
+        'update', 'check', 'release', 'version', 'download', 'dmg', 'zip', 'nsis',
+        'portable', 'installer', 'github', 'repo', 'about', 'changelog',
+        '更新', '版本', '升级', '自动检查', '便携版', '安装包', '关于', '仓库',
+        'アップデート', '更新確認', 'バージョン', 'ポータブル',
+      ],
       tab: 'experimental',
       subTab: 'maintenance',
       sectionAnchor: 'update',
@@ -346,10 +318,30 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.dataManagement.title'),
       description: t('settings.subTabs.maintenance'),
       badge: badgeMaintenance,
-      keywords: ['backup', 'export', 'import', 'reset', 'json', 'data', '备份', '导出', '导入', '重置', 'データ'],
+      keywords: [
+        'backup', 'restore', 'export', 'import', 'reset', 'clear', 'wipe', 'factory', 'json', 'data',
+        '备份', '恢复出厂', '恢复初始', '导出', '导入', '重置', '清空数据', '清除', '配置',
+        'データ', 'バックアップ', '復元', '初期化', 'リセット',
+      ],
       tab: 'experimental',
       subTab: 'maintenance',
       sectionAnchor: 'data-backup',
+    },
+    {
+      id: 'sec-debug-mode',
+      kind: 'section',
+      label: t('settings.debugMode.label'),
+      description: t('settings.debugMode.title'),
+      badge: badgeMaintenance,
+      keywords: [
+        'debug mode', 'diagnostics', 'troubleshooting', 'verbose', 'logs',
+        'console', 'stdout', 'stderr', 'bug', 'report',
+        '调试模式', '诊断窗口', '排障', '排查', '报错', '详尽日志', '详细日志',
+        'デバッグモード', '診断', 'トラブルシューティング', '詳細ログ',
+      ],
+      tab: 'experimental',
+      subTab: 'maintenance',
+      sectionAnchor: 'debug-mode',
     },
     {
       id: 'sec-onboarding',
@@ -357,19 +349,34 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.onboarding.title'),
       description: t('settings.onboarding.reopen'),
       badge: badgeMaintenance,
-      keywords: ['onboarding', 'guide', 'wizard', 'setup', '引导', '向导', 'ガイド'],
+      keywords: [
+        'onboarding', 'guide', 'wizard', 'setup', 'welcome',
+        '引导', '首次', '向导', '欢迎',
+        'ガイド', '初回',
+      ],
       tab: 'experimental',
       subTab: 'maintenance',
       sectionAnchor: 'onboarding',
     },
-    // Top-level panel tabs for instant navigation
+  ]
+}
+
+function buildPanelTabItems(t: TranslateFn, isMac: boolean): QuickSearchItem[] {
+  const badgeTab = t('settings.quickSearch.badgeTab')
+
+  return [
     {
       id: 'tab-tarou',
       kind: 'section',
       label: t('tabs.tarou'),
       description: t('tabs.tarouTitle'),
       badge: badgeTab,
-      keywords: ['tarou', 'extension', 'sound', '太郎', '提醒', '通知', 'タロウ'],
+      keywords: [
+        'tarou', 'extension', 'sound', 'audio', 'window panel', 'artifact box',
+        'options', 'auto scale', 'dock', 'side panel', 'folder',
+        '太郎', '提醒', '通知', '声音', '提示音', '目录', '遗物', '神器', '窗口面板', '自动缩放', '侧栏', '吸附',
+        'タロウ', 'ウィンドウパネル', '自動スケール',
+      ],
       tab: 'tarou',
     },
     {
@@ -379,22 +386,14 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: t('tabs.acceleratorTitle'),
       badge: badgeTab,
       keywords: [
-        'accelerator',
-        'proxy',
-        'cache',
-        'ram',
-        'slru',
-        'log',
-        'sse',
-        'acgpower',
-        'ca',
-        '加速',
-        '代理',
-        '缓存',
-        '日志',
-        '高速化',
-        'プロキシ',
-        'キャッシュ',
+        'accelerator', 'boost', 'engine', 'proxy', 'upstream', 'system proxy',
+        'direct', 'tun', 'socks5', 'clash', 'v2ray', 'cache', 'ram', 'disk', 'slru',
+        'prefetch', 'warmup', 'shimakaze', 'acgpower', 'ca', 'tls', 'ssl', 'certificate',
+        'latency', 'ping', 'speed', 'p50', 'audit', 'repair', 'slim', 'logs', 'sse', 'port',
+        '加速', '引擎', '上游代理', '系统代理', '直连', '探测', '测速', '延迟',
+        '内存缓存', '磁盘缓存', '缓存目录', '预取', '预热', '岛风go', '兼容模式',
+        '证书', '校验', '修复', '瘦身', '清理旧版', '日志', '端口',
+        '高速化', 'システムプロキシ', '直結', 'キャッシュ', 'メモリ', '遅延', '島風', '証明書', 'ログ',
       ],
       tab: 'accelerator',
     },
@@ -404,8 +403,25 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('tabs.bookmarks'),
       description: t('tabs.bookmarksTitle'),
       badge: badgeTab,
-      keywords: ['bookmark', 'bar', 'overlay', 'shortcut', '书签', '悬浮书签', 'ブックマーク'],
+      keywords: [
+        'bookmarks', 'overlay', 'shortcuts', 'keymap', 'hover', 'reload', 'opacity', 'import', 'export',
+        '悬浮书签', '快捷键', '悬停绑定', '同页刷新', '透明度', '导入', '导出',
+        'ブックマーク', '栞', 'ショートカット',
+      ],
       tab: 'bookmarks',
+    },
+    {
+      id: 'sec-bookmarks-topbar',
+      kind: 'action',
+      label: t('bookmarks.topBarCardTitle'),
+      description: `${t('tabs.bookmarks')} · ${t('settings.window.topToolbarItemQuickSites')}`,
+      badge: badgeTab,
+      keywords: [
+        'bookmarks', 'top bar', 'quick sites', 'guide', 'wiki', 'nga', 'gamewith', 'kamigame', 'huiji', 'external',
+        '顶部书签栏', '常用网址', '攻略站', '灰机', '外部网址',
+        '上部ブックマークバー', 'よく使うサイト', '攻略サイト',
+      ],
+      actionId: 'open-top-bar-bookmarks',
     },
     {
       id: 'tab-floating-ball',
@@ -413,7 +429,12 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('tabs.floatingBall'),
       description: t('tabs.floatingBallTitle'),
       badge: badgeTab,
-      keywords: ['floating', 'ball', 'bubble', 'orb', '悬浮球', 'フローティング'],
+      keywords: [
+        'floating', 'ball', 'bubble', 'orb', 'liquid', 'glass', 'shortcuts', 'keymap',
+        'mouse', 'side', 'middle', 'toolbar', 'reload', 'opacity', 'color',
+        '悬浮球', '液态玻璃', '快捷键', '侧键', '中键', '固定顶栏', '同页刷新', '透明度', '浓度', '复位',
+        'フローティング', '浮遊ボタン', 'ショートカット',
+      ],
       tab: 'floatingBall',
     },
     {
@@ -422,11 +443,31 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('tabs.gestures'),
       description: t('tabs.gesturesTitle'),
       badge: badgeTab,
-      keywords: isMac
-        ? ['gesture', 'mouse', 'trackpad', 'swipe', 'option', '手势', '触控板', '滑动', 'ジェスチャー']
-        : ['gesture', 'mouse', 'right', 'trail', '手势', '鼠标', 'ジェスチャー'],
+      keywords: [
+        'gesture', 'mouse', 'right', 'trail', 'back', 'forward', 'reload', 'record', 'color', 'width',
+        ...(isMac ? ['trackpad', 'swipe', 'option', 'control', '触控板', '双指', '轻扫', '滑动', 'トラックパッド', 'スワイプ'] : []),
+        '鼠标手势', '轨迹', '右键', '后退', '前进', '刷新', '录制',
+        'ジェスチャー', 'マウス', '戻る', '進む',
+      ],
       tab: 'settings',
     },
+    ...(isMac
+      ? [
+          {
+            id: 'sec-trackpad-swipe',
+            kind: 'section' as const,
+            label: t('settings.trackpadSwipe.title'),
+            description: t('settings.trackpadSwipe.enable'),
+            badge: badgeTab,
+            keywords: [
+              'trackpad', 'swipe', 'two finger', 'gesture', 'back', 'forward', 'natural', 'scroll', 'direction',
+              '触控板', '双指轻扫', '滑动', '后退', '前进', '方向', '反转', '自然滚动',
+              'トラックパッド', 'スワイプ', 'ジェスチャー', '戻る', '進む',
+            ],
+            tab: 'settings' as const,
+          },
+        ]
+      : []),
     {
       id: 'tab-accounts',
       kind: 'section',
@@ -434,30 +475,29 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: t('tabs.accountsTitle'),
       badge: badgeTab,
       keywords: [
-        'account',
-        'profile',
-        'switch',
-        'hibernate',
-        'cookie',
-        'session',
-        'chips',
-        'login',
-        '账号',
-        '多开',
-        '休眠',
-        '登录',
-        'アカウント',
+        'accounts', 'profiles', 'switch', 'create', 'delete', 'rename', 'reorder',
+        'hibernate', 'cookie', 'session', 'chips', 'login', 'logout', 'alt', 'multi',
+        'entry', 'web', 'steam', 'gree', 'mobage', 'dmm', 'yahoo', 'dock',
+        '账号', '小号', '副号', '多开', '新建', '删除', '重命名', '排序',
+        '休眠', '登录', '登出', '退出登录', '清理登录态', '入口', '色标', '吸附',
+        'アカウント', 'マルチ', 'サブ垢', 'ログイン', 'スリープ',
       ],
       tab: 'accounts',
     },
-    // Quick Actions
+  ]
+}
+
+function buildQuickActionItems(t: TranslateFn, engineConnected: boolean): QuickSearchItem[] {
+  const badgeAction = t('settings.quickSearch.badgeAction')
+
+  return [
     {
       id: 'act-toggle-theme',
       kind: 'action',
       label: t('settings.quickSearch.actionToggleTheme'),
       description: t('settings.appearance.themeLabel'),
       badge: badgeAction,
-      keywords: ['theme', 'dark', 'light', 'toggle', '主题', '深色', '浅色', '切换', 'テーマ'],
+      keywords: ['theme', 'dark', 'light', 'night', 'toggle', '主题', '深色', '浅色', '暗黑', '切换', 'テーマ', 'ダーク', 'ライト'],
       actionId: 'toggle-theme',
     },
     {
@@ -466,7 +506,7 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.quickSearch.actionOpenCompanion'),
       description: t('toolbar.companion'),
       badge: badgeAction,
-      keywords: ['companion', 'dual', 'window', '伴随', '双开', '新窗口', 'コンパニオン'],
+      keywords: ['companion', 'dual', 'split', 'window', '伴随窗', '双开', '分屏', '新窗口', 'コンパニオン'],
       actionId: 'open-companion',
     },
     {
@@ -476,20 +516,9 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       description: t('settings.quickSearch.actionHealthCheckDesc'),
       badge: badgeAction,
       keywords: [
-        'health',
-        'check',
-        'diagnose',
-        'network',
-        'proxy',
-        'ca',
-        'cache',
-        'repair',
-        '体检',
-        '诊断',
-        '网络',
-        '修复',
-        '代理',
-        '診断',
+        'health', 'check', 'diagnostics', 'troubleshooting', 'network', 'latency', 'ping', 'proxy', 'ca', 'cache', 'repair',
+        '体检', '诊断', '排障', '网络', '测速', '延迟', '修复', '代理',
+        '診断', 'トラブルシューティング',
       ],
       actionId: 'run-healthcheck',
     },
@@ -501,7 +530,7 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
             label: t('settings.quickSearch.actionClearRam'),
             description: t('accelerator.clearRam'),
             badge: badgeAction,
-            keywords: ['clear', 'ram', 'memory', 'cache', '清空', '内存', '缓存', 'メモリ'],
+            keywords: ['clear', 'flush', 'ram', 'slru', 'memory', 'cache', '清空', '释放', '内存', '缓存', 'メモリ'],
             actionId: 'clear-ram-cache' as const,
           },
         ]
@@ -512,10 +541,21 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       label: t('settings.quickSearch.actionReopenOnboarding'),
       description: t('settings.onboarding.title'),
       badge: badgeAction,
-      keywords: ['onboarding', 'guide', 'setup', '引导', '首次', 'ガイド'],
+      keywords: ['onboarding', 'guide', 'wizard', 'setup', 'welcome', '引导', '首次', '重开', '向导', 'ガイド', '初回'],
       actionId: 'reopen-onboarding',
     },
   ]
+}
+
+function buildProfileItems(
+  t: TranslateFn,
+  profiles: readonly ProfileInfo[],
+  currentProfileId: string,
+  displayProfileName: (profile: ProfileInfo) => string,
+): QuickSearchItem[] {
+  const badgeAccount = t('settings.quickSearch.badgeAccount')
+  const hint = t('settings.quickSearch.switchAccountHint')
+  const items: QuickSearchItem[] = []
 
   for (const profile of profiles) {
     if (profile.id === currentProfileId) continue
@@ -524,7 +564,7 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       id: `profile-${profile.id}`,
       kind: 'profile',
       label: name,
-      description: t('settings.quickSearch.switchAccountHint'),
+      description: hint,
       badge: badgeAccount,
       keywords: ['account', 'profile', 'switch', '账号', '切换', 'アカウント', name],
       profileId: profile.id,
@@ -533,6 +573,70 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
   }
 
   return items
+}
+
+export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): QuickSearchItem[] {
+  const { t, profiles, currentProfileId, isMac, isGreeEntry, engineConnected, displayProfileName } =
+    params
+
+  return [
+    ...buildSettingsSectionItems(t, isGreeEntry),
+    ...buildPanelTabItems(t, isMac),
+    ...buildQuickActionItems(t, engineConnected),
+    ...buildProfileItems(t, profiles, currentProfileId, displayProfileName),
+  ]
+}
+
+interface PreparedQuickSearchItem {
+  item: QuickSearchItem
+  label: string
+  labelCompact: string
+  desc: string
+  descCompact: string
+  keywords: readonly string[]
+  keywordsCompact: readonly string[]
+}
+
+const COMPACT_RE = /[\s-]+/g
+const preparedIndexCache = new WeakMap<
+  readonly QuickSearchItem[],
+  readonly PreparedQuickSearchItem[]
+>()
+
+function toCompact(text: string): string {
+  return text.replace(COMPACT_RE, '')
+}
+
+function getPreparedItems(
+  items: readonly QuickSearchItem[],
+): readonly PreparedQuickSearchItem[] {
+  const cached = preparedIndexCache.get(items)
+  if (cached) return cached
+
+  const prepared = items.map((item): PreparedQuickSearchItem => {
+    const label = item.label.toLowerCase()
+    const desc = item.description.toLowerCase()
+    const keywords = item.keywords.map((k) => k.toLowerCase())
+    const keywordsCompact: string[] = []
+    for (const k of keywords) {
+      const compact = toCompact(k)
+      if (compact !== k) {
+        keywordsCompact.push(compact)
+      }
+    }
+    return {
+      item,
+      label,
+      labelCompact: toCompact(label),
+      desc,
+      descCompact: toCompact(desc),
+      keywords,
+      keywordsCompact,
+    }
+  })
+
+  preparedIndexCache.set(items, prepared)
+  return prepared
 }
 
 export function filterQuickSearchItems(
@@ -544,28 +648,36 @@ export function filterQuickSearchItems(
   if (!query) {
     return items.slice(0, limit)
   }
+
   const tokens = query.split(/\s+/).filter(Boolean)
+  const prepared = getPreparedItems(items)
   const scored: Array<{ item: QuickSearchItem; score: number }> = []
 
-  for (const item of items) {
-    const label = item.label.toLowerCase()
-    const desc = item.description.toLowerCase()
-    const kw = item.keywords.map((k) => k.toLowerCase())
+  for (const entry of prepared) {
     let totalScore = 0
     let matchedAll = true
 
     for (const tok of tokens) {
-      if (label === tok) {
+      const tokCompact = toCompact(tok)
+      if (entry.label === tok) {
         totalScore += 100
-      } else if (label.startsWith(tok)) {
+      } else if (entry.label.startsWith(tok)) {
         totalScore += 60
-      } else if (label.includes(tok)) {
+      } else if (entry.label.includes(tok)) {
         totalScore += 40
-      } else if (kw.some((k) => k === tok)) {
+      } else if (entry.keywords.some((k) => k === tok)) {
         totalScore += 32
-      } else if (kw.some((k) => k.includes(tok))) {
+      } else if (entry.keywords.some((k) => k.includes(tok))) {
         totalScore += 20
-      } else if (desc.includes(tok)) {
+      } else if (tokCompact && entry.labelCompact.includes(tokCompact)) {
+        totalScore += 18
+      } else if (
+        tokCompact &&
+        ((tokCompact !== tok && entry.keywords.some((k) => k.includes(tokCompact))) ||
+          entry.keywordsCompact.some((k) => k.includes(tokCompact)))
+      ) {
+        totalScore += 14
+      } else if (entry.desc.includes(tok) || (tokCompact && entry.descCompact.includes(tokCompact))) {
         totalScore += 10
       } else {
         matchedAll = false
@@ -574,7 +686,7 @@ export function filterQuickSearchItems(
     }
 
     if (matchedAll) {
-      scored.push({ item, score: totalScore })
+      scored.push({ item: entry.item, score: totalScore })
     }
   }
 

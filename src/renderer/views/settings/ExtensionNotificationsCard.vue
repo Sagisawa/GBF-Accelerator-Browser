@@ -11,7 +11,7 @@ const { t } = useI18n()
 </script>
 
 <template>
-  <UiCard>
+  <UiCard data-settings-section="notifications" class="scroll-mt-2">
     <UiCardHeader :title="t('settings.notifications.title')">
       <template #icon><Bell class="w-4 h-4 text-sys-blue" /></template>
     </UiCardHeader>

@@ -226,20 +226,25 @@ async function handleConfirmClearAllData(): Promise<void> {
       {{ dataFeedback.text }}
     </UiInsetPanel>
 
-    <div class="hairline-t pt-2.5 flex flex-col">
-      <div class="flex items-center gap-1.5 pt-0.5">
-        <Bug class="w-3.5 h-3.5 text-sys-blue shrink-0" />
-        <span class="text-fs-12 font-semibold text-label-secondary">
-          {{ t('settings.debugMode.title') }}
-        </span>
+    <div class="hairline-t pt-2.5">
+      <div
+        data-settings-section="debug-mode"
+        class="-mx-1.5 px-1.5 flex flex-col scroll-mt-2"
+      >
+        <div class="flex items-center gap-1.5 pt-0.5">
+          <Bug class="w-3.5 h-3.5 text-sys-blue shrink-0" />
+          <span class="text-fs-12 font-semibold text-label-secondary">
+            {{ t('settings.debugMode.title') }}
+          </span>
+        </div>
+        <UiSettingRow
+          class="pb-0.5"
+          :label="t('settings.debugMode.label')"
+          :description="t('settings.debugMode.description')"
+          :model-value="store.appSettings.debugMode"
+          @update:model-value="store.setDebugMode($event)"
+        />
       </div>
-      <UiSettingRow
-        class="pb-0.5"
-        :label="t('settings.debugMode.label')"
-        :description="t('settings.debugMode.description')"
-        :model-value="store.appSettings.debugMode"
-        @update:model-value="store.setDebugMode($event)"
-      />
     </div>
   </UiCard>
 </template>
