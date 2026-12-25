@@ -1,14 +1,15 @@
-import { dialog, ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { dialog, type MenuItemConstructorOptions } from 'electron'
 import type {
   CustomExtensionActionResult,
   CustomExtensionViewTarget,
 } from '@shared/customExtensions'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { UserscriptActionResult, UserscriptMenuCommand } from '@shared/userscripts'
-import type { TarouHostStatus, TarouMenuActionId, TarouViewTarget } from '@shared/types'
+import type { TarouHostStatus, TarouMenuActionId } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
 import { createMenuIconFromDataUrl } from '../appIcon'
 import type { IpcContext } from './context'
+import { handleTypedIpc, onTypedIpc } from './typedRegister'
 
 const VALID_TAROU_MENU_ACTIONS = new Set<string>(['reloadTarou', 'manageTarou', 'backToTarou'])
 
@@ -364,13 +365,13 @@ export function buildToolbarCustomExtensionsMenuTemplate(
 }
 
 export function registerExtensionIpc(ctx: IpcContext): void {
-  ipcMain.handle(IPC_CHANNELS.TAROU_GET_STATUS, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_GET_STATUS, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.tarouHost.getStatus()
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_SELECT_DIR, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_SELECT_DIR, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const win = ctx.resolveSenderWindow(event.sender, runtime)
@@ -391,7 +392,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return { canceled: false, status }
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_SET_ENABLED, async (event, enabled: boolean) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_SET_ENABLED, async (event, enabled) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const gameTabId = runtime.windowManager.getGameTabInfo().id
@@ -400,45 +401,44 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return status
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, (event, enabled: boolean) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_SET_SOUND_ENABLED, (event, enabled) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.setTarouSoundEnabled(Boolean(enabled))
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED, (event, enabled: boolean) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_SET_AUTO_SCALE_ENABLED, (event, enabled) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.setTarouAutoScaleEnabled(Boolean(enabled))
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_RELOAD, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TAROU_RELOAD, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return reloadTarouForRuntime(runtime)
   })
 
-  ipcMain.handle(IPC_CHANNELS.TAROU_OPEN_VIEW, (event, target: TarouViewTarget) => {
-    const runtime = ctx.resolveShellRuntime(event.sender)
-    if (!runtime) return
-    const status = runtime.tarouHost.getStatus()
-    if (!status.loaded) return
-    const gameTabId = runtime.windowManager.getGameTabInfo().id
-    const viewPath = runtime.extensionBridge.resolveQuickViewPath?.(target, gameTabId)
-    if (!viewPath) return
-    runtime.extensionBridge.openExtensionPopup(viewPath)
-  })
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.TAROU_OPEN_VIEW,
+    (event, target) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) return
+      const status = runtime.tarouHost.getStatus()
+      if (!status.loaded) return
+      const gameTabId = runtime.windowManager.getGameTabInfo().id
+      const viewPath = runtime.extensionBridge.resolveQuickViewPath?.(target, gameTabId)
+      if (!viewPath) return
+      runtime.extensionBridge.openExtensionPopup(viewPath)
+    },
+    { unauthorizedReturn: () => undefined },
+  )
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.TAROU_OPEN_ACTION_MENU,
-    (
-      event,
-      payload?: {
-        items?: Array<{ id?: string; label?: string }>
-        anchor?: { left?: number; top?: number; right?: number; bottom?: number }
-        theme?: string
-      },
-    ) => {
+    (event, payload) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) return
       const parentWin = ctx.resolveSenderWindow(event.sender, runtime)
@@ -474,17 +474,19 @@ export function registerExtensionIpc(ctx: IpcContext): void {
         },
       })
     },
+    { unauthorizedReturn: () => undefined },
   )
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_GET_STATUS, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.userscriptHost.getStatus()
   })
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.USERSCRIPTS_SET_MASTER_ENABLED,
-    async (event, enabled: boolean, riskAcknowledged?: boolean) => {
+    async (event, enabled, riskAcknowledged) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       return runtime.userscriptHost.setMasterEnabled(Boolean(enabled), {
@@ -493,9 +495,10 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.USERSCRIPTS_SET_CLIPBOARD_READ_ENABLED,
-    async (event, enabled: boolean) => {
+    async (event, enabled) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -504,7 +507,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_IMPORT_FILE, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -528,7 +531,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return { ...imported, canceled: false }
   })
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, async (event, rawUrl: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_IMPORT_URL, async (event, rawUrl) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -536,9 +539,10 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.userscriptHost.importUrl(String(rawUrl || ''))
   })
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.USERSCRIPTS_SET_SCRIPT_ENABLED,
-    async (event, scriptId: string, enabled: boolean) => {
+    async (event, scriptId, enabled) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -547,7 +551,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, async (event, scriptId: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_RELOAD_SCRIPT, async (event, scriptId) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -555,7 +559,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.userscriptHost.reloadScriptFromSource(String(scriptId || ''))
   })
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_RELOAD_ALL, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -563,7 +567,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.userscriptHost.reloadAllScripts()
   })
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE, async (event, scriptId: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_CLEAR_STORAGE, async (event, scriptId) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -571,7 +575,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.userscriptHost.clearScriptStorage(String(scriptId || ''))
   })
 
-  ipcMain.handle(IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, async (event, scriptId: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.USERSCRIPTS_REMOVE_SCRIPT, async (event, scriptId) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenUserscriptsDisabled(runtime, ctx.t)
@@ -579,15 +583,16 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.userscriptHost.removeScript(String(scriptId || ''))
   })
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_GET_STATUS, (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     return runtime.customExtensionHost.getStatus()
   })
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_MASTER_ENABLED,
-    async (event, enabled: boolean, riskAcknowledged?: boolean) => {
+    async (event, enabled, riskAcknowledged) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       const gameTabId = runtime.windowManager.getGameTabInfo().id
@@ -597,7 +602,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_IMPORT_DIR, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -622,9 +627,10 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return { ...imported, canceled: false }
   })
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.CUSTOM_EXTENSIONS_SET_ENABLED,
-    async (event, id: string, enabled: boolean) => {
+    async (event, id, enabled) => {
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) throw new Error('Unauthorized IPC sender')
       const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -638,7 +644,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD, async (event, id: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD, async (event, id) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -647,7 +653,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.customExtensionHost.reloadExtension(String(id || ''), gameTabId)
   })
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL, async (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_RELOAD_ALL, async (event) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -656,7 +662,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.customExtensionHost.reloadAll(gameTabId)
   })
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE, async (event, id: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_REMOVE, async (event, id) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -664,7 +670,7 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.customExtensionHost.removeExtension(String(id || ''))
   })
 
-  ipcMain.handle(IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION, (event, id: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_TRIGGER_ACTION, (event, id) => {
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) throw new Error('Unauthorized IPC sender')
     const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
@@ -672,40 +678,37 @@ export function registerExtensionIpc(ctx: IpcContext): void {
     return runtime.customExtensionHost.triggerAction(String(id || ''))
   })
 
-  ipcMain.handle(
-    IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW,
-    (event, id: string, target: CustomExtensionViewTarget) => {
-      const runtime = ctx.resolveShellRuntime(event.sender)
-      if (!runtime) throw new Error('Unauthorized IPC sender')
-      const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
-      if (blocked) return blocked
-      const validTarget: CustomExtensionViewTarget =
-        target === 'sidePanel' || target === 'options' ? target : 'popup'
-      return runtime.customExtensionHost.openView(String(id || ''), validTarget)
-    },
-  )
+  handleTypedIpc(ctx, IPC_CHANNELS.CUSTOM_EXTENSIONS_OPEN_VIEW, (event, id, target) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) throw new Error('Unauthorized IPC sender')
+    const blocked = rejectWhenCustomExtensionsDisabled(runtime, ctx.t)
+    if (blocked) return blocked
+    const validTarget: CustomExtensionViewTarget =
+      target === 'sidePanel' || target === 'options' ? target : 'popup'
+    return runtime.customExtensionHost.openView(String(id || ''), validTarget)
+  })
 
-  ipcMain.handle(IPC_CHANNELS.EXTENSION_NOTIFICATION_GET_SNAPSHOT, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.EXTENSION_NOTIFICATION_GET_SNAPSHOT, (event) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return null
     return ctx.extensionNotificationOverlay.getSnapshot()
   })
-  ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_DISMISS, (event, id: string) => {
+  onTypedIpc(ctx, IPC_CHANNELS.EXTENSION_NOTIFICATION_DISMISS, (event, id) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
     if (typeof id === 'string' && id) {
       ctx.extensionNotificationOverlay.dismiss(id)
     }
   })
-  ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_CLICK, (event, id: string) => {
+  onTypedIpc(ctx, IPC_CHANNELS.EXTENSION_NOTIFICATION_CLICK, (event, id) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
     if (typeof id === 'string' && id) {
       ctx.extensionNotificationOverlay.click(id)
     }
   })
-  ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_HOVER, (event, id: string | null) => {
+  onTypedIpc(ctx, IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_HOVER, (event, id) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
     ctx.extensionNotificationOverlay.setHover(typeof id === 'string' ? id : null)
   })
-  ipcMain.on(IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_INTERACTIVE, (event, interactive: boolean) => {
+  onTypedIpc(ctx, IPC_CHANNELS.EXTENSION_NOTIFICATION_SET_INTERACTIVE, (event, interactive) => {
     if (!ctx.extensionNotificationOverlay?.ownsWebContents(event.sender)) return
     ctx.extensionNotificationOverlay.setInteractive(Boolean(interactive))
   })

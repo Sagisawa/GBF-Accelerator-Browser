@@ -12,6 +12,7 @@ import {
   type GestureConfig,
   type GestureOverlayFrame,
   type GesturePoint,
+  type GesturePointerPhase,
 } from '@shared/gestures'
 import { translate } from '@shared/i18n'
 import { DEFAULT_GAME_ENTRY, type AppLanguage, type GameEntryId } from '@shared/types'
@@ -24,7 +25,7 @@ import {
 import type { DiagnosticsSink } from './diagnostics'
 import type { GestureOverlay } from './gestureOverlay'
 
-export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
+export type { GesturePointerPhase }
 
 /**
  * Which input produced the pointer event. `mouse` is the in-page right-button drag;

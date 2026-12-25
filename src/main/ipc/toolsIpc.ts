@@ -1,25 +1,13 @@
 import fs from 'node:fs'
-import { clipboard, dialog, ipcMain, type MenuItemConstructorOptions } from 'electron'
+import { clipboard, dialog, type MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import {
-  describeMouseButton,
-  type BookmarkConfig,
-  type BookmarkItem,
-  type MouseButtonInput,
-} from '@shared/bookmarks'
+import { describeMouseButton } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
-import type {
-  FloatingBallConfigPatch,
-  FloatingBallCreateInput,
-  FloatingBallItemPatch,
-  FloatingBallPosition,
-} from '@shared/floatingBall'
-import type { GestureConfig } from '@shared/gestures'
-import type { GesturePointerPhase } from '../gestureManager'
 import { setModifierGestureInputFocused } from '../macModifierGesture'
 import type { ProfileRuntime } from '../profileRuntime'
 import { isPlainTextOnlyClipboardItems } from '../raidIdAutoPaste'
 import type { IpcContext } from './context'
+import { handleTypedIpc, onTypedIpc } from './typedRegister'
 
 /** Electron menus treat `&` as a mnemonic marker; user file names must be escaped. */
 function escapeMenuLabel(value: string): string {
@@ -99,32 +87,12 @@ export function buildDownloadsMenuTemplate(
 }
 
 export function registerToolsIpc(ctx: IpcContext): void {
-  /**
-   * Management/write channels below are shell-only (main shell, inline tool panel view, detached
-   * tool panel window) because only `shellPreload.ts` exposes them.
-   *
-   * Do NOT apply this to overlay-owned channels: `floatingBallOverlayPreload.ts`
-   * (saveCurrentUrl / navigateSaved / getOverlaySnapshot / commitPosition / setInteractive /
-   * context menu),
-   * `bookmarkOverlayPreload.ts` (getState / activateIndex / hovered / context menu) and
-   * `gamePreload.ts` (metrics / gesture pointer / input focus / mouse keymap) legitimately
-   * arrive from non-shell webContents.
-   */
-  const requireShellSender = (sender: Electron.WebContents): void => {
-    if (!ctx.isShellSender(sender)) throw new Error('Unauthorized IPC sender')
-  }
-  const isShellSender = (sender: Electron.WebContents): boolean => ctx.isShellSender(sender)
-
-  ipcMain.handle(IPC_CHANNELS.GESTURE_GET_CONFIG, () => ctx.gestureManager.getConfig())
-  ipcMain.handle(IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (event, patch: Partial<GestureConfig>) => {
-    requireShellSender(event.sender)
-    return ctx.gestureManager.updateConfig(patch)
-  })
-  ipcMain.handle(IPC_CHANNELS.GESTURE_RESET_CONFIG, (event) => {
-    requireShellSender(event.sender)
-    return ctx.gestureManager.resetConfig()
-  })
-  ipcMain.on(IPC_CHANNELS.GESTURE_POINTER_EVENT, (event, phase: GesturePointerPhase) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.GESTURE_GET_CONFIG, () => ctx.gestureManager.getConfig())
+  handleTypedIpc(ctx, IPC_CHANNELS.GESTURE_UPDATE_CONFIG, (_event, patch) =>
+    ctx.gestureManager.updateConfig(patch),
+  )
+  handleTypedIpc(ctx, IPC_CHANNELS.GESTURE_RESET_CONFIG, () => ctx.gestureManager.resetConfig())
+  onTypedIpc(ctx, IPC_CHANNELS.GESTURE_POINTER_EVENT, (event, phase) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return
     const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
@@ -141,121 +109,122 @@ export function registerToolsIpc(ctx: IpcContext): void {
     }
   })
 
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_GET_STATE, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_GET_STATE, (event) => {
     return ctx.bookmarkManager.getOverlayStateBySender?.(event.sender) ?? ctx.bookmarkManager.getState()
   })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (event, patch: Partial<BookmarkConfig>) => {
-    requireShellSender(event.sender)
-    return ctx.bookmarkManager.updateConfig(patch)
-  })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_SET_LIST, (event, list: BookmarkItem[]) => {
-    requireShellSender(event.sender)
-    return ctx.bookmarkManager.setList(list)
-  })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, (event) => {
-    requireShellSender(event.sender)
-    return ctx.bookmarkManager.resetDefaults({ preserveTopBar: true })
-  })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_IMPORT_JSON, async (event) => {
-    if (!isShellSender(event.sender)) {
-      return { canceled: true, error: 'Unauthorized IPC sender' }
-    }
-    const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
-    const opts: Electron.OpenDialogOptions = {
-      title: ctx.t('menus.importBookmarkTitle'),
-      properties: ['openFile'],
-      filters: [{ name: ctx.t('menus.jsonFilterName'), extensions: ['json'] }],
-    }
-    const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
-    if (result.canceled || result.filePaths.length === 0) {
-      return { canceled: true }
-    }
-    try {
-      const MAX_IMPORT_BYTES = 10 * 1024 * 1024
-      const stat = fs.statSync(result.filePaths[0])
-      if (!stat.isFile() || stat.size > MAX_IMPORT_BYTES) {
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, (_event, patch) =>
+    ctx.bookmarkManager.updateConfig(patch),
+  )
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_SET_LIST, (_event, list) =>
+    ctx.bookmarkManager.setList(list),
+  )
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_RESET_DEFAULTS, () =>
+    ctx.bookmarkManager.resetDefaults({ preserveTopBar: true }),
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.BOOKMARK_IMPORT_JSON,
+    async (event) => {
+      const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
+      const opts: Electron.OpenDialogOptions = {
+        title: ctx.t('menus.importBookmarkTitle'),
+        properties: ['openFile'],
+        filters: [{ name: ctx.t('menus.jsonFilterName'), extensions: ['json'] }],
+      }
+      const result = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts)
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true }
+      }
+      try {
+        const MAX_IMPORT_BYTES = 10 * 1024 * 1024
+        const stat = fs.statSync(result.filePaths[0])
+        if (!stat.isFile() || stat.size > MAX_IMPORT_BYTES) {
+          return {
+            canceled: false,
+            result: {
+              ok: false,
+              state: ctx.bookmarkManager.getState(),
+              warnings: [],
+              error: ctx.t('settings.dataManagement.errFileTooLarge'),
+            },
+          }
+        }
+        const content = fs.readFileSync(result.filePaths[0], 'utf8')
+        return {
+          canceled: false,
+          result: ctx.bookmarkManager.importFromJsonText(content, { preserveTopBar: 'auto' }),
+        }
+      } catch (err) {
         return {
           canceled: false,
           result: {
             ok: false,
             state: ctx.bookmarkManager.getState(),
             warnings: [],
-            error: ctx.t('settings.dataManagement.errFileTooLarge'),
+            error: err instanceof Error ? err.message : String(err),
           },
         }
       }
-      const content = fs.readFileSync(result.filePaths[0], 'utf8')
-      return {
-        canceled: false,
-        result: ctx.bookmarkManager.importFromJsonText(content, { preserveTopBar: 'auto' }),
+    },
+    { unauthorizedReturn: () => ({ canceled: true, error: 'Unauthorized IPC sender' }) },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.BOOKMARK_EXPORT_JSON,
+    async (event) => {
+      const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
+      const opts: Electron.SaveDialogOptions = {
+        title: ctx.t('menus.exportBookmarkTitle'),
+        defaultPath: 'GBF-Bookmark-Config.json',
+        filters: [{ name: ctx.t('menus.jsonFilterName'), extensions: ['json'] }],
       }
-    } catch (err) {
-      return {
-        canceled: false,
-        result: {
-          ok: false,
-          state: ctx.bookmarkManager.getState(),
-          warnings: [],
+      const result = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
+      if (result.canceled || !result.filePath) {
+        return { canceled: true }
+      }
+      try {
+        const payload = ctx.bookmarkManager.exportPayload()
+        fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8')
+        return { canceled: false, filePath: result.filePath }
+      } catch (err) {
+        return {
+          canceled: false,
           error: err instanceof Error ? err.message : String(err),
-        },
+        }
       }
-    }
-  })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_EXPORT_JSON, async (event) => {
-    if (!isShellSender(event.sender)) {
-      return { canceled: true, error: 'Unauthorized IPC sender' }
-    }
-    const win = ctx.resolveRuntime(event.sender)?.getMainWindow() ?? null
-    const opts: Electron.SaveDialogOptions = {
-      title: ctx.t('menus.exportBookmarkTitle'),
-      defaultPath: 'GBF-Bookmark-Config.json',
-      filters: [{ name: ctx.t('menus.jsonFilterName'), extensions: ['json'] }],
-    }
-    const result = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
-    if (result.canceled || !result.filePath) {
-      return { canceled: true }
-    }
-    try {
-      const payload = ctx.bookmarkManager.exportPayload()
-      fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8')
-      return { canceled: false, filePath: result.filePath }
-    } catch (err) {
-      return {
-        canceled: false,
-        error: err instanceof Error ? err.message : String(err),
-      }
-    }
-  })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL, (event, index: number) => {
-    requireShellSender(event.sender)
+    },
+    { unauthorizedReturn: () => ({ canceled: true, error: 'Unauthorized IPC sender' }) },
+  )
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL, (event, index) => {
     if (!Number.isInteger(index)) return { ok: false }
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return { ok: false }
     ctx.bookmarkManager.activateBookmarkByIndex(index, runtime.profileId)
     return { ok: true }
   })
-  ipcMain.handle(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION_FROM_SHELL, (event, index: number) => {
-    requireShellSender(event.sender)
+  handleTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION_FROM_SHELL, (event, index) => {
     if (!Number.isInteger(index)) return { ok: false }
     const runtime = ctx.resolveShellRuntime(event.sender)
     if (!runtime) return { ok: false }
     const ok = Boolean(ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId))
     return { ok }
   })
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR,
-    (event, fromIndex: number, toPosition: number) => {
-      requireShellSender(event.sender)
+    (_event, fromIndex, toPosition) => {
       if (!Number.isInteger(fromIndex) || !Number.isInteger(toPosition)) {
         return ctx.bookmarkManager.getState()
       }
       return ctx.bookmarkManager.reorderTopBarBookmark(fromIndex, toPosition)
     },
   )
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.BOOKMARK_OPEN_MANAGER,
-    (event, target?: number | 'top-bar') => {
-      requireShellSender(event.sender)
+    (event, target) => {
+      // Policy is `'push'` because main also emits this channel; enforce shell auth here.
+      if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
       const runtime = ctx.resolveShellRuntime(event.sender)
       if (!runtime) return
       const safeTarget =
@@ -266,7 +235,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.windowManager.openBookmarkManager(safeTarget)
     },
   )
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index: number) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX, (event, index) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.activateBookmarkByIndex(
@@ -274,7 +243,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION, (event, index: number) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION, (event, index) => {
     if (!Number.isInteger(index)) return
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
@@ -283,7 +252,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (event, index: number | null) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX, (event, index) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.setHoveredIndex(
@@ -291,7 +260,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (event, interactive: boolean) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERLAY_SET_INTERACTIVE, (event, interactive) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.setOverlayInteractive(
@@ -299,7 +268,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (event, index: number | null) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERLAY_CONTEXT_MENU, (event, index) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
     ctx.bookmarkManager.showOverlayContextMenu(
@@ -307,20 +276,17 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(
-    IPC_CHANNELS.BOOKMARK_HOVER_BIND_MOUSE,
-    (event, payload: { index: number | null; keymap: string }) => {
-      if (!payload || typeof payload !== 'object' || typeof payload.keymap !== 'string') return
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
-      ctx.bookmarkManager.bindHoveredKeymap(
-        payload.keymap,
-        payload.index,
-        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
-      )
-    },
-  )
-  ipcMain.on(IPC_CHANNELS.BOOKMARK_MOUSE_INPUT, (event, payload: MouseButtonInput) => {
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_HOVER_BIND_MOUSE, (event, payload) => {
+    if (!payload || typeof payload !== 'object' || typeof payload.keymap !== 'string') return
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsBookmarkOverlayWebContents(event.sender)) return
+    ctx.bookmarkManager.bindHoveredKeymap(
+      payload.keymap,
+      payload.index,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+    )
+  })
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_MOUSE_INPUT, (event, payload) => {
     if (!payload || typeof payload !== 'object' || typeof payload.button !== 'number') return
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return
@@ -334,7 +300,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.floatingBallManager.handleMouseKeymap?.(keyText, 'game', runtimeId)
     }
   })
-  ipcMain.on(IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
+  onTypedIpc(ctx, IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
     if (!ctx.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
     if (!ctx.isRaidIdGameSender(event.sender)) return
     void ctx.raidIdAutoPaster
@@ -346,7 +312,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       })
       .catch(() => {})
   })
-  ipcMain.on(IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused: boolean) => {
+  onTypedIpc(ctx, IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED, (event, focused) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return
     const isMainGame = event.sender === runtime.windowManager.getAliveGameWebContents()
@@ -360,52 +326,39 @@ export function registerToolsIpc(ctx: IpcContext): void {
     setModifierGestureInputFocused(runtimeId, Boolean(focused))
   })
 
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_STATE, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_GET_STATE, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.getState()
   })
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT, (event) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT, (event) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return null
     return runtime.floatingBallManager.getOverlaySnapshot(
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.handle(
-    IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG,
-    (event, patch: FloatingBallConfigPatch) => {
-      requireShellSender(event.sender)
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
-      return runtime.floatingBallManager.updateConfig(patch)
-    },
-  )
-  ipcMain.handle(
-    IPC_CHANNELS.FLOATING_BALL_ADD_BALL,
-    (event, input?: FloatingBallCreateInput) => {
-      requireShellSender(event.sender)
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
-      return runtime.floatingBallManager.addBall(input)
-    },
-  )
-  ipcMain.handle(
-    IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL,
-    (event, ballId: string, patch: FloatingBallItemPatch) => {
-      requireShellSender(event.sender)
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime) throw new Error('No active profile runtime')
-      return runtime.floatingBallManager.updateBall(ballId, patch)
-    },
-  )
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, (event, ballId: string) => {
-    requireShellSender(event.sender)
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_UPDATE_CONFIG, (event, patch) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.floatingBallManager.updateConfig(patch)
+  })
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_ADD_BALL, (event, input) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.floatingBallManager.addBall(input)
+  })
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL, (event, ballId, patch) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime) throw new Error('No active profile runtime')
+    return runtime.floatingBallManager.updateBall(ballId, patch)
+  })
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.removeBall(ballId)
   })
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, (event, ballId: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     // Mirrors AGENTS.md: only the shell surfaces and the floating-ball overlay itself may
@@ -421,7 +374,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED, (event, ballId: string) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) return { ok: false, navigated: false, reason: 'noRuntime' }
     if (
@@ -435,31 +388,26 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, (event, ballId: string) => {
-    requireShellSender(event.sender)
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_CLEAR_SAVED_URL, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.clearSavedUrl(ballId)
   })
-  ipcMain.handle(IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, (event, ballId: string) => {
-    requireShellSender(event.sender)
+  handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_RESET_POSITION, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.resetPosition(ballId)
   })
-  ipcMain.on(
-    IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION,
-    (event, ballId: string, position: FloatingBallPosition) => {
-      const runtime = ctx.resolveRuntime(event.sender)
-      if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
-      runtime.floatingBallManager.commitPosition(
-        ballId,
-        position,
-        runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
-      )
-    },
-  )
-  ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, (event, interactive: boolean) => {
+  onTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION, (event, ballId, position) => {
+    const runtime = ctx.resolveRuntime(event.sender)
+    if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
+    runtime.floatingBallManager.commitPosition(
+      ballId,
+      position,
+      runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
+    )
+  })
+  onTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE, (event, interactive) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.setOverlayInteractive(
@@ -467,7 +415,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE, (event, active: boolean) => {
+  onTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE, (event, active) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.setOverlayInteractionActive(
@@ -475,7 +423,7 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.on(IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, (event, ballId: string) => {
+  onTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime || !runtime.ownsFloatingBallOverlayWebContents(event.sender)) return
     runtime.floatingBallManager.showContextMenu(
@@ -483,10 +431,10 @@ export function registerToolsIpc(ctx: IpcContext): void {
       runtime.resolveInteractionRuntimeId(event.sender) ?? runtime.profileId,
     )
   })
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_CONTEXT_MENU,
-    (event, ballId: string, anchorX?: number) => {
-      requireShellSender(event.sender)
+    (event, ballId, anchorX) => {
       const runtime = ctx.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       if (typeof ballId !== 'string' || !ballId) return
@@ -498,10 +446,10 @@ export function registerToolsIpc(ctx: IpcContext): void {
       })
     },
   )
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_OVERFLOW_MENU,
-    (event, ballIds: string[], anchorX?: number) => {
-      requireShellSender(event.sender)
+    (event, ballIds, anchorX) => {
       const runtime = ctx.resolveRuntime(event.sender)
       if (!runtime) throw new Error('No active profile runtime')
       const safeIds = Array.isArray(ballIds)
@@ -515,36 +463,62 @@ export function registerToolsIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_GET_LIST, (event) => {
-    return ctx.resolveShellRuntime(event.sender)?.downloadManager.getDownloads() ?? []
-  })
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CANCEL, (event, id: string) => {
-    const runtime = ctx.resolveShellRuntime(event.sender)
-    if (!runtime || typeof id !== 'string') return false
-    return runtime.downloadManager.cancel(id)
-  })
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_OPEN_FILE, async (event, id: string) => {
-    const runtime = ctx.resolveShellRuntime(event.sender)
-    if (!runtime || typeof id !== 'string') return false
-    return runtime.downloadManager.openFile(id)
-  })
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER, (event, id: string) => {
-    const runtime = ctx.resolveShellRuntime(event.sender)
-    if (!runtime || typeof id !== 'string') return false
-    return runtime.downloadManager.showInFolder(id)
-  })
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED, (event) => {
-    return ctx.resolveShellRuntime(event.sender)?.downloadManager.clearFinished() ?? []
-  })
-  ipcMain.handle(IPC_CHANNELS.DOWNLOADS_POPUP_MENU, (event, anchorX?: number) => {
-    const runtime = ctx.resolveShellRuntime(event.sender)
-    if (!runtime) return
-    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
-    runtime.windowManager.popupToolbarMenu(
-      buildDownloadsMenuTemplate(ctx, runtime),
-      anchorX,
-      undefined,
-      targetWin,
-    )
-  })
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_GET_LIST,
+    (event) => ctx.resolveShellRuntime(event.sender)?.downloadManager.getDownloads() ?? [],
+    { unauthorizedReturn: () => [] },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_CANCEL,
+    (event, id) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.cancel(id)
+    },
+    { unauthorizedReturn: () => false },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_OPEN_FILE,
+    async (event, id) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.openFile(id)
+    },
+    { unauthorizedReturn: () => false },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_SHOW_IN_FOLDER,
+    (event, id) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime || typeof id !== 'string') return false
+      return runtime.downloadManager.showInFolder(id)
+    },
+    { unauthorizedReturn: () => false },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_CLEAR_FINISHED,
+    (event) => ctx.resolveShellRuntime(event.sender)?.downloadManager.clearFinished() ?? [],
+    { unauthorizedReturn: () => [] },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.DOWNLOADS_POPUP_MENU,
+    (event, anchorX) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) return
+      const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+      runtime.windowManager.popupToolbarMenu(
+        buildDownloadsMenuTemplate(ctx, runtime),
+        anchorX,
+        undefined,
+        targetWin,
+      )
+    },
+    { unauthorizedReturn: () => undefined },
+  )
 }

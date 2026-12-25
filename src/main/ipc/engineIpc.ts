@@ -1,17 +1,14 @@
 import fs from 'node:fs'
-import { dialog, ipcMain, shell, type WebContents } from 'electron'
+import { dialog, shell, type WebContents } from 'electron'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type {
-  CacheDirAccessStatus,
-  EngineControlRequest,
-  EngineControlResponse,
-} from '@shared/types'
+import type { CacheDirAccessStatus, EngineControlResponse } from '@shared/types'
 import { normalizeCacheDir } from '../cacheDiscovery'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { EngineManager } from '../engineManager'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext, RuntimeCoordinator } from './context'
+import { handleTypedIpc, onTypedIpc } from './typedRegister'
 
 const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
   'GET',
@@ -398,34 +395,28 @@ export class SseStreamController {
 }
 
 export function registerEngineIpc(ctx: IpcContext): void {
-  ipcMain.handle(IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
+  handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
 
-  ipcMain.handle(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
+  handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
     ctx.managedProxyManager.getState(),
   )
-  ipcMain.handle(IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (event, enabled: boolean) => {
-    if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+  handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY, async (_event, enabled) => {
     const res = await ctx.managedProxyManager.setFollowSystemProxy(Boolean(enabled))
     return res.state
   })
-  ipcMain.handle(IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async (event) => {
-    if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
+  handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_REFRESH_SYSTEM_PROXY, async () => {
     const res = await ctx.managedProxyManager.syncIfNeeded({ force: true })
     return res.state
   })
 
-  ipcMain.on(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, (event, active: unknown) => {
-    // Only shell surfaces (main shell / inline panel / detached tool panel) show log panels.
-    if (!ctx.isShellSender(event.sender)) return
+  onTypedIpc(ctx, IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE, (event, active) => {
     ctx.setLogStreamActive(event.sender, Boolean(active))
   })
 
-  ipcMain.handle(
+  handleTypedIpc(
+    ctx,
     IPC_CHANNELS.ENGINE_CONTROL_REQUEST,
-    async (event, req: EngineControlRequest): Promise<EngineControlResponse> => {
-      if (!ctx.isShellSender(event.sender)) {
-        return { ok: false, status: 403, data: null, error: 'Unauthorized IPC sender' }
-      }
+    async (_event, req): Promise<EngineControlResponse> => {
       if (!req || typeof req !== 'object') {
         return { ok: false, status: 400, data: null, error: 'Invalid control request' }
       }
@@ -515,37 +506,48 @@ export function registerEngineIpc(ctx: IpcContext): void {
         }
       }
     },
+    {
+      unauthorizedReturn: () => ({
+        ok: false,
+        status: 403,
+        data: null,
+        error: 'Unauthorized IPC sender',
+      }),
+    },
   )
 
-  ipcMain.handle(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR, async (event) => {
-    const shellRuntime = ctx.resolveShellRuntime(event.sender)
-    if (!shellRuntime) {
-      return { canceled: true, path: null }
-    }
-    const win = shellRuntime.getMainWindow() ?? null
-    const title = ctx.t('menus.selectCacheDirTitle')
-    const result = win
-      ? await dialog.showOpenDialog(win, {
-          title,
-          properties: ['openDirectory', 'createDirectory'],
-        })
-      : await dialog.showOpenDialog({
-          title,
-          properties: ['openDirectory', 'createDirectory'],
-        })
-
-    if (result.canceled || result.filePaths.length === 0) {
-      return { canceled: true, path: null }
-    }
-    return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
-  })
-
-  ipcMain.handle(
-    IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS,
-    (event, dirPath?: string): CacheDirAccessStatus => {
-      if (!ctx.isShellSender(event.sender)) {
-        throw new Error('Unauthorized IPC sender')
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR,
+    async (event) => {
+      const shellRuntime = ctx.resolveShellRuntime(event.sender)
+      if (!shellRuntime) {
+        return { canceled: true, path: null }
       }
+      const win = shellRuntime.getMainWindow() ?? null
+      const title = ctx.t('menus.selectCacheDirTitle')
+      const result = win
+        ? await dialog.showOpenDialog(win, {
+            title,
+            properties: ['openDirectory', 'createDirectory'],
+          })
+        : await dialog.showOpenDialog({
+            title,
+            properties: ['openDirectory', 'createDirectory'],
+          })
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, path: null }
+      }
+      return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
+    },
+    { unauthorizedReturn: () => ({ canceled: true, path: null }) },
+  )
+
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS,
+    (_event, dirPath): CacheDirAccessStatus => {
       const raw =
         typeof dirPath === 'string' && dirPath.trim()
           ? dirPath.trim()
@@ -608,25 +610,27 @@ export function registerEngineIpc(ctx: IpcContext): void {
     },
   )
 
-  ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async (event) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    const info = ctx.engineManager.getInfo()
-    if (info.mode === 'spawned') {
-      return { ok: false, error: ctx.t('accelerator.consoleSpawnedOnly') }
-    }
-    if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
-      return { ok: false, error: ctx.t('accelerator.consoleNotConnected') }
-    }
-    try {
-      await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
-      return { ok: true }
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err),
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_OPEN_CONSOLE,
+    async () => {
+      const info = ctx.engineManager.getInfo()
+      if (info.mode === 'spawned') {
+        return { ok: false, error: ctx.t('accelerator.consoleSpawnedOnly') }
       }
-    }
-  })
+      if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
+        return { ok: false, error: ctx.t('accelerator.consoleNotConnected') }
+      }
+      try {
+        await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
+        return { ok: true }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    },
+    { unauthorizedReturn: () => ({ ok: false, error: 'Unauthorized IPC sender' }) },
+  )
 }

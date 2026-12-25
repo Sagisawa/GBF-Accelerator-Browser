@@ -1,16 +1,9 @@
-import { ipcMain, type MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { ClearProfileSessionInput } from '@shared/dataManagement'
-import {
-  DEFAULT_PROFILE_NAME,
-  type CreateProfileInput,
-  type RenameProfileInput,
-  type ReorderProfilesInput,
-  type SetProfileGameEntryInput,
-  type WindowDockSide,
-} from '@shared/types'
+import { DEFAULT_PROFILE_NAME, type WindowDockSide } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { IpcContext } from './context'
+import { handleTypedIpc } from './typedRegister'
 
 export function buildProfileMenuTemplate(
   ctx: IpcContext,
@@ -108,39 +101,38 @@ export function buildProfileMenuTemplate(
   return template
 }
 
+const unauthorizedProfileAction = () => ({ ok: false, error: 'Unauthorized IPC sender' })
+
 export function registerProfileIpc(ctx: IpcContext): void {
-  ipcMain.handle(IPC_CHANNELS.PROFILE_LIST, (event) => {
-    if (!ctx.isShellSender(event.sender)) throw new Error('Unauthorized IPC sender')
-    return ctx.profileManager.listProfiles()
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_CREATE, (event, input: CreateProfileInput) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    return ctx.profileManager.createProfile(input)
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_RENAME, (event, input: RenameProfileInput) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    const res = ctx.profileManager.renameProfile(input)
-    if (res.ok && res.profile) {
-      ctx.coordinator.getRuntime(res.profile.id)?.updateProfileInfo(res.profile)
-    }
-    return res
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_REORDER, (event, input: ReorderProfilesInput) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    return ctx.profileManager.reorderProfiles(input)
-  })
-  ipcMain.handle(
-    IPC_CHANNELS.PROFILE_SET_GAME_ENTRY,
-    (event, input: SetProfileGameEntryInput) => {
-      if (!ctx.isShellSender(event.sender)) {
-        return { ok: false, error: 'Unauthorized IPC sender' }
+  handleTypedIpc(ctx, IPC_CHANNELS.PROFILE_LIST, () => ctx.profileManager.listProfiles())
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_CREATE,
+    (_event, input) => ctx.profileManager.createProfile(input),
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_RENAME,
+    (_event, input) => {
+      const res = ctx.profileManager.renameProfile(input)
+      if (res.ok && res.profile) {
+        ctx.coordinator.getRuntime(res.profile.id)?.updateProfileInfo(res.profile)
       }
+      return res
+    },
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_REORDER,
+    (_event, input) => ctx.profileManager.reorderProfiles(input),
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_SET_GAME_ENTRY,
+    (_event, input) => {
       const res = ctx.profileManager.setProfileGameEntry(input)
       if (res.ok && res.profile) {
         ctx.coordinator
@@ -149,57 +141,71 @@ export function registerProfileIpc(ctx: IpcContext): void {
       }
       return res
     },
+    { unauthorizedReturn: unauthorizedProfileAction },
   )
-  ipcMain.handle(IPC_CHANNELS.PROFILE_DELETE, async (event, id: string) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    const res = await ctx.profileManager.deleteProfile(id)
-    if (res.ok) {
-      const primaryDock = ctx.coordinator.getPrimaryRuntime()?.windowDockManager as
-        | { removePlacement?: (windowKey: string) => unknown }
-        | undefined
-      primaryDock?.removePlacement?.(`profile:${id}`)
-    }
-    return res
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_OPEN, (event, id: string) => {
-    if (!ctx.isShellSender(event.sender)) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    return ctx.coordinator.openProfile(id)
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_SWITCH, (event, id: string) => {
-    const shellRuntime = ctx.resolveShellRuntime(event.sender)
-    if (!shellRuntime) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    return ctx.coordinator.switchProfile(id, shellRuntime)
-  })
-  ipcMain.handle(IPC_CHANNELS.PROFILE_HIBERNATE, (event, id: string) => {
-    const shellRuntime = ctx.resolveShellRuntime(event.sender)
-    if (!shellRuntime) {
-      return { ok: false, error: 'Unauthorized IPC sender' }
-    }
-    if (!ctx.coordinator.hibernateProfile) {
-      return { ok: false, error: 'Hibernate unsupported' }
-    }
-    return ctx.coordinator.hibernateProfile(id, shellRuntime)
-  })
-  ipcMain.handle(
-    IPC_CHANNELS.PROFILE_CLEAR_SESSION,
-    (event, input: ClearProfileSessionInput) => {
-      if (!ctx.isShellSender(event.sender)) {
-        return {
-          ok: false,
-          profileId: input?.profileId ?? '',
-          error: 'Unauthorized IPC sender',
-        }
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_DELETE,
+    async (_event, id) => {
+      const res = await ctx.profileManager.deleteProfile(id)
+      if (res.ok) {
+        const primaryDock = ctx.coordinator.getPrimaryRuntime()?.windowDockManager as
+          | { removePlacement?: (windowKey: string) => unknown }
+          | undefined
+        primaryDock?.removePlacement?.(`profile:${id}`)
       }
+      return res
+    },
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_OPEN,
+    (_event, id) => ctx.coordinator.openProfile(id),
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_SWITCH,
+    (event, id) => {
+      const shellRuntime = ctx.resolveShellRuntime(event.sender)
+      if (!shellRuntime) {
+        return unauthorizedProfileAction()
+      }
+      return ctx.coordinator.switchProfile(id, shellRuntime)
+    },
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_HIBERNATE,
+    (event, id) => {
+      const shellRuntime = ctx.resolveShellRuntime(event.sender)
+      if (!shellRuntime) {
+        return unauthorizedProfileAction()
+      }
+      if (!ctx.coordinator.hibernateProfile) {
+        return { ok: false, error: 'Hibernate unsupported' }
+      }
+      return ctx.coordinator.hibernateProfile(id, shellRuntime)
+    },
+    { unauthorizedReturn: unauthorizedProfileAction },
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.PROFILE_CLEAR_SESSION,
+    (_event, input) => {
       if (!ctx.dataManagementService) {
         return { ok: false, profileId: input.profileId, error: 'DataManagementService unavailable' }
       }
       return ctx.dataManagementService.clearProfileSession(input)
+    },
+    {
+      unauthorizedReturn: (input) => ({
+        ok: false,
+        profileId: input?.profileId ?? '',
+        error: 'Unauthorized IPC sender',
+      }),
     },
   )
 }

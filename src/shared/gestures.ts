@@ -9,6 +9,8 @@ import { translate } from './i18n'
 
 export type GestureDirection = 'U' | 'D' | 'L' | 'R'
 
+export type GesturePointerPhase = 'down' | 'move' | 'up' | 'cancel'
+
 /**
  * macOS-only gesture source: hold a single modifier and glide one finger on the
  * trackpad. `off` keeps the mouse-only behaviour; the setting is inert on other
