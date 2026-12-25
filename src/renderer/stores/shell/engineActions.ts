@@ -20,7 +20,9 @@ import {
   type UpstreamDetectResult,
 } from './types'
 
-export interface EngineActionsContext {
+export interface EngineActionsContext<
+  TEpochs = Readonly<Record<'engineInfo' | 'managedProxyState', number>>,
+> {
   engineInfo: Ref<EngineInfo>
   runtimeStatus: Ref<GoRuntimeStatus | null>
   cacheTaskStatus: Ref<GoCacheTaskStatus | null>
@@ -33,10 +35,10 @@ export interface EngineActionsContext {
   maxLogs: number
   stampLogEntries: (entries: LogEntry[]) => ShellLogEntry[]
   clearPendingSseLogs: () => void
-  capturePushEpochs: () => Record<string, number>
+  capturePushEpochs: () => TEpochs
   applyIfUnchanged: <T>(
     key: 'engineInfo' | 'managedProxyState',
-    startEpochs: Record<string, number>,
+    startEpochs: TEpochs,
     value: T,
     apply: (v: T) => void,
   ) => void
@@ -45,7 +47,7 @@ export interface EngineActionsContext {
 /**
  * Go acceleration engine control, cache maintenance, and upstream proxy actions.
  */
-export function createEngineActions(ctx: EngineActionsContext) {
+export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>) {
   const {
     engineInfo,
     runtimeStatus,

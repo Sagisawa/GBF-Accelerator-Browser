@@ -196,15 +196,8 @@ export const useShellStore = defineStore('shell', () => {
     clearPendingSseLogs: () => {
       pendingSseLogs = []
     },
-    capturePushEpochs: () => pushTracker.capture(),
-    applyIfUnchanged: (key, startEpochs, value, apply) => {
-      pushTracker.applyIfUnchanged(
-        key,
-        startEpochs as ReturnType<typeof pushTracker.capture>,
-        value as never,
-        apply as never,
-      )
-    },
+    capturePushEpochs: pushTracker.capture,
+    applyIfUnchanged: pushTracker.applyIfUnchanged,
   })
 
   const {

@@ -436,6 +436,34 @@ describe('ExtensionNotificationOverlay', () => {
       getPrimarySpy.mockReturnValue({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } } as never)
     }
   })
+
+  it('clears active entries and timers if the overlay window is closed externally', () => {
+    vi.useFakeTimers()
+    const overlay = new ExtensionNotificationOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      getAnchorWindow: () => null,
+    })
+    try {
+      overlay.push({
+        id: 'n-close',
+        sourceName: 'Ext',
+        title: 'Pending',
+        message: 'Should be cleared on close',
+        createdAt: 1000,
+      })
+      overlay.setHover('n-close')
+      const win = createdWindows[createdWindows.length - 1]
+      expect(overlay.getSnapshot().items).toHaveLength(1)
+
+      win.emit('closed')
+      expect(overlay.getSnapshot().items).toEqual([])
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      overlay.dispose()
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('BookmarkOverlay', () => {

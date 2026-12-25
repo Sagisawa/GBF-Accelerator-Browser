@@ -60,6 +60,9 @@ export class ExtensionNotificationOverlay {
           this.pushSnapshot()
         }
       },
+      onClosed: () => {
+        this.resetEntries()
+      },
     })
   }
 
@@ -202,8 +205,7 @@ export class ExtensionNotificationOverlay {
     }
   }
 
-  clearAll(): void {
-    const hadEntries = this.entries.length > 0
+  private resetEntries(): void {
     for (const entry of this.entries) {
       if (entry.timer) {
         clearTimeout(entry.timer)
@@ -212,6 +214,11 @@ export class ExtensionNotificationOverlay {
     }
     this.entries = []
     this.hoveredId = null
+  }
+
+  clearAll(): void {
+    const hadEntries = this.entries.length > 0
+    this.resetEntries()
     this.hideImmediate()
     if (hadEntries && !this.disposed) {
       this.pushSnapshot()
