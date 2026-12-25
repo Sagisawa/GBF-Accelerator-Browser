@@ -154,6 +154,27 @@ describe('AccountsTab.vue', () => {
       orderedIds: ['profile_alt1', 'profile_alt2', DEFAULT_PROFILE_ID],
     })
 
+    // Starting a pointer drag mid-FLIP immediately clears stale FLIP move class/inline transform
+    const firstItemEl = wrapper.findAll('[data-testid="account-order-item"]')[0]!
+      .element as HTMLElement
+    firstItemEl.classList.add('account-card-flip-move')
+    firstItemEl.style.transform = 'translate3d(0, 40px, 0)'
+    wrapper
+      .findAll('[data-testid="account-drag-handle"]')[0]!
+      .element.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          button: 0,
+          pointerId: 33,
+          clientX: 16,
+          clientY: 20,
+        }),
+      )
+    await nextTick()
+    expect(firstItemEl.classList.contains('account-card-flip-move')).toBe(false)
+    expect(firstItemEl.style.transform).toBe('')
+    window.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 33 }))
+
     wrapper.unmount()
   })
 

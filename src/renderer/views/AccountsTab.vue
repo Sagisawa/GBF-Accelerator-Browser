@@ -267,8 +267,19 @@ function clearFlipAnimation(): void {
     clearTimeout(flipCleanupTimer)
     flipCleanupTimer = null
   }
+  const wasActive = animateFlip.value
   animateFlip.value = false
   flipLeadProfileId.value = null
+  if (wasActive && orderListRef.value) {
+    const items = orderListRef.value.querySelectorAll<HTMLElement>(
+      '[data-testid="account-order-item"]',
+    )
+    for (const el of items) {
+      el.classList.remove('account-card-flip-move')
+      el.style.transform = ''
+      el.style.transitionDuration = ''
+    }
+  }
 }
 
 function triggerFlipAnimation(leadProfileId: string): void {
@@ -980,13 +991,11 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.account-card-flip-active :deep(.account-card-flip-move),
 .account-card-flip-active .account-card-flip-move {
   transition: transform 220ms var(--ease-fluid);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .account-card-flip-active :deep(.account-card-flip-move),
   .account-card-flip-active .account-card-flip-move {
     transition: none;
   }
