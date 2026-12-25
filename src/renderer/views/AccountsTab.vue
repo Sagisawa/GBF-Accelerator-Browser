@@ -251,12 +251,36 @@ interface AccountDragPending {
 const ACCOUNT_DRAG_THRESHOLD_PX = 4
 const ACCOUNT_DRAG_OVERSHOOT_PX = 10
 const DEFAULT_LIST_GAP_PX = 10
+const ACCOUNT_FLIP_DURATION_MS = 220
 const reordering = ref(false)
+const animateFlip = ref(false)
+const flipLeadProfileId = ref<string | null>(null)
+let flipCleanupTimer: ReturnType<typeof setTimeout> | null = null
 let pendingDrag: AccountDragPending | null = null
 const draggingPos = ref<number | null>(null)
 const dragTargetPos = ref<number | null>(null)
 const dragOffsetY = ref(0)
 const dragShiftPx = ref(0)
+
+function clearFlipAnimation(): void {
+  if (flipCleanupTimer !== null) {
+    clearTimeout(flipCleanupTimer)
+    flipCleanupTimer = null
+  }
+  animateFlip.value = false
+  flipLeadProfileId.value = null
+}
+
+function triggerFlipAnimation(leadProfileId: string): void {
+  clearFlipAnimation()
+  animateFlip.value = true
+  flipLeadProfileId.value = leadProfileId
+  flipCleanupTimer = setTimeout(() => {
+    flipCleanupTimer = null
+    animateFlip.value = false
+    flipLeadProfileId.value = null
+  }, ACCOUNT_FLIP_DURATION_MS + 40)
+}
 
 function detachDragListeners(): void {
   if (typeof window !== 'undefined') {
@@ -392,7 +416,7 @@ function getAccountItemMotionStyle(pos: number): Record<string, string> | undefi
 async function moveProfile(
   fromPos: number,
   toPos: number,
-  options?: { focusProfileId?: string },
+  options?: { focusProfileId?: string; animate?: boolean },
 ): Promise<void> {
   const list = store.profiles
   if (reordering.value || list.length <= 1 || isCardLocked.value) return
@@ -406,7 +430,14 @@ async function moveProfile(
   nextProfiles.splice(toPos, 0, movedProfile)
   const nextIds = nextProfiles.map((p) => p.id)
 
-  // Optimistic in-place update so releasing a dragged card lands seamlessly with zero frame flash.
+  if (options?.animate) {
+    triggerFlipAnimation(movedProfile.id)
+  } else {
+    clearFlipAnimation()
+  }
+
+  // Optimistic in-place update so releasing a dragged card lands seamlessly with zero frame flash,
+  // while button/keyboard moves animate smoothly via TransitionGroup FLIP.
   store.profiles = nextProfiles
   reordering.value = true
   try {
@@ -522,6 +553,8 @@ function onHandlePointerDown(pos: number, event: PointerEvent): void {
     return
   }
 
+  clearFlipAnimation()
+
   pendingDrag = {
     pointerId: event.pointerId,
     startX: event.clientX,
@@ -548,10 +581,10 @@ function onHandleKeyDown(profile: ProfileInfo, pos: number, event: KeyboardEvent
   if (!canReorder.value || isCardLocked.value || reordering.value) return
   if (event.key === 'ArrowUp' && pos > 0) {
     event.preventDefault()
-    void moveProfile(pos, pos - 1, { focusProfileId: profile.id })
+    void moveProfile(pos, pos - 1, { focusProfileId: profile.id, animate: true })
   } else if (event.key === 'ArrowDown' && pos < store.profiles.length - 1) {
     event.preventDefault()
-    void moveProfile(pos, pos + 1, { focusProfileId: profile.id })
+    void moveProfile(pos, pos + 1, { focusProfileId: profile.id, animate: true })
   }
 }
 
@@ -572,6 +605,7 @@ watch(
 
 onBeforeUnmount(() => {
   clearDragState()
+  clearFlipAnimation()
 })
 </script>
 
@@ -588,22 +622,31 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <div ref="orderListRef" class="flex flex-col gap-2.5">
-        <div
-          v-for="(p, pos) in store.profiles"
-          :key="p.id"
-          data-testid="account-order-item"
-          :data-dragging="draggingPos === pos ? 'true' : undefined"
-          class="relative"
-          :class="
-            draggingPos !== null && draggingPos !== pos
-              ? 'transition-transform duration-200 ease-fluid will-change-transform pointer-events-none'
-              : draggingPos === pos
-                ? 'will-change-transform select-none'
-                : ''
-          "
-          :style="getAccountItemMotionStyle(pos)"
+      <div ref="orderListRef">
+        <TransitionGroup
+          tag="div"
+          name="account-card-flip"
+          data-testid="account-order-list"
+          class="flex flex-col gap-2.5"
+          :class="{ 'account-card-flip-active': animateFlip }"
         >
+          <div
+            v-for="(p, pos) in store.profiles"
+            :key="p.id"
+            data-testid="account-order-item"
+            :data-dragging="draggingPos === pos ? 'true' : undefined"
+            class="relative"
+            :class="[
+              draggingPos !== null && draggingPos !== pos
+                ? 'transition-transform duration-200 ease-fluid will-change-transform pointer-events-none'
+                : draggingPos === pos
+                  ? 'will-change-transform select-none'
+                  : flipLeadProfileId === p.id
+                    ? 'z-20'
+                    : '',
+            ]"
+            :style="getAccountItemMotionStyle(pos)"
+          >
           <UiInsetPanel
             borderless
             class="group/account-card px-3 py-2.5 border transition-[border-color,box-shadow,background-color] duration-150"
@@ -638,7 +681,7 @@ onBeforeUnmount(() => {
                         ? 'text-label-tertiary opacity-0 group-hover/account-card:opacity-25 group-focus-within/account-card:opacity-25 cursor-not-allowed'
                         : 'text-label-tertiary opacity-0 group-hover/account-card:opacity-100 group-focus-within/account-card:opacity-100 focus-visible:opacity-100 hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
                   "
-                  @click="moveProfile(pos, pos - 1)"
+                  @click="moveProfile(pos, pos - 1, { animate: true })"
                 >
                   <ChevronUp class="w-3.5 h-3.5" />
                 </button>
@@ -678,7 +721,7 @@ onBeforeUnmount(() => {
                         ? 'text-label-tertiary opacity-0 group-hover/account-card:opacity-25 group-focus-within/account-card:opacity-25 cursor-not-allowed'
                         : 'text-label-tertiary opacity-0 group-hover/account-card:opacity-100 group-focus-within/account-card:opacity-100 focus-visible:opacity-100 hover:text-label-primary hover:bg-slate-500/10 cursor-pointer'
                   "
-                  @click="moveProfile(pos, pos + 1)"
+                  @click="moveProfile(pos, pos + 1, { animate: true })"
                 >
                   <ChevronDown class="w-3.5 h-3.5" />
                 </button>
@@ -891,7 +934,8 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </UiInsetPanel>
-        </div>
+          </div>
+        </TransitionGroup>
       </div>
 
       <div class="hairline-t pt-3 flex flex-col gap-2.5">
@@ -934,3 +978,17 @@ onBeforeUnmount(() => {
     </UiCard>
   </div>
 </template>
+
+<style scoped>
+.account-card-flip-active :deep(.account-card-flip-move),
+.account-card-flip-active .account-card-flip-move {
+  transition: transform 220ms var(--ease-fluid);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-card-flip-active :deep(.account-card-flip-move),
+  .account-card-flip-active .account-card-flip-move {
+    transition: none;
+  }
+}
+</style>

@@ -129,10 +129,14 @@ describe('AccountsTab.vue', () => {
     await upBtns[1]!.trigger('click')
     await nextTick()
 
+    expect(wrapper.find('[data-testid="account-order-list"]').classes()).toContain(
+      'account-card-flip-active',
+    )
     expect(reorderSpy).toHaveBeenCalledWith({
       orderedIds: ['profile_alt1', DEFAULT_PROFILE_ID, 'profile_alt2'],
     })
     const itemsAfterUp = wrapper.findAll('[data-testid="account-order-item"]')
+    expect(itemsAfterUp[0]!.classes()).toContain('z-20')
     expect(itemsAfterUp[0]!.find('[data-testid="account-startup-badge"]').exists()).toBe(true)
     expect(itemsAfterUp[0]!.text()).toContain('水老王')
     expect(itemsAfterUp[1]!.find('[data-testid="account-startup-badge"]').exists()).toBe(false)
@@ -307,6 +311,10 @@ describe('AccountsTab.vue', () => {
       orderedIds: ['profile_alt2', DEFAULT_PROFILE_ID, 'profile_alt1'],
     })
     expect(wrapper.find('[data-dragging="true"]').exists()).toBe(false)
+    // Pointer drag drop settles directly without triggering button FLIP animation
+    expect(wrapper.find('[data-testid="account-order-list"]').classes()).not.toContain(
+      'account-card-flip-active',
+    )
 
     // 2. Start another drag and press Escape -> resets transforms cleanly without calling reorderProfiles
     const firstHandle = wrapper.findAll('[data-testid="account-drag-handle"]')[0]!
