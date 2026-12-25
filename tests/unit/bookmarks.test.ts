@@ -48,6 +48,7 @@ import {
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
   setBookmarkTopBarVisibleInState,
+  type BookmarkState,
 } from '../../src/shared/bookmarks'
 
 const tempDirs: string[] = []
@@ -2293,6 +2294,51 @@ describe('bookmarks', () => {
         'game',
       ),
     ).toBe(false)
+
+    manager.dispose()
+  })
+
+  it('reuses a cached overlay state snapshot across bounds-only syncOverlay calls and invalidates on mutation', () => {
+    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-bm-overlay-cache-'))
+    tempDirs.push(userDataDir)
+
+    const seenStates: BookmarkState[] = []
+    const overlay = {
+      syncLayout: vi.fn((params: { state: BookmarkState }) => {
+        seenStates.push(params.state)
+      }),
+    }
+    const manager = new BookmarkManager({
+      userDataDir,
+      overlay: overlay as never,
+      handlers: {
+        getMainWindow: () => null,
+        getOverlayBounds: () => ({ x: 0, y: 34, width: 420, height: 700 }),
+        shouldShowOverlay: () => true,
+        getCurrentGameUrl: () => 'https://game.granbluefantasy.jp/#mypage',
+        navigate: vi.fn(),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        openBookmarkManager: vi.fn(),
+      },
+      persistDebounceMs: 0,
+    })
+
+    seenStates.length = 0
+    manager.syncOverlay('default')
+    manager.syncOverlay('default')
+    expect(seenStates).toHaveLength(2)
+    expect(seenStates[1]).toBe(seenStates[0])
+
+    manager.updateConfig({ opacity: 0.7 })
+    expect(seenStates).toHaveLength(3)
+    expect(seenStates[2]).not.toBe(seenStates[1])
+    expect(seenStates[2].config.opacity).toBe(0.7)
+
+    manager.syncOverlay('default')
+    expect(seenStates).toHaveLength(4)
+    expect(seenStates[3]).toBe(seenStates[2])
 
     manager.dispose()
   })

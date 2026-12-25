@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   buildCleanChromeUserAgent,
   buildMobileChromeUserAgent,
@@ -362,6 +362,166 @@ describe('certVerifier cryptographic CA pinning', () => {
         now.getTime(),
       ),
     ).toBe(-2)
+  })
+
+  it('caches verified leaves per pinned CA, validates hostname/CA/expiry, and evicts via LRU', () => {
+    const otherCa = new crypto.X509Certificate(
+      buildSyntheticX509Pem({
+        commonName: 'Other Local CA',
+        issuerName: 'Other Local CA',
+        issuerPrivateKey: rogueCaKeys.privateKey,
+        subjectPublicKey: rogueCaKeys.publicKey,
+        notBefore: validFrom,
+        notAfter: validTo,
+        isCa: true,
+        serial: 99,
+      }),
+    )
+    const leafPem = buildSyntheticX509Pem({
+      commonName: 'game.granbluefantasy.jp',
+      issuerName: 'GBF Local Accelerator CA',
+      issuerPrivateKey: localCaKeys.privateKey,
+      subjectPublicKey: leafKeys.publicKey,
+      notBefore: validFrom,
+      notAfter: validTo,
+      sanDnsNames: ['game.granbluefantasy.jp'],
+      serial: 50,
+    })
+    const parseSpy = vi.spyOn(Date, 'parse')
+    try {
+      // First call performs full X509 parsing & verification (2 Date.parse calls) and caches it.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+
+      // Repeat call for same (CA, host, cert) hits cache without re-parsing X509Certificate.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'GAME.GRANBLUEFANTASY.JP',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime() + 1000,
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+
+      // Different hostname with same cert must miss cache and fail checkHost().
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'connect.mobage.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(-2)
+      expect(parseSpy).toHaveBeenCalledTimes(4)
+
+      // Different pinned CA must miss cache and fail signature verification.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          otherCa,
+          now.getTime(),
+        ),
+      ).toBe(-2)
+      expect(parseSpy).toHaveBeenCalledTimes(6)
+
+      // Expired timestamp invalidates cached hit immediately without re-parsing.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          validTo.getTime() + 1000,
+        ),
+      ).toBe(-2)
+      expect(parseSpy).toHaveBeenCalledTimes(6)
+
+      // Re-insert entry 0, then fill 64 distinct certs so entry 0 is evicted by LRU.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(8)
+
+      for (let i = 0; i < 64; i += 1) {
+        const distinctLeaf = buildSyntheticX509Pem({
+          commonName: 'game.granbluefantasy.jp',
+          issuerName: 'GBF Local Accelerator CA',
+          issuerPrivateKey: localCaKeys.privateKey,
+          subjectPublicKey: leafKeys.publicKey,
+          notBefore: validFrom,
+          notAfter: validTo,
+          sanDnsNames: ['game.granbluefantasy.jp'],
+          serial: 100 + i,
+        })
+        expect(
+          verifyPinnedLocalCert(
+            {
+              hostname: 'game.granbluefantasy.jp',
+              certificateData: distinctLeaf,
+              errorCode: -202,
+              verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+            },
+            pinnedCa,
+            now.getTime(),
+          ),
+        ).toBe(0)
+      }
+      expect(parseSpy).toHaveBeenCalledTimes(8 + 64 * 2)
+
+      // Original entry was evicted and must verify again.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(8 + 64 * 2 + 2)
+    } finally {
+      parseSpy.mockRestore()
+    }
   })
 })
 

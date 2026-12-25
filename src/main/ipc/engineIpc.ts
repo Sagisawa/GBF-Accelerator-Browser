@@ -22,16 +22,22 @@ const ALLOWED_ENGINE_CONTROL_METHODS = new Set([
 const SSE_LOG_FLUSH_MS = 32
 /** Hard cap so a stalled flush can never grow the queue without bound. */
 const MAX_PENDING_SSE_LOGS = 150
+/** Debounce before aborting `/api/events` once no shell needs live telemetry. */
+const DEFAULT_SSE_IDLE_DISCONNECT_MS = 1500
 
 export class SseStreamController {
   private readonly engineManager: EngineManager
   private readonly coordinator: RuntimeCoordinator
   private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly idleDisconnectMs: number
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
   private sseRetryResolve: (() => void) | null = null
+  private sseIdleTimer: NodeJS.Timeout | null = null
+  private sseDemandResolve: (() => void) | null = null
   private sseStarted = false
   private readonly senderStatesByRuntime = new Map<string, Map<WebContents, boolean>>()
+  private readonly managedRuntimeIds = new Set<string>()
   private readonly trackedDestroySenders = new WeakSet<WebContents>()
   private pendingSseLogs: unknown[] = []
   private logFlushTimer: NodeJS.Timeout | null = null
@@ -41,15 +47,23 @@ export class SseStreamController {
     engineManager: EngineManager
     coordinator: RuntimeCoordinator
     diagnosticsSink?: DiagnosticsSink
+    idleDisconnectMs?: number
   }) {
     this.engineManager = options.engineManager
     this.coordinator = options.coordinator
     this.diagnosticsSink = options.diagnosticsSink
+    this.idleDisconnectMs =
+      typeof options.idleDisconnectMs === 'number' &&
+      Number.isFinite(options.idleDisconnectMs) &&
+      options.idleDisconnectMs >= 0
+        ? options.idleDisconnectMs
+        : DEFAULT_SSE_IDLE_DISCONNECT_MS
   }
 
   setLogStreamActive(sender: WebContents, active: unknown): void {
     const runtime = this.coordinator.resolveRuntimeBySender(sender)
     if (!runtime) return
+    this.managedRuntimeIds.add(runtime.profileId)
     let map = this.senderStatesByRuntime.get(runtime.profileId)
     if (!map) {
       map = new Map<WebContents, boolean>()
@@ -68,8 +82,83 @@ export class SseStreamController {
         if (entry.size === 0) {
           this.senderStatesByRuntime.delete(runtime.profileId)
         }
+        this.syncSseDemand()
       })
     }
+    this.syncSseDemand()
+  }
+
+  private clearIdleDisconnectTimer(): void {
+    if (this.sseIdleTimer) {
+      clearTimeout(this.sseIdleTimer)
+      this.sseIdleTimer = null
+    }
+  }
+
+  private hasActiveSseConsumer(runtimes: ProfileRuntime[]): boolean {
+    return runtimes.some((runtime) => {
+      const map = this.senderStatesByRuntime.get(runtime.profileId)
+      if (!map || map.size === 0) {
+        // Legacy/unmanaged runtimes (e.g. unit test stubs that never send setLogStreamActive)
+        // stay open by default; once a runtime explicitly reports its shell state, destroying
+        // its last shell keeps it inactive instead of triggering a spurious reconnect.
+        return !this.managedRuntimeIds.has(runtime.profileId)
+      }
+      for (const active of map.values()) {
+        if (active) return true
+      }
+      return false
+    })
+  }
+
+  private shouldKeepSseConnected(): boolean {
+    if (this.diagnosticsSink?.isEnabled()) {
+      return true
+    }
+    const runtimes = this.coordinator.listRuntimes()
+    if (runtimes.length === 0) {
+      return false
+    }
+    return this.hasActiveSseConsumer(runtimes)
+  }
+
+  private waitUntilSseNeeded(): Promise<void> {
+    if (this.disposed || this.shouldKeepSseConnected()) {
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      this.sseDemandResolve = () => {
+        this.sseDemandResolve = null
+        resolve()
+      }
+    })
+  }
+
+  private clearRetryWait(): void {
+    if (this.sseRetryTimer) {
+      clearTimeout(this.sseRetryTimer)
+      this.sseRetryTimer = null
+    }
+    this.sseRetryResolve?.()
+  }
+
+  private syncSseDemand(): void {
+    if (this.disposed) return
+    if (this.shouldKeepSseConnected()) {
+      this.clearIdleDisconnectTimer()
+      this.sseDemandResolve?.()
+      this.clearRetryWait()
+      return
+    }
+    if (this.sseIdleTimer || !this.sseAbort) {
+      return
+    }
+    this.sseIdleTimer = setTimeout(() => {
+      this.sseIdleTimer = null
+      if (this.disposed || this.shouldKeepSseConnected()) return
+      this.sseAbort?.abort()
+    }, this.idleDisconnectMs)
+    this.sseIdleTimer.unref?.()
   }
 
   waitSseRetry(ms: number): Promise<void> {
@@ -88,11 +177,8 @@ export class SseStreamController {
 
   wakeSseBridge(): void {
     if (this.disposed) return
-    if (this.sseRetryTimer) {
-      clearTimeout(this.sseRetryTimer)
-      this.sseRetryTimer = null
-    }
-    this.sseRetryResolve?.()
+    this.syncSseDemand()
+    this.clearRetryWait()
   }
 
   startSseBridge(): void {
@@ -101,6 +187,10 @@ export class SseStreamController {
 
     const connect = async () => {
       while (!this.disposed) {
+        if (!this.shouldKeepSseConnected()) {
+          await this.waitUntilSseNeeded()
+          continue
+        }
         const info = this.engineManager.getInfo()
         if (
           info.mode === 'unavailable' ||
@@ -137,13 +227,14 @@ export class SseStreamController {
             }
           }
         } catch {
-          // Reconnect after brief backoff unless disposed
+          // Reconnect after brief backoff unless disposed or idle-paused
         } finally {
           if (this.sseAbort === controller) {
             this.sseAbort = null
           }
+          this.clearIdleDisconnectTimer()
         }
-        if (!this.disposed) {
+        if (!this.disposed && this.shouldKeepSseConnected()) {
           await this.waitSseRetry(2000)
         }
       }
@@ -282,6 +373,7 @@ export class SseStreamController {
 
   dispose(): void {
     this.disposed = true
+    this.clearIdleDisconnectTimer()
     this.sseAbort?.abort()
     this.sseAbort = null
     if (this.sseRetryTimer) {
@@ -294,7 +386,9 @@ export class SseStreamController {
     }
     this.pendingSseLogs = []
     this.senderStatesByRuntime.clear()
+    this.managedRuntimeIds.clear()
     this.sseRetryResolve?.()
+    this.sseDemandResolve?.()
   }
 }
 

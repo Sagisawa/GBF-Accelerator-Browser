@@ -117,6 +117,8 @@ export class BookmarkManager {
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
   private readonly getLanguage: () => AppLanguage
   private state: BookmarkState
+  private cachedOverlayStateSource: BookmarkState | null = null
+  private cachedOverlayStateSnapshot: BookmarkState | null = null
 
   constructor(options: {
     userDataDir: string
@@ -227,6 +229,16 @@ export class BookmarkManager {
           : {}),
       },
     }
+  }
+
+  private getCachedOverlayState(): BookmarkState {
+    if (this.cachedOverlayStateSource === this.state && this.cachedOverlayStateSnapshot) {
+      return this.cachedOverlayStateSnapshot
+    }
+    const snapshot = this.cloneState()
+    this.cachedOverlayStateSource = this.state
+    this.cachedOverlayStateSnapshot = snapshot
+    return snapshot
   }
 
   private broadcastState(): void {
@@ -696,7 +708,7 @@ export class BookmarkManager {
       ctx.overlay.syncLayout({
         visible,
         clipBounds,
-        state: this.cloneState(),
+        state: this.getCachedOverlayState(),
         gameScale,
         language: this.getLanguage(),
       })

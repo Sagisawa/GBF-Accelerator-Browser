@@ -14,6 +14,64 @@ export interface LocalCaBundle {
 }
 
 const ERR_CERT_AUTHORITY_INVALID = -202
+const MAX_VERIFIED_LEAF_CACHE_ENTRIES = 64
+
+interface VerifiedLeafCacheEntry {
+  validFromMs: number
+  validToMs: number
+}
+
+const verifiedLeafCacheByCa = new WeakMap<
+  crypto.X509Certificate,
+  Map<string, VerifiedLeafCacheEntry>
+>()
+
+function computeCertificateCacheKey(hostname: string, certificateData: string | Buffer): string {
+  const hash = crypto.createHash('sha256').update(certificateData).digest('hex')
+  return `${hostname.trim().toLowerCase()}\0${hash}`
+}
+
+function lookupVerifiedLeafCache(
+  pinnedCa: crypto.X509Certificate,
+  cacheKey: string,
+): VerifiedLeafCacheEntry | null {
+  const caCache = verifiedLeafCacheByCa.get(pinnedCa)
+  if (!caCache) return null
+  const hit = caCache.get(cacheKey)
+  if (!hit) return null
+  // Refresh LRU recency on hit
+  caCache.delete(cacheKey)
+  caCache.set(cacheKey, hit)
+  return hit
+}
+
+function storeVerifiedLeafCache(
+  pinnedCa: crypto.X509Certificate,
+  cacheKey: string,
+  entry: VerifiedLeafCacheEntry,
+): void {
+  let caCache = verifiedLeafCacheByCa.get(pinnedCa)
+  if (!caCache) {
+    caCache = new Map()
+    verifiedLeafCacheByCa.set(pinnedCa, caCache)
+  }
+  if (caCache.has(cacheKey)) {
+    caCache.delete(cacheKey)
+  } else if (caCache.size >= MAX_VERIFIED_LEAF_CACHE_ENTRIES) {
+    const oldestKey = caCache.keys().next().value
+    if (oldestKey !== undefined) {
+      caCache.delete(oldestKey)
+    }
+  }
+  caCache.set(cacheKey, entry)
+}
+
+function evictVerifiedLeafCacheEntry(
+  pinnedCa: crypto.X509Certificate,
+  cacheKey: string,
+): void {
+  verifiedLeafCacheByCa.get(pinnedCa)?.delete(cacheKey)
+}
 
 export function normalizeFingerprint(fp: string): string {
   return fp.replace(/[:\s]/g, '').toLowerCase()
@@ -46,6 +104,16 @@ export function verifyPinnedLocalCert(
     return -2
   }
 
+  const cacheKey = computeCertificateCacheKey(request.hostname, request.certificateData)
+  const cached = lookupVerifiedLeafCache(pinnedCa, cacheKey)
+  if (cached) {
+    if (nowMs >= cached.validFromMs && nowMs <= cached.validToMs) {
+      return 0
+    }
+    evictVerifiedLeafCacheEntry(pinnedCa, cacheKey)
+    return -2
+  }
+
   try {
     const leaf = new crypto.X509Certificate(request.certificateData)
     const validFrom = Date.parse(leaf.validFrom)
@@ -62,6 +130,10 @@ export function verifyPinnedLocalCert(
     if (!leaf.verify(pinnedCa.publicKey)) {
       return -2
     }
+    storeVerifiedLeafCache(pinnedCa, cacheKey, {
+      validFromMs: validFrom,
+      validToMs: validTo,
+    })
     return 0
   } catch {
     return -2

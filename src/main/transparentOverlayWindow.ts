@@ -141,6 +141,12 @@ export interface TransparentOverlayWindowOptions {
    * Omit to use the legacy `setIgnoreMouseEvents(true, { forward: true })` + `sendInputEvent` path.
    */
   winClickThroughCursorMode?: WinClickThroughCursorMode
+  /**
+   * Optional idle timeout (ms) after `hide()` before destroying the underlying BrowserWindow
+   * to reclaim renderer memory. Keeps `disposed = false` so subsequent `init()`/`show()` calls
+   * recreate the overlay seamlessly.
+   */
+  idleDestroyMs?: number
   onInteractiveChanged?: (interactive: boolean) => void
   onStaleInteractionEnd?: () => void
   onReady?: () => void
@@ -168,6 +174,7 @@ export class TransparentOverlayWindow {
   private readonly shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
   private readonly preArmInteractiveFromCursorPoll: boolean
   private readonly winClickThroughCursorMode?: WinClickThroughCursorMode
+  private readonly idleDestroyMs: number | null
   private readonly onInteractiveChanged?: (interactive: boolean) => void
   private readonly onStaleInteractionEnd?: () => void
   private readonly onReady?: () => void
@@ -183,6 +190,7 @@ export class TransparentOverlayWindow {
   private loadRetryCount = 0
   private recreateCount = 0
   private loadRetryTimer: NodeJS.Timeout | null = null
+  private idleDestroyTimer: NodeJS.Timeout | null = null
   private lastBounds: Rectangle | null = null
   private interactive = false
   private interactionActive = false
@@ -215,6 +223,12 @@ export class TransparentOverlayWindow {
     this.shouldBeInteractiveAt = options.shouldBeInteractiveAt
     this.preArmInteractiveFromCursorPoll = Boolean(options.preArmInteractiveFromCursorPoll)
     this.winClickThroughCursorMode = options.winClickThroughCursorMode
+    this.idleDestroyMs =
+      typeof options.idleDestroyMs === 'number' &&
+      Number.isFinite(options.idleDestroyMs) &&
+      options.idleDestroyMs > 0
+        ? options.idleDestroyMs
+        : null
     this.onInteractiveChanged = options.onInteractiveChanged
     this.onStaleInteractionEnd = options.onStaleInteractionEnd
     this.onReady = options.onReady
@@ -222,6 +236,7 @@ export class TransparentOverlayWindow {
   }
 
   init(parent?: BaseWindow): void {
+    this.clearIdleDestroyTimer()
     if (this.overlayWindow && !this.overlayWindow.isDestroyed()) {
       return
     }
@@ -384,6 +399,7 @@ export class TransparentOverlayWindow {
       setWindowOpacityFloor(overlay, null)
       this.opacityFloor = null
       this.clearLoadRetryTimer()
+      this.clearIdleDestroyTimer()
       this.stopCursorTracking()
       this.cursorWasInside = false
       this.lastForwardedLocal = null
@@ -427,6 +443,44 @@ export class TransparentOverlayWindow {
     }
   }
 
+  private clearIdleDestroyTimer(): void {
+    if (this.idleDestroyTimer) {
+      clearTimeout(this.idleDestroyTimer)
+      this.idleDestroyTimer = null
+    }
+  }
+
+  private scheduleIdleDestroy(): void {
+    this.clearIdleDestroyTimer()
+    if (
+      this.idleDestroyMs === null ||
+      this.disposed ||
+      this.shown ||
+      this.interactive ||
+      this.interactionActive ||
+      !this.overlayWindow ||
+      this.overlayWindow.isDestroyed()
+    ) {
+      return
+    }
+    this.idleDestroyTimer = setTimeout(() => {
+      this.idleDestroyTimer = null
+      if (
+        this.disposed ||
+        this.shown ||
+        this.interactive ||
+        this.interactionActive ||
+        !this.overlayWindow ||
+        this.overlayWindow.isDestroyed()
+      ) {
+        return
+      }
+      this.recreateCount = 0
+      this.overlayWindow.destroy()
+    }, this.idleDestroyMs)
+    this.idleDestroyTimer.unref?.()
+  }
+
   private tryRecreateOverlay(): boolean {
     if (this.disposed || this.recreateCount >= MAX_RECREATE_ATTEMPTS) {
       return false
@@ -440,6 +494,7 @@ export class TransparentOverlayWindow {
     const prev = this.overlayWindow
     this.recreateCount += 1
     this.clearLoadRetryTimer()
+    this.clearIdleDestroyTimer()
     this.stopCursorTracking()
     this.overlayWindow = null
     this.shown = false
@@ -654,6 +709,11 @@ export class TransparentOverlayWindow {
   setInteractionActive(active: boolean): void {
     const wasActive = this.interactionActive
     this.interactionActive = active
+    if (active) {
+      this.clearIdleDestroyTimer()
+    } else if (!this.shown && !this.interactive) {
+      this.scheduleIdleDestroy()
+    }
     if (wasActive && !active && this.usingNativeWinCursorWatch && this.isVisible()) {
       this.scheduleNativeCursorResync()
     }
@@ -663,6 +723,11 @@ export class TransparentOverlayWindow {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
     if (this.interactive === interactive) return
     this.interactive = interactive
+    if (interactive) {
+      this.clearIdleDestroyTimer()
+    } else if (!this.shown && !this.interactionActive) {
+      this.scheduleIdleDestroy()
+    }
     if (!interactive) {
       // Dropping the last forwarded point makes the next cursor sample re-deliver a `mouseMove`
       // even though the pointer never moved. Without this, the renderer never re-runs its hit
@@ -746,7 +811,14 @@ export class TransparentOverlayWindow {
         this.overlayWindow.setAlwaysOnTop(parentOnTop, this.alwaysOnTopLevel ?? 'floating')
       }
     }
+    this.clearIdleDestroyTimer()
     this.shown = true
+    if (
+      !this.backgroundThrottling &&
+      typeof this.overlayWindow.webContents.setBackgroundThrottling === 'function'
+    ) {
+      this.overlayWindow.webContents.setBackgroundThrottling(false)
+    }
     if (!wasVisible) {
       this.overlayWindow.showInactive()
       if (
@@ -774,6 +846,13 @@ export class TransparentOverlayWindow {
     if (this.overlayWindow.isVisible() || wasShown) {
       this.overlayWindow.hide()
     }
+    if (
+      !this.backgroundThrottling &&
+      typeof this.overlayWindow.webContents.setBackgroundThrottling === 'function'
+    ) {
+      this.overlayWindow.webContents.setBackgroundThrottling(true)
+    }
+    this.scheduleIdleDestroy()
   }
 
   send(channel: string, payload: unknown): boolean {
@@ -785,6 +864,7 @@ export class TransparentOverlayWindow {
   dispose(): void {
     this.disposed = true
     this.clearLoadRetryTimer()
+    this.clearIdleDestroyTimer()
     this.stopCursorTracking()
     this.cursorWasInside = false
     this.lastForwardedLocal = null

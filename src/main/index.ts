@@ -869,7 +869,10 @@ async function bootstrap(): Promise<void> {
     userDataDir,
     onCorruptStorage: reportCorruptStorage,
     onBossKeyTriggered: handleBossKeyTriggered,
-    onDebugModeChanged: (enabled) => diagnostics.setEnabled(enabled),
+    onDebugModeChanged: (enabled) => {
+      diagnostics.setEnabled(enabled)
+      ipcBridge?.wakeSseBridge()
+    },
     onSettingsChanged: (settings) => {
       diagnostics.record({
         category: 'app',

@@ -2119,4 +2119,92 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
+
+  it('destroys idle overlays after idleDestroyMs, recreates cleanly on next init, and toggles hidden throttling', () => {
+    vi.useFakeTimers()
+    const onClosed = vi.fn()
+    const host = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'topToastOverlayPreload.js',
+      htmlFile: 'topToastOverlay.html',
+      backgroundThrottling: false,
+      idleDestroyMs: 60_000,
+      onClosed,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    try {
+      host.init(parent)
+      const firstWin = createdWindows[1]
+      expect(firstWin.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false)
+
+      host.showInactive()
+      vi.advanceTimersByTime(120_000)
+      expect(firstWin.destroy).not.toHaveBeenCalled()
+
+      // Hiding enables background throttling and starts idle destroy countdown.
+      host.hide()
+      expect(firstWin.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+
+      // Active interaction blocks idle destruction.
+      host.setInteractionActive(true)
+      vi.advanceTimersByTime(60_000)
+      expect(firstWin.destroy).not.toHaveBeenCalled()
+
+      // Releasing interaction restarts the countdown.
+      host.setInteractionActive(false)
+      vi.advanceTimersByTime(59_999)
+      expect(firstWin.destroy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(firstWin.destroy).toHaveBeenCalledTimes(1)
+      expect(onClosed).toHaveBeenCalledTimes(1)
+      expect(host.isAlive()).toBe(false)
+
+      // Recreates seamlessly after idle destruction.
+      host.init(parent)
+      expect(host.isAlive()).toBe(true)
+      const secondWin = createdWindows[2]
+      expect(secondWin).not.toBe(firstWin)
+    } finally {
+      host.dispose()
+      vi.useRealTimers()
+    }
+  })
+
+  it('reuses cached bookmark state snapshot across bounds-only syncLayout calls', () => {
+    const bookmarkOverlay = new BookmarkOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const mapSpy = vi.spyOn(Array.prototype, 'map')
+    try {
+      bookmarkOverlay.init(parent)
+      const state = {
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+        list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+        hoveredIndex: null,
+      }
+      mapSpy.mockClear()
+      bookmarkOverlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 420, height: 700 },
+        state,
+      })
+      const firstMapCalls = mapSpy.mock.calls.length
+      expect(firstMapCalls).toBeGreaterThan(0)
+
+      // Same state reference with moved clipBounds skips re-cloning the bookmark list.
+      bookmarkOverlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 40, y: 34, width: 420, height: 700 },
+        state,
+      })
+      expect(mapSpy).toHaveBeenCalledTimes(firstMapCalls)
+    } finally {
+      mapSpy.mockRestore()
+      bookmarkOverlay.dispose()
+    }
+  })
 })

@@ -19,6 +19,7 @@ export class BookmarkOverlay {
   private lastGameScale = 1
   private lastLanguage: AppLanguage = 'zh'
   private pendingState: BookmarkOverlayState | null = null
+  private lastRawState: BookmarkState | null = null
   private lastLayoutParams: {
     visible: boolean
     clipBounds: Rectangle | null
@@ -90,14 +91,19 @@ export class BookmarkOverlay {
     gameScale?: number
     language?: AppLanguage
   }): void {
+    const cachedState =
+      params.state === this.lastRawState && this.lastLayoutParams
+        ? this.lastLayoutParams.state
+        : {
+            ...params.state,
+            config: { ...params.state.config },
+            list: params.state.list.map((item) => ({ ...item })),
+          }
+    this.lastRawState = params.state
     this.lastLayoutParams = {
       visible: params.visible,
       clipBounds: params.clipBounds ? { ...params.clipBounds } : null,
-      state: {
-        ...params.state,
-        config: { ...params.state.config },
-        list: params.state.list.map((item) => ({ ...item })),
-      },
+      state: cachedState,
       gameScale: params.gameScale,
       language: params.language,
     }
@@ -173,6 +179,7 @@ export class BookmarkOverlay {
     this.parentWindow = null
     this.lastSerializedState = ''
     this.pendingState = null
+    this.lastRawState = null
     this.lastLayoutParams = null
   }
 

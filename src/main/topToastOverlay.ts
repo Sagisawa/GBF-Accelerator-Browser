@@ -11,6 +11,7 @@ import { TransparentOverlayWindow } from './transparentOverlayWindow'
 export const TOP_TOAST_DURATION_MS = 3500
 export const TOP_TOAST_HOVER_RESUME_MS = 1800
 export const TOP_TOAST_STRIP_HEIGHT = 96
+const TOP_TOAST_IDLE_DESTROY_MS = 60_000
 
 export interface TopToastActionOption {
   id: string
@@ -102,6 +103,7 @@ export class TopToastOverlay {
       preloadFile: 'topToastOverlayPreload.js',
       htmlFile: 'topToastOverlay.html',
       forwardMouseEvents: false,
+      idleDestroyMs: TOP_TOAST_IDLE_DESTROY_MS,
       onReady: () => {
         if (this.pendingState) {
           const state = this.pendingState

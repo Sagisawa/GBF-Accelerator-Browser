@@ -300,4 +300,202 @@ describe('IpcBridge SSE log stream gating', () => {
 
     bridge.dispose()
   })
+
+  it('sleeps /api/events while all shells are inactive and wakes immediately on demand', async () => {
+    vi.useFakeTimers()
+    const origFetch = globalThis.fetch
+    let fetchCount = 0
+    const abortSignals: AbortSignal[] = []
+    const fetchMock = vi.fn((_url: unknown, init?: RequestInit) => {
+      fetchCount += 1
+      const signal = init?.signal as AbortSignal
+      abortSignals.push(signal)
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+    const mainWc = { send: vi.fn(), isDestroyed: () => false, once: vi.fn() }
+    const activeEngineInfo: EngineInfo = {
+      ...engineInfo,
+      mode: 'attached',
+      proxyPort: 8124,
+      controlPort: 8125,
+    }
+    const runtime = {
+      profileId: 'main',
+      sendToMainWindow: vi.fn(),
+      windowManager: {
+        getShellWebContents: () => mainWc,
+        getInlineToolPanelWebContents: () => null,
+      },
+    }
+    const bridge = new IpcBridge({
+      engineManager: { getInfo: () => activeEngineInfo, getOrLoadPinnedCa: vi.fn() } as never,
+      managedProxyManager: {
+        getState: vi.fn(),
+        setFollowSystemProxy: vi.fn(),
+        syncIfNeeded: vi.fn(),
+      } as never,
+      appSettingsManager: { getSettings: () => ({ language: 'zh' }) } as never,
+      profileManager: { setGetLanguage: vi.fn() } as never,
+      bookmarkManager: {} as never,
+      gestureManager: {} as never,
+      coordinator: {
+        getPrimaryRuntime: () => runtime as never,
+        getRuntime: () => runtime as never,
+        listRuntimes: () => [runtime] as never,
+        resolveRuntimeBySender: () => runtime as never,
+        openProfile: vi.fn(),
+        switchProfile: vi.fn(),
+        setProfileDockMode: vi.fn(),
+        getEffectiveDockState: vi.fn(),
+      },
+    })
+    bridge.registerHandlers()
+    const setActive = ipcOnListeners.get(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE)!
+    try {
+      // Inactive before start -> never opens /api/events
+      setActive({ sender: mainWc }, false)
+      bridge.startSseBridge()
+      await Promise.resolve()
+      expect(fetchCount).toBe(0)
+
+      // Activating opens /api/events immediately
+      setActive({ sender: mainWc }, true)
+      await Promise.resolve()
+      expect(fetchCount).toBe(1)
+      expect(abortSignals[0].aborted).toBe(false)
+
+      // Brief deactivate + reactivate within debounce window keeps the same socket open
+      setActive({ sender: mainWc }, false)
+      vi.advanceTimersByTime(1000)
+      expect(abortSignals[0].aborted).toBe(false)
+      setActive({ sender: mainWc }, true)
+      vi.advanceTimersByTime(1000)
+      expect(abortSignals[0].aborted).toBe(false)
+      expect(fetchCount).toBe(1)
+
+      // Staying inactive past debounce aborts and stays asleep (no 2s retry loop)
+      setActive({ sender: mainWc }, false)
+      vi.advanceTimersByTime(1500)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(abortSignals[0].aborted).toBe(true)
+      vi.advanceTimersByTime(10000)
+      await Promise.resolve()
+      expect(fetchCount).toBe(1)
+
+      // Re-activating wakes immediately and reconnects
+      setActive({ sender: mainWc }, true)
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(fetchCount).toBe(2)
+      expect(abortSignals[1].aborted).toBe(false)
+    } finally {
+      bridge.dispose()
+      globalThis.fetch = origFetch
+    }
+  })
+
+  it('does not reconnect SSE when the last shell destroys, and wakes/sleeps on diagnostics toggle', async () => {
+    vi.useFakeTimers()
+    const origFetch = globalThis.fetch
+    let fetchCount = 0
+    const abortSignals: AbortSignal[] = []
+    globalThis.fetch = vi.fn((_url: unknown, init?: RequestInit) => {
+      fetchCount += 1
+      const signal = init?.signal as AbortSignal
+      abortSignals.push(signal)
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    }) as typeof fetch
+
+    const destroyListeners: Array<() => void> = []
+    const mainWc = {
+      send: vi.fn(),
+      isDestroyed: () => false,
+      once: vi.fn((ev: string, cb: () => void) => {
+        if (ev === 'destroyed') destroyListeners.push(cb)
+      }),
+    }
+    let diagEnabled = false
+    const diagnosticsSink = Object.assign(vi.fn(), {
+      isEnabled: () => diagEnabled,
+    })
+    const activeEngineInfo: EngineInfo = {
+      ...engineInfo,
+      mode: 'attached',
+      proxyPort: 8124,
+      controlPort: 8125,
+    }
+    const runtime = {
+      profileId: 'main',
+      sendToMainWindow: vi.fn(),
+      windowManager: {
+        getShellWebContents: () => mainWc,
+        getInlineToolPanelWebContents: () => null,
+      },
+    }
+    const bridge = new IpcBridge({
+      engineManager: { getInfo: () => activeEngineInfo, getOrLoadPinnedCa: vi.fn() } as never,
+      managedProxyManager: {
+        getState: vi.fn(),
+        setFollowSystemProxy: vi.fn(),
+        syncIfNeeded: vi.fn(),
+      } as never,
+      appSettingsManager: { getSettings: () => ({ language: 'zh' }) } as never,
+      profileManager: { setGetLanguage: vi.fn() } as never,
+      bookmarkManager: {} as never,
+      gestureManager: {} as never,
+      diagnosticsSink,
+      coordinator: {
+        getPrimaryRuntime: () => runtime as never,
+        getRuntime: () => runtime as never,
+        listRuntimes: () => [runtime] as never,
+        resolveRuntimeBySender: () => runtime as never,
+        openProfile: vi.fn(),
+        switchProfile: vi.fn(),
+        setProfileDockMode: vi.fn(),
+        getEffectiveDockState: vi.fn(),
+      },
+    })
+    bridge.registerHandlers()
+    const setActive = ipcOnListeners.get(IPC_CHANNELS.ENGINE_SET_LOG_STREAM_ACTIVE)!
+    try {
+      setActive({ sender: mainWc }, false)
+      bridge.startSseBridge()
+      await Promise.resolve()
+      expect(fetchCount).toBe(0)
+
+      // Destroying the last inactive shell must NEVER trigger a spurious reconnect.
+      for (const listener of destroyListeners) listener()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(fetchCount).toBe(0)
+
+      // Enabling diagnostics + wakeSseBridge immediately wakes the sleeping SSE bridge.
+      diagEnabled = true
+      bridge.wakeSseBridge()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(fetchCount).toBe(1)
+      expect(abortSignals[0].aborted).toBe(false)
+
+      // Disabling diagnostics + wakeSseBridge schedules idle disconnect cleanly.
+      diagEnabled = false
+      bridge.wakeSseBridge()
+      vi.advanceTimersByTime(1500)
+      await Promise.resolve()
+      expect(abortSignals[0].aborted).toBe(true)
+    } finally {
+      bridge.dispose()
+      globalThis.fetch = origFetch
+    }
+  })
 })

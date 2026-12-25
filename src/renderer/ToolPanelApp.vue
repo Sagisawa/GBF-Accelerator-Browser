@@ -5,6 +5,7 @@ import { DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useI18n } from './i18n'
 import { useShellStore } from './stores/shellStore'
 import { handleShellF5ReloadKeyDown } from './utils/shellKeyboard'
+import { installWindowFocusClass } from './lib/windowFocusClass'
 import DownloadPill from './components/ui/DownloadPill.vue'
 import WindowCaptionButtons from './components/ui/WindowCaptionButtons.vue'
 import ToolPanelWorkspace from './views/ToolPanelWorkspace.vue'
@@ -25,6 +26,7 @@ const isMac = computed(() => store.appMeta.platform === 'darwin')
 
 const isResizingRightPane = ref(false)
 let activeResizePointerId: number | null = null
+let disposeWindowFocusClass: (() => void) | null = null
 let dragStartWidth = DEFAULT_RIGHT_WIDTH
 let dragStartScreenX = 0
 let latestPreviewWidth = DEFAULT_RIGHT_WIDTH
@@ -128,11 +130,14 @@ function onPanelKeyDown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  disposeWindowFocusClass = installWindowFocusClass()
   window.addEventListener('keydown', onPanelKeyDown)
   void store.init({ role: 'panel' })
 })
 
 onBeforeUnmount(() => {
+  disposeWindowFocusClass?.()
+  disposeWindowFocusClass = null
   window.removeEventListener('keydown', onPanelKeyDown)
   cancelPendingPreviewRaf()
   if (isResizingRightPane.value) {

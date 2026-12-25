@@ -57,6 +57,12 @@ export function useGlassTabBar<T extends string>(options: UseGlassTabBarOptions<
 
   function onNavPointerMove(event: PointerEvent): void {
     if (event.pointerType === 'touch') return
+    if (
+      typeof document !== 'undefined' &&
+      document.documentElement.classList.contains('window-blurred')
+    ) {
+      return
+    }
     specularPoint = { x: event.clientX, y: event.clientY }
     if (specularFrame !== null) return
     specularFrame = requestAnimationFrame(() => {

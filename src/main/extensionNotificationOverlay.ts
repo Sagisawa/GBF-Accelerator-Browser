@@ -19,6 +19,8 @@ interface ActiveNotificationEntry {
   timer: NodeJS.Timeout | null
 }
 
+const EXTENSION_NOTIFICATION_IDLE_DESTROY_MS = 60_000
+
 export class ExtensionNotificationOverlay {
   private readonly getAnchorWindow: () => BaseWindow | null
   private readonly onFocusProfile?: (profileId: string) => void
@@ -52,6 +54,7 @@ export class ExtensionNotificationOverlay {
       alwaysOnTop: true,
       alwaysOnTopLevel: 'pop-up-menu',
       visibleOnAllWorkspaces: true,
+      idleDestroyMs: EXTENSION_NOTIFICATION_IDLE_DESTROY_MS,
       onReady: () => {
         if (this.entries.length > 0) {
           this.pushSnapshot()
