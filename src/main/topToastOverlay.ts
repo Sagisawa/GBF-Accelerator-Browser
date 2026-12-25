@@ -7,6 +7,7 @@ import type {
   TopToastOverlayState,
 } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 export const TOP_TOAST_DURATION_MS = 3500
 export const TOP_TOAST_HOVER_RESUME_MS = 1800
@@ -163,6 +164,19 @@ export class TopToastOverlay {
 
   syncAlwaysOnTop(alwaysOnTop: boolean): void {
     this.host.syncAlwaysOnTop(alwaysOnTop)
+  }
+
+  toManagedOverlayEntry(id = 'top-toast-overlay'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'idle-recycle',
+      syncOpacity: (opacity) => this.syncOpacity(opacity),
+      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
+      syncTheme: (theme) => this.setTheme(theme),
+      syncLanguage: (language) => this.setLanguage(language),
+      hideForBossKey: () => this.hideImmediate(),
+      dispose: () => this.dispose(),
+    }
   }
 
   /** @returns true when the toast was actually rendered, so callers can retry a dropped notice. */

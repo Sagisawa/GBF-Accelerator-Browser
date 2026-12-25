@@ -13,6 +13,7 @@ import {
 } from '@shared/extensionNotification'
 import type { AppLanguage, AppTheme } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 interface ActiveNotificationEntry {
   item: ExtensionNotificationItem
@@ -89,6 +90,18 @@ export class ExtensionNotificationOverlay {
     this.bossKeyHidden = Boolean(hidden)
     if (this.bossKeyHidden) {
       this.clearAll()
+    }
+  }
+
+  toManagedOverlayEntry(id = 'extension-notification-overlay'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'idle-recycle',
+      syncTheme: (theme) => this.setAppearance({ theme }),
+      syncLanguage: (language) => this.setAppearance({ language }),
+      hideForBossKey: () => this.setBossKeyHidden(true),
+      restoreFromBossKey: () => this.setBossKeyHidden(false),
+      dispose: () => this.dispose(),
     }
   }
 

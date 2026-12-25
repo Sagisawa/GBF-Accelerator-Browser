@@ -1,11 +1,12 @@
 import { app, BrowserWindow, type BaseWindow, type Rectangle } from 'electron'
-import type { AppTheme, GamePageMetrics } from '@shared/types'
+import type { AppLanguage, AppTheme, GamePageMetrics } from '@shared/types'
 import { applyWindowIconForTheme } from '../appIcon'
 import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
 } from '../lifecycle'
 import { applyOpacityToWindow } from '../windowOpacityController'
+import { OverlayLifecyclePool, type ManagedOverlayEntry } from './overlayLifecyclePool'
 
 export interface TrackedPopupState {
   wasVisibleBeforeBossKey: boolean
@@ -16,6 +17,19 @@ export interface TrackedPopupState {
 
 export class WindowOverlayCoordinator {
   private readonly popupWindows = new Map<BrowserWindow, TrackedPopupState>()
+  private readonly overlayPool = new OverlayLifecyclePool()
+
+  registerOverlay(entry: ManagedOverlayEntry): () => void {
+    return this.overlayPool.register(entry)
+  }
+
+  unregisterOverlay(id: string): boolean {
+    return this.overlayPool.unregister(id)
+  }
+
+  getOverlayPool(): OverlayLifecyclePool {
+    return this.overlayPool
+  }
 
   trackPopupWindow(
     popup: BrowserWindow,
@@ -49,6 +63,7 @@ export class WindowOverlayCoordinator {
   }
 
   syncAlwaysOnTop(mainWindow: BaseWindow | null, alwaysOnTop: boolean): void {
+    this.overlayPool.syncAlwaysOnTop(alwaysOnTop)
     if (mainWindow && !mainWindow.isDestroyed()) {
       for (const child of mainWindow.getChildWindows()) {
         if (!child.isDestroyed()) {
@@ -64,6 +79,7 @@ export class WindowOverlayCoordinator {
   }
 
   syncOpacity(mainWindow: BaseWindow | null, opacity: number): void {
+    this.overlayPool.syncOpacity(opacity)
     if (mainWindow && !mainWindow.isDestroyed()) {
       for (const child of mainWindow.getChildWindows()) {
         applyOpacityToWindow(child, opacity)
@@ -74,12 +90,25 @@ export class WindowOverlayCoordinator {
     }
   }
 
-  setTheme(theme: AppTheme): void {
+  setTheme(theme: AppTheme, options?: { backgroundColor?: string }): void {
+    this.overlayPool.syncTheme(theme)
     for (const [popup, state] of this.popupWindows.entries()) {
+      if (popup.isDestroyed()) continue
+      if (options?.backgroundColor && typeof popup.setBackgroundColor === 'function') {
+        popup.setBackgroundColor(options.backgroundColor)
+      }
       if (state.usesAppIcon) {
         applyWindowIconForTheme(popup, theme)
       }
     }
+  }
+
+  setLanguage(language: AppLanguage): void {
+    this.overlayPool.syncLanguage(language)
+  }
+
+  syncDisplayMetrics(): void {
+    this.overlayPool.syncDisplayMetrics()
   }
 
   setKeepRunningInBackground(enabled: boolean): void {
@@ -89,6 +118,18 @@ export class WindowOverlayCoordinator {
         popup.webContents.setBackgroundThrottling(allowThrottling)
       }
     }
+  }
+
+  hideOverlaysForBossKey(muteOnHide: boolean): void {
+    this.overlayPool.hideForBossKey(muteOnHide)
+  }
+
+  restoreOverlaysFromBossKey(alwaysOnTop: boolean): void {
+    this.overlayPool.restoreFromBossKey(alwaysOnTop)
+  }
+
+  disposeManagedOverlays(): void {
+    this.overlayPool.disposeAll()
   }
 
   hidePopupsForBossKey(muteOnHide: boolean): void {

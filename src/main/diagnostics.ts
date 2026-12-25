@@ -13,6 +13,12 @@ import {
   type DiagnosticsSnapshot,
 } from '@shared/diagnostics'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
+import {
+  captureWindowBossKeyVisibility,
+  restoreWindowBossKeyVisibility,
+} from './lifecycle'
+import { applyOpacityToWindow } from './windowOpacityController'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const MAX_ENTRIES = 2000
 const MAX_DIAGNOSTICS_STRING = 4000
@@ -150,6 +156,11 @@ export class DiagnosticsController {
   private ready = false
   private handlersRegistered = false
   private disposed = false
+  private windowOpacity = 1
+  private alwaysOnTop = false
+  private bossKeyHidden = false
+  private wasVisibleBeforeBossKey = false
+  private wasMinimizedBeforeBossKey = false
 
   constructor(options: DiagnosticsControllerOptions) {
     this.preloadDir = options.preloadDir
@@ -243,9 +254,79 @@ export class DiagnosticsController {
     }
   }
 
+  syncOpacity(opacity: number): void {
+    this.windowOpacity = opacity
+    applyOpacityToWindow(this.window, opacity)
+  }
+
+  syncAlwaysOnTop(alwaysOnTop: boolean): void {
+    this.alwaysOnTop = Boolean(alwaysOnTop)
+    if (
+      this.window &&
+      !this.window.isDestroyed() &&
+      typeof this.window.setAlwaysOnTop === 'function'
+    ) {
+      this.window.setAlwaysOnTop(this.alwaysOnTop, 'floating')
+    }
+  }
+
+  hideForBossKey(): void {
+    this.bossKeyHidden = true
+    const win = this.window
+    if (!win || win.isDestroyed() || typeof win.isVisible !== 'function') {
+      this.wasVisibleBeforeBossKey = false
+      this.wasMinimizedBeforeBossKey = false
+      return
+    }
+    const { wasVisible, wasMinimized } = captureWindowBossKeyVisibility(win)
+    this.wasVisibleBeforeBossKey = wasVisible
+    this.wasMinimizedBeforeBossKey = wasMinimized
+    if (wasVisible && typeof win.hide === 'function') {
+      win.hide()
+    }
+  }
+
+  restoreFromBossKey(alwaysOnTop?: boolean): void {
+    this.bossKeyHidden = false
+    const wasVisible = this.wasVisibleBeforeBossKey
+    const wasMinimized = this.wasMinimizedBeforeBossKey
+    this.wasVisibleBeforeBossKey = false
+    this.wasMinimizedBeforeBossKey = false
+    const pinOnTop = typeof alwaysOnTop === 'boolean' ? alwaysOnTop : this.alwaysOnTop
+    if (!this.window || this.window.isDestroyed()) return
+    restoreWindowBossKeyVisibility(this.window, {
+      wasVisible,
+      wasMinimized,
+      onAfterShow: () => {
+        if (
+          pinOnTop &&
+          this.window &&
+          !this.window.isDestroyed() &&
+          typeof this.window.setAlwaysOnTop === 'function'
+        ) {
+          this.window.setAlwaysOnTop(true, 'floating')
+        }
+      },
+    })
+  }
+
+  toManagedOverlayEntry(id = 'diagnostics'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'lazy',
+      syncOpacity: (opacity) => this.syncOpacity(opacity),
+      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
+      hideForBossKey: () => this.hideForBossKey(),
+      restoreFromBossKey: (alwaysOnTop) => this.restoreFromBossKey(alwaysOnTop),
+      dispose: () => this.dispose(),
+    }
+  }
+
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.wasVisibleBeforeBossKey = false
+    this.wasMinimizedBeforeBossKey = false
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy()
     }
@@ -344,6 +425,11 @@ export class DiagnosticsController {
 
   private createWindow(): void {
     if (this.window && !this.window.isDestroyed()) {
+      if (this.bossKeyHidden) {
+        this.wasVisibleBeforeBossKey = true
+        this.wasMinimizedBeforeBossKey = false
+        return
+      }
       this.window.showInactive()
       return
     }
@@ -386,7 +472,18 @@ export class DiagnosticsController {
     } else {
       void win.loadFile(path.join(this.rendererDir, 'diagnostics.html'))
     }
+    if (this.alwaysOnTop && typeof win.setAlwaysOnTop === 'function') {
+      win.setAlwaysOnTop(true, 'floating')
+    }
+    if (this.windowOpacity < 1) {
+      applyOpacityToWindow(win, this.windowOpacity)
+    }
     this.window = win
+    if (this.bossKeyHidden) {
+      this.wasVisibleBeforeBossKey = true
+      this.wasMinimizedBeforeBossKey = false
+      return
+    }
     win.showInactive()
   }
 

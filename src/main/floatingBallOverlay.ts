@@ -12,8 +12,10 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppLanguage, AppTheme } from '@shared/types'
 import { registerMacMouseDragListener } from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const FEEDBACK_DURATION_MS = 1900
+export const DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS = 120_000
 
 export class FloatingBallOverlay {
   private readonly host: TransparentOverlayWindow
@@ -33,13 +35,23 @@ export class FloatingBallOverlay {
     language: AppLanguage
   } | null = null
 
-  constructor(options: { preloadDir: string; rendererDir: string }) {
+  constructor(options: {
+    preloadDir: string
+    rendererDir: string
+    /** Idle timeout (ms) after hide before recycling the hidden overlay window; 0 disables. */
+    idleDestroyMs?: number
+  }) {
+    const idleDestroyMs =
+      options.idleDestroyMs === undefined
+        ? DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS
+        : options.idleDestroyMs
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       preloadFile: 'floatingBallOverlayPreload.js',
       htmlFile: 'floatingBallOverlay.html',
       forwardMouseEvents: true,
+      idleDestroyMs: idleDestroyMs > 0 ? idleDestroyMs : undefined,
       preArmInteractiveFromCursorPoll: true,
       winClickThroughCursorMode: { kind: 'main-hit-test' },
       shouldBeInteractiveAt: (pt) => this.isPointOverBall(pt.x, pt.y),
@@ -81,6 +93,22 @@ export class FloatingBallOverlay {
 
   syncOpacity(opacity: number): void {
     this.host.syncOpacity(opacity)
+  }
+
+  releaseIfHidden(): boolean {
+    if (this.host.isVisible()) return false
+    return this.host.recycleIfHidden()
+  }
+
+  toManagedOverlayEntry(id = 'floating-ball-overlay'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'idle-recycle',
+      syncOpacity: (opacity) => this.syncOpacity(opacity),
+      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
+      hideForBossKey: () => this.hideImmediate(),
+      dispose: () => this.dispose(),
+    }
   }
 
   setInteractive(interactive: boolean): void {

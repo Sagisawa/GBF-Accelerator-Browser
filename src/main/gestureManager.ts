@@ -287,6 +287,7 @@ export class GestureManager {
     if (!isEligible) {
       for (const ctx of this.runtimes.values()) {
         this.clearPrewarmTimer(ctx)
+        ctx.overlay.releaseIfHidden?.()
       }
       return
     }

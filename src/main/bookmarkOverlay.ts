@@ -8,8 +8,10 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppLanguage } from '@shared/types'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const DEFAULT_TOP_SAFE_INSET_PX = 34
+export const DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS = 120_000
 
 export class BookmarkOverlay {
   private readonly topSafeInsetPx: number
@@ -34,18 +36,25 @@ export class BookmarkOverlay {
     rendererDir: string
     topSafeInsetPx?: number
     onInteractiveReset?: () => void
+    /** Idle timeout (ms) after hide before recycling the hidden overlay window; 0 disables. */
+    idleDestroyMs?: number
   }) {
     this.topSafeInsetPx =
       typeof options.topSafeInsetPx === 'number' && Number.isFinite(options.topSafeInsetPx)
         ? Math.max(0, Math.round(options.topSafeInsetPx))
         : DEFAULT_TOP_SAFE_INSET_PX
     this.onInteractiveBlurOrHide = options.onInteractiveReset
+    const idleDestroyMs =
+      options.idleDestroyMs === undefined
+        ? DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS
+        : options.idleDestroyMs
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       preloadFile: 'bookmarkOverlayPreload.js',
       htmlFile: 'bookmarkOverlay.html',
       forwardMouseEvents: true,
+      idleDestroyMs: idleDestroyMs > 0 ? idleDestroyMs : undefined,
       winClickThroughCursorMode: { kind: 'ipc', channel: IPC_CHANNELS.BOOKMARK_OVERLAY_CURSOR },
       onReady: () => {
         if (this.pendingState) {
@@ -78,6 +87,22 @@ export class BookmarkOverlay {
 
   syncOpacity(opacity: number): void {
     this.host.syncOpacity(opacity)
+  }
+
+  releaseIfHidden(): boolean {
+    if (this.host.isVisible()) return false
+    return this.host.recycleIfHidden()
+  }
+
+  toManagedOverlayEntry(id = 'bookmark-overlay'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'idle-recycle',
+      syncOpacity: (opacity) => this.syncOpacity(opacity),
+      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
+      hideForBossKey: () => this.hideImmediate(),
+      dispose: () => this.dispose(),
+    }
   }
 
   setInteractive(interactive: boolean): void {

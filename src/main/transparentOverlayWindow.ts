@@ -465,20 +465,30 @@ export class TransparentOverlayWindow {
     }
     this.idleDestroyTimer = setTimeout(() => {
       this.idleDestroyTimer = null
-      if (
-        this.disposed ||
-        this.shown ||
-        this.interactive ||
-        this.interactionActive ||
-        !this.overlayWindow ||
-        this.overlayWindow.isDestroyed()
-      ) {
-        return
-      }
-      this.recreateCount = 0
-      this.overlayWindow.destroy()
+      this.recycleIfHidden()
     }, this.idleDestroyMs)
     this.idleDestroyTimer.unref?.()
+  }
+
+  /**
+   * Immediately destroys a currently hidden, non-interactive overlay window to reclaim renderer
+   * memory without permanently disposing this host. Subsequent `init()` calls recreate cleanly.
+   */
+  recycleIfHidden(): boolean {
+    this.clearIdleDestroyTimer()
+    if (
+      this.disposed ||
+      this.shown ||
+      this.interactive ||
+      this.interactionActive ||
+      !this.overlayWindow ||
+      this.overlayWindow.isDestroyed()
+    ) {
+      return false
+    }
+    this.recreateCount = 0
+    this.overlayWindow.destroy()
+    return true
   }
 
   private tryRecreateOverlay(): boolean {

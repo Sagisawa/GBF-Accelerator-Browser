@@ -3,6 +3,9 @@ import type { GestureOverlayFrame } from '@shared/gestures'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { DiagnosticsSink } from './diagnostics'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
+import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
+
+export const DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS = 120_000
 
 export class GestureOverlay {
   private readonly host: TransparentOverlayWindow
@@ -18,9 +21,15 @@ export class GestureOverlay {
     rendererDir: string
     diagnosticsSink?: DiagnosticsSink
     diagnosticsLabel?: string
+    /** Idle timeout (ms) after hide before recycling the hidden overlay window; 0 disables. */
+    idleDestroyMs?: number
   }) {
     this.diagnosticsSink = options.diagnosticsSink
     this.diagnosticsLabel = options.diagnosticsLabel ?? 'gesture-overlay'
+    const idleDestroyMs =
+      options.idleDestroyMs === undefined
+        ? DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS
+        : options.idleDestroyMs
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -29,6 +38,7 @@ export class GestureOverlay {
       forwardMouseEvents: false,
       backgroundThrottling: false,
       raiseOnShow: true,
+      idleDestroyMs: idleDestroyMs > 0 ? idleDestroyMs : undefined,
       diagnosticsSink: options.diagnosticsSink,
       diagnosticsLabel: this.diagnosticsLabel,
       onReady: () => {
@@ -51,8 +61,34 @@ export class GestureOverlay {
     this.parentWindow = parent
   }
 
+  syncAlwaysOnTop(alwaysOnTop: boolean): void {
+    this.host.syncAlwaysOnTop(alwaysOnTop)
+  }
+
   syncOpacity(opacity: number): void {
     this.host.syncOpacity(opacity)
+  }
+
+  /**
+   * Immediately recycles the underlying hidden window (e.g. when gestures or trails are turned off)
+   * while preserving `parentWindow` so future gestures recreate it on demand.
+   */
+  releaseIfHidden(): boolean {
+    if (this.disposed || this.host.isVisible()) return false
+    this.clearFadeTimer()
+    this.pendingFrame = null
+    return this.host.recycleIfHidden()
+  }
+
+  toManagedOverlayEntry(id = 'gesture-overlay'): ManagedOverlayEntry {
+    return {
+      id,
+      policy: 'idle-recycle',
+      syncOpacity: (opacity) => this.syncOpacity(opacity),
+      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
+      hideForBossKey: () => this.hideImmediate(),
+      dispose: () => this.dispose(),
+    }
   }
 
   /**

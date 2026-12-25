@@ -1,0 +1,581 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+const { createdWindows, MockBrowserWindow } = vi.hoisted(() => {
+  const { EventEmitter: EE } = require('node:events') as typeof import('node:events')
+  const windows: MockWin[] = []
+
+  class MockWC extends EE {
+    destroyed = false
+    muted = false
+    backgroundThrottling: boolean | null = null
+    isDestroyed = () => this.destroyed
+    isAudioMuted = () => this.muted
+    setAudioMuted = vi.fn((flag: boolean) => {
+      this.muted = flag
+    })
+    setBackgroundThrottling = vi.fn((flag: boolean) => {
+      this.backgroundThrottling = flag
+    })
+    setWindowOpenHandler = vi.fn()
+    send = vi.fn()
+    sendInputEvent = vi.fn()
+  }
+
+  class MockWin extends EE {
+    readonly webContents = new MockWC()
+    visible = false
+    minimized = false
+    fullScreen = false
+    destroyed = false
+    alwaysOnTop = false
+    opacity = 1
+    bounds = { x: 0, y: 0, width: 640, height: 800 }
+    childWindows: MockWin[] = []
+
+    constructor(opts: { show?: boolean } = {}) {
+      super()
+      this.visible = opts.show !== false
+      windows.push(this)
+    }
+
+    isDestroyed = () => this.destroyed
+    isVisible = () => this.visible
+    isMinimized = () => this.minimized
+    isFullScreen = () => this.fullScreen
+    isAlwaysOnTop = () => this.alwaysOnTop
+    getOpacity = () => this.opacity
+    setOpacity = vi.fn((v: number) => {
+      this.opacity = v
+    })
+    getChildWindows = () => this.childWindows
+    getBounds = () => ({ ...this.bounds })
+    setBounds = vi.fn((b: { x: number; y: number; width: number; height: number }) => {
+      this.bounds = { ...b }
+    })
+    setMenuBarVisibility = vi.fn()
+    setBackgroundColor = vi.fn()
+    setIgnoreMouseEvents = vi.fn()
+    setAlwaysOnTop = vi.fn((flag: boolean) => {
+      this.alwaysOnTop = flag
+    })
+    show = vi.fn(() => {
+      this.minimized = false
+      this.visible = true
+      this.emit('show')
+    })
+    showInactive = vi.fn(() => {
+      this.minimized = false
+      this.visible = true
+      this.emit('show')
+    })
+    moveTop = vi.fn()
+    hide = vi.fn(() => {
+      this.visible = false
+      this.emit('hide')
+    })
+    minimize = vi.fn(() => {
+      this.minimized = true
+      this.visible = false
+      this.emit('minimize')
+    })
+    restore = vi.fn(() => {
+      this.minimized = false
+      this.visible = true
+      this.emit('restore')
+    })
+    focus = vi.fn()
+    close = vi.fn(() => {
+      this.destroyed = true
+      this.emit('closed')
+    })
+    destroy = vi.fn(() => {
+      this.destroyed = true
+      this.emit('closed')
+    })
+    loadURL = vi.fn(async () => {})
+    loadFile = vi.fn(async () => {})
+  }
+
+  return { createdWindows: windows, MockBrowserWindow: MockWin }
+})
+
+vi.mock('electron', () => ({
+  app: {
+    getVersion: () => '1.8.0-test',
+    isPackaged: false,
+    getPath: () => '/tmp',
+    hide: vi.fn(),
+    show: vi.fn(),
+  },
+  BrowserWindow: MockBrowserWindow,
+  clipboard: { writeText: vi.fn() },
+  dialog: { showSaveDialog: vi.fn(async () => ({ canceled: true })) },
+  ipcMain: { handle: vi.fn() },
+  screen: {
+    getDisplayMatching: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+    getPrimaryDisplay: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })),
+    getCursorScreenPoint: vi.fn(() => ({ x: 50, y: 50 })),
+  },
+}))
+
+vi.mock('../../src/main/appIcon', () => ({
+  applyWindowIconForTheme: vi.fn(),
+  resolveAppIconPath: vi.fn(() => undefined),
+}))
+
+vi.mock('../../src/main/macClipHelper', () => ({
+  isMacPrimaryMouseButtonPressed: vi.fn(() => false),
+  registerMacMouseMoveListener: vi.fn(() => () => {}),
+  registerMacMouseDragListener: vi.fn(() => () => {}),
+  setMacWindowAcceptsMouseMoved: vi.fn(),
+  setMacWindowExcludedFromWindowsMenu: vi.fn(),
+}))
+
+vi.mock('../../src/main/winSnapHelper', () => ({
+  registerWinCursorMoveListener: vi.fn(() => null),
+}))
+
+import {
+  OverlayLifecyclePool,
+  toManagedOverlayEntry,
+  type ManagedOverlayEntry,
+} from '../../src/main/window/overlayLifecyclePool'
+import { WindowOverlayCoordinator } from '../../src/main/window/windowOverlayCoordinator'
+import {
+  DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS,
+  GestureOverlay,
+} from '../../src/main/gestureOverlay'
+import { GestureManager } from '../../src/main/gestureManager'
+import {
+  BookmarkOverlay,
+  DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS,
+} from '../../src/main/bookmarkOverlay'
+import {
+  DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS,
+  FloatingBallOverlay,
+} from '../../src/main/floatingBallOverlay'
+import { DiagnosticsController } from '../../src/main/diagnostics'
+import { UpdateDialogWindow } from '../../src/main/updateDialogWindow'
+import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
+import { createDefaultFloatingBallState } from '../../src/shared/floatingBall'
+
+afterEach(() => {
+  vi.useRealTimers()
+  createdWindows.length = 0
+  vi.clearAllMocks()
+})
+
+describe('OverlayLifecyclePool', () => {
+  it('broadcasts lifecycle events in registration order and handles unregister/replacement safely', () => {
+    const pool = new OverlayLifecyclePool()
+    const calls: string[] = []
+
+    const makeEntry = (id: string, policy: ManagedOverlayEntry['policy']): ManagedOverlayEntry => ({
+      id,
+      policy,
+      syncOpacity: (o) => calls.push(`${id}:opacity:${o}`),
+      syncAlwaysOnTop: (top) => calls.push(`${id}:top:${top}`),
+      syncTheme: (t) => calls.push(`${id}:theme:${t}`),
+      syncLanguage: (l) => calls.push(`${id}:lang:${l}`),
+      syncDisplayMetrics: () => calls.push(`${id}:display`),
+      hideForBossKey: (mute) => calls.push(`${id}:hide:${mute}`),
+      restoreFromBossKey: (top) => calls.push(`${id}:restore:${top}`),
+      dispose: () => calls.push(`${id}:dispose`),
+    })
+
+    const unregA = pool.register(makeEntry('a', 'idle-recycle'))
+    pool.register(makeEntry('b', 'lazy'))
+    expect(pool.size).toBe(2)
+
+    pool.syncOpacity(0.6)
+    pool.syncAlwaysOnTop(true)
+    pool.syncTheme('dark')
+    pool.syncLanguage('ja')
+    pool.syncDisplayMetrics()
+    pool.hideForBossKey(true)
+    pool.restoreFromBossKey(true)
+
+    expect(calls).toEqual([
+      'a:opacity:0.6',
+      'b:opacity:0.6',
+      'a:top:true',
+      'b:top:true',
+      'a:theme:dark',
+      'b:theme:dark',
+      'a:lang:ja',
+      'b:lang:ja',
+      'a:display',
+      'b:display',
+      'a:hide:true',
+      'b:hide:true',
+      'a:restore:true',
+      'b:restore:true',
+    ])
+
+    // Replacing entry 'a' invalidates the old unregister callback
+    calls.length = 0
+    pool.register(makeEntry('a', 'eager'))
+    unregA()
+    expect(pool.has('a')).toBe(true)
+
+    pool.disposeAll()
+    expect(pool.size).toBe(0)
+    expect(calls).toEqual(['a:dispose', 'b:dispose'])
+  })
+
+  it('adapts minimal stub overlays cleanly via toManagedOverlayEntry', () => {
+    const dispose = vi.fn()
+    const hideImmediate = vi.fn()
+    const entry = toManagedOverlayEntry('stub', 'lazy', {
+      hideImmediate,
+      dispose,
+    })
+
+    expect(() => {
+      entry.syncOpacity?.(0.5)
+      entry.syncAlwaysOnTop?.(true)
+      entry.syncTheme?.('dark')
+      entry.syncLanguage?.('en')
+      entry.syncDisplayMetrics?.()
+      entry.hideForBossKey?.(true)
+      entry.restoreFromBossKey?.(false)
+      entry.dispose()
+    }).not.toThrow()
+
+    expect(hideImmediate).toHaveBeenCalledTimes(1)
+    expect(dispose).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('WindowOverlayCoordinator with pooled overlays and popups', () => {
+  it('broadcasts opacity, alwaysOnTop, theme+background, language, display metrics, boss key, and dispose cohesively', () => {
+    const coord = new WindowOverlayCoordinator()
+    const mainWin = new MockBrowserWindow({ show: true })
+    const popup = new MockBrowserWindow({ show: true })
+    coord.trackPopupWindow(popup as unknown as Electron.BrowserWindow, {
+      isClosingOrDisposed: false,
+      alwaysOnTop: false,
+      windowOpacity: 0.8,
+    })
+    expect(popup.setOpacity).toHaveBeenCalledWith(0.8)
+
+    const overlay = {
+      id: 'overlay-1',
+      policy: 'idle-recycle' as const,
+      syncOpacity: vi.fn(),
+      syncAlwaysOnTop: vi.fn(),
+      syncTheme: vi.fn(),
+      syncLanguage: vi.fn(),
+      syncDisplayMetrics: vi.fn(),
+      hideForBossKey: vi.fn(),
+      restoreFromBossKey: vi.fn(),
+      dispose: vi.fn(),
+    }
+    coord.registerOverlay(overlay)
+
+    coord.syncOpacity(mainWin as unknown as Electron.BaseWindow, 0.5)
+    expect(overlay.syncOpacity).toHaveBeenCalledWith(0.5)
+    expect(popup.setOpacity).toHaveBeenLastCalledWith(0.5)
+
+    coord.syncAlwaysOnTop(mainWin as unknown as Electron.BaseWindow, true)
+    expect(overlay.syncAlwaysOnTop).toHaveBeenCalledWith(true)
+    expect(popup.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'floating')
+
+    coord.setTheme('dark', { backgroundColor: '#0a101c' })
+    expect(overlay.syncTheme).toHaveBeenCalledWith('dark')
+    expect(popup.setBackgroundColor).toHaveBeenCalledWith('#0a101c')
+
+    coord.setLanguage('en')
+    expect(overlay.syncLanguage).toHaveBeenCalledWith('en')
+
+    coord.syncDisplayMetrics()
+    expect(overlay.syncDisplayMetrics).toHaveBeenCalledTimes(1)
+
+    coord.hideOverlaysForBossKey(true)
+    expect(overlay.hideForBossKey).toHaveBeenCalledWith(true)
+
+    coord.restoreOverlaysFromBossKey(true)
+    expect(overlay.restoreFromBossKey).toHaveBeenCalledWith(true)
+
+    coord.disposeManagedOverlays()
+    expect(overlay.dispose).toHaveBeenCalledTimes(1)
+    expect(coord.getOverlayPool().size).toBe(0)
+    coord.closeAllPopups()
+  })
+})
+
+describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverlay)', () => {
+  it('recycles hidden GestureOverlay after idleDestroyMs, immediately via releaseIfHidden(), and recreates cleanly', () => {
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow({ show: true })
+    const overlay = new GestureOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+
+    try {
+      overlay.init(parent as unknown as Electron.BaseWindow)
+      const frame = {
+        visible: true,
+        points: [
+          { x: 10, y: 10 },
+          { x: 80, y: 10 },
+        ],
+        pattern: 'R',
+        arrowsText: '→',
+        actionLabel: 'Forward',
+        matched: true,
+        trailColor: '#38bdf8',
+        trailWidth: 3,
+        showTrail: true,
+        showHint: true,
+      }
+      overlay.showFrame({ x: 0, y: 34, width: 480, height: 700 }, frame)
+      const firstWin = createdWindows[1]!
+      expect(firstWin.destroyed).toBe(false)
+
+      // Hide starts the 120s idle recycle countdown
+      overlay.hideImmediate()
+      vi.advanceTimersByTime(DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS - 1)
+      expect(firstWin.destroy).not.toHaveBeenCalled()
+
+      vi.advanceTimersByTime(1)
+      expect(firstWin.destroy).toHaveBeenCalledTimes(1)
+
+      // Next gesture recreates the window cleanly
+      overlay.showFrame({ x: 0, y: 34, width: 480, height: 700 }, frame)
+      const secondWin = createdWindows[2]!
+      expect(secondWin).not.toBe(firstWin)
+
+      // Turning gestures off while hidden reclaims immediately via releaseIfHidden()
+      overlay.hideImmediate()
+      expect(overlay.releaseIfHidden()).toBe(true)
+      expect(secondWin.destroy).toHaveBeenCalledTimes(1)
+    } finally {
+      overlay.dispose()
+    }
+  })
+
+  it('releases hidden GestureOverlay immediately when GestureManager disables gestures or trails', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-gesture-recycle-'))
+    const parent = new MockBrowserWindow({ show: true })
+    const overlay = new GestureOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+    const manager = new GestureManager({
+      userDataDir: tmpDir,
+      overlay,
+      handlers: {
+        getOverlayBounds: () => ({ x: 0, y: 34, width: 480, height: 700 }),
+        goBack: vi.fn(),
+        goForward: vi.fn(),
+        reload: vi.fn(),
+        navigate: vi.fn(),
+        toggleMute: vi.fn(),
+        toggleRightCollapse: vi.fn(),
+        toggleMobageBar: vi.fn(),
+        toggleGbfSubmenu: vi.fn(),
+        openTarouWindowPanel: vi.fn(),
+      },
+    })
+    try {
+      overlay.init(parent as unknown as Electron.BaseWindow)
+      overlay.prewarm()
+      const prewarmedWin = createdWindows[1]!
+      expect(prewarmedWin.destroyed).toBe(false)
+
+      manager.updateConfig({ enabled: false })
+      expect(prewarmedWin.destroy).toHaveBeenCalledTimes(1)
+    } finally {
+      manager.dispose()
+      overlay.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('recycles hidden BookmarkOverlay and FloatingBallOverlay after idleDestroyMs and recreates on next show', () => {
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow({ show: true })
+    const bookmark = new BookmarkOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+    const ball = new FloatingBallOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+
+    try {
+      bookmark.init(parent as unknown as Electron.BaseWindow)
+      ball.init(parent as unknown as Electron.BaseWindow)
+
+      const bookmarkState = {
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+        list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+        hoveredIndex: null,
+      }
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: bookmarkState,
+      })
+      const bookmarkWin1 = createdWindows[1]!
+
+      const ballState = createDefaultFloatingBallState()
+      ballState.enabled = true
+      ball.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const ballWin1 = createdWindows[2]!
+
+      // Disabling both overlays hides them and recycles after 120s
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: { ...bookmarkState, config: { ...bookmarkState.config, enabled: false } },
+      })
+      ball.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: { ...ballState, enabled: false },
+        theme: 'light',
+        language: 'zh',
+      })
+
+      vi.advanceTimersByTime(
+        Math.max(
+          DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS,
+          DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS,
+        ),
+      )
+      expect(bookmarkWin1.destroy).toHaveBeenCalledTimes(1)
+      expect(ballWin1.destroy).toHaveBeenCalledTimes(1)
+
+      // Re-enabling recreates both seamlessly
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: bookmarkState,
+      })
+      ball.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      expect(createdWindows).toHaveLength(5)
+    } finally {
+      bookmark.dispose()
+      ball.dispose()
+    }
+  })
+})
+
+describe('DiagnosticsController and UpdateDialogWindow ManagedOverlayEntry support', () => {
+  it('manages DiagnosticsController opacity, alwaysOnTop, and Boss Key visibility via OverlayLifecyclePool', () => {
+    const pool = new OverlayLifecyclePool()
+    const diagnostics = new DiagnosticsController({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+      getEnvironment: () => ({
+        appVersion: '1.8.0-test',
+        platform: 'darwin',
+        arch: 'arm64',
+        osRelease: '25.0.0',
+        electronVersion: 'test',
+        chromiumVersion: 'test',
+        isPackaged: false,
+        debugMarker: true,
+        userDataPath: null,
+        gameEntry: 'web',
+        profileId: null,
+        engineMode: 'spawned',
+        engineError: null,
+        engineBinary: null,
+        proxyPort: 8124,
+        controlPort: 8125,
+        caFingerprint256: null,
+        managedProxyMode: 'none',
+        upstreamProxy: null,
+        followSystemProxy: false,
+        theme: 'dark',
+        language: 'zh',
+      }),
+      openGameDevTools: () => true,
+    })
+
+    pool.register(diagnostics.toManagedOverlayEntry())
+    pool.syncOpacity(0.75)
+
+    diagnostics.setEnabled(true)
+    const diagWin = createdWindows[0]!
+    expect(diagWin.setOpacity).toHaveBeenCalledWith(0.75)
+
+    pool.hideForBossKey(true)
+    expect(diagWin.hide).toHaveBeenCalledTimes(1)
+    expect(diagWin.isVisible()).toBe(false)
+
+    diagWin.showInactive.mockClear()
+    pool.restoreFromBossKey(true)
+    expect(diagWin.showInactive).toHaveBeenCalledTimes(1)
+    expect(diagWin.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
+
+    pool.disposeAll()
+    expect(diagWin.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncs UpdateDialogWindow opacity and theme through ManagedOverlayEntry', () => {
+    const pool = new OverlayLifecyclePool()
+    const dialog = new UpdateDialogWindow({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+      getParentWindow: () => null,
+      getSnapshot: () => ({
+        state: {
+          phase: 'available',
+          currentVersion: '1.8.0',
+          availableVersion: '1.8.1',
+          releaseDate: null,
+          releaseNotes: null,
+          progress: null,
+          canAutoInstall: false,
+          installMode: 'none',
+          selectedAsset: null,
+          availableAssets: [],
+          platform: 'darwin',
+          downloadedFilePath: null,
+          canOpenDownloadedFile: false,
+          stageNote: null,
+          isPackaged: true,
+          dismissed: false,
+          lastCheckedAt: null,
+          error: null,
+        },
+        theme: 'light',
+        language: 'zh',
+      }),
+      onAction: async () => ({ ok: true }),
+    })
+
+    pool.register(dialog.toManagedOverlayEntry())
+    pool.syncOpacity(0.65)
+    dialog.open()
+    const win = createdWindows[0]!
+    expect(win.setOpacity).toHaveBeenCalledWith(0.65)
+
+    pool.syncTheme('dark')
+    expect(win.setBackgroundColor).toHaveBeenCalledWith('#090e18')
+
+    pool.disposeAll()
+    expect(win.destroy).toHaveBeenCalledTimes(1)
+  })
+})
