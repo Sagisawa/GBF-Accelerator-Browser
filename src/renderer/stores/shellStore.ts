@@ -105,6 +105,7 @@ export const useShellStore = defineStore('shell', () => {
   const pendingBookmarkTopBarFocus = shellState.pendingBookmarkTopBarFocus
   const pendingExperimentalSection = shellState.pendingExperimentalSection
   const pendingSettingsSearchFocus = shellState.pendingSettingsSearchFocus
+  const pendingHealthCheckRun = shellState.pendingHealthCheckRun
   const floatingBallState = shellState.floatingBallState
   const userscriptStatus = shellState.userscriptStatus
   const customExtensionsStatus = shellState.customExtensionsStatus
@@ -170,6 +171,7 @@ export const useShellStore = defineStore('shell', () => {
     refreshSystemProxy,
     applyConfigPatch,
     pickAndApplyCacheDir,
+    checkCacheDirAccess,
     detectAndApplyAcgPowerCache,
     openCacheFolder,
     clearEngineCache,
@@ -1272,6 +1274,23 @@ export const useShellStore = defineStore('shell', () => {
     return pending
   }
 
+  function requestNetworkHealthCheck(): void {
+    pendingHealthCheckRun.value = true
+    if (layout.value.activeTab !== 'accelerator') {
+      if (typeof window !== 'undefined' && typeof window.gbfShell?.setActiveTab === 'function') {
+        void setActiveTab('accelerator')
+      } else {
+        layout.value.activeTab = 'accelerator'
+      }
+    }
+  }
+
+  function consumePendingHealthCheckRun(): boolean {
+    const pending = pendingHealthCheckRun.value
+    pendingHealthCheckRun.value = false
+    return pending
+  }
+
   async function updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState> {
     const plainPatch: FloatingBallConfigPatch = {
       ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
@@ -1517,6 +1536,7 @@ export const useShellStore = defineStore('shell', () => {
     pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
     pendingSettingsSearchFocus,
+    pendingHealthCheckRun,
     floatingBallState,
     userscriptStatus,
     customExtensionsStatus,
@@ -1535,6 +1555,7 @@ export const useShellStore = defineStore('shell', () => {
     refreshSystemProxy,
     applyConfigPatch,
     pickAndApplyCacheDir,
+    checkCacheDirAccess,
     detectAndApplyAcgPowerCache,
     openCacheFolder,
     clearEngineCache,
@@ -1662,6 +1683,8 @@ export const useShellStore = defineStore('shell', () => {
     consumePendingExperimentalSection,
     requestSettingsSearch,
     consumePendingSettingsSearch,
+    requestNetworkHealthCheck,
+    consumePendingHealthCheckRun,
     setFloatingBallEnabled,
     setFloatingBallReloadOnSameUrl,
     addFloatingBall,

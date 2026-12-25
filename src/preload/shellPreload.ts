@@ -8,6 +8,7 @@ import type {
   AppSettings,
   AppTheme,
   BossKeyConfig,
+  CacheDirAccessStatus,
   CompanionStartPageConfig,
   CreateProfileInput,
   DockState,
@@ -87,6 +88,7 @@ export interface GbfShellApi {
   onEngineInfoChanged(cb: (info: EngineInfo) => void): () => void
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
+  checkCacheDirAccess(dirPath?: string): Promise<CacheDirAccessStatus>
   openEngineConsole(): Promise<{ ok: boolean; error?: string }>
   getManagedProxyState(): Promise<ManagedProxyState>
   setFollowSystemProxy(enabled: boolean): Promise<ManagedProxyState>
@@ -336,6 +338,8 @@ const api: GbfShellApi = {
   onEngineInfoChanged: (cb) => subscribe(IPC_CHANNELS.ENGINE_INFO_CHANGED, cb),
   controlRequest: (req) => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CONTROL_REQUEST, req),
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),
+  checkCacheDirAccess: (dirPath) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS, dirPath),
   openEngineConsole: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_OPEN_CONSOLE),
   getManagedProxyState: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE),
   setFollowSystemProxy: (enabled) =>

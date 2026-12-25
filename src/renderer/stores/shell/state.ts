@@ -188,6 +188,7 @@ export function createShellStoreState() {
   const pendingBookmarkTopBarFocus = ref(false)
   const pendingExperimentalSection = ref<ExperimentalSectionId | null>(null)
   const pendingSettingsSearchFocus = ref(false)
+  const pendingHealthCheckRun = ref(false)
   const floatingBallState = ref<FloatingBallState>(createDefaultFloatingBallState())
   const userscriptStatus = ref<UserscriptHostStatus>({
     masterEnabled: false,
@@ -246,6 +247,7 @@ export function createShellStoreState() {
     pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
     pendingSettingsSearchFocus,
+    pendingHealthCheckRun,
     floatingBallState,
     userscriptStatus,
     customExtensionsStatus,

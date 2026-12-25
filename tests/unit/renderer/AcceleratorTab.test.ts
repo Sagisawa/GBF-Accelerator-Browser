@@ -123,4 +123,50 @@ describe('AcceleratorTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('renders the 2x2 cache action grid with Escape-cancelable UiConfirmAction for destructive actions', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.engineInfo.mode = 'spawned'
+    vi.spyOn(store, 'refreshCacheTaskStatus').mockResolvedValue(null)
+    const clearSpy = vi.spyOn(store, 'clearEngineCache').mockResolvedValue(true)
+
+    const wrapper = mount(AcceleratorTab, {
+      global: {
+        plugins: [pinia],
+        stubs: {
+          NetworkHealthCheckCard: true,
+          ProxyStrategyCard: true,
+          EngineLogsCard: true,
+        },
+      },
+    })
+
+    expect(wrapper.text()).toContain(translate('zh', 'accelerator.clearRam'))
+    expect(wrapper.text()).toContain(translate('zh', 'accelerator.auditRepair'))
+    expect(wrapper.text()).toContain(translate('zh', 'accelerator.slimOld'))
+    const clearAllBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'accelerator.clearAll'))!
+    expect(clearAllBtn).toBeDefined()
+    await clearAllBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(true)
+    expect(clearSpy).not.toHaveBeenCalled()
+
+    // Escape closes confirmation safely without clearing cache
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
+    expect(clearSpy).not.toHaveBeenCalled()
+
+    // Re-open and confirm clears all cache
+    await clearAllBtn.trigger('click')
+    await nextTick()
+    await wrapper.get('[data-confirm-accept="true"]').trigger('click')
+    expect(clearSpy).toHaveBeenCalledWith(false)
+
+    wrapper.unmount()
+  })
 })

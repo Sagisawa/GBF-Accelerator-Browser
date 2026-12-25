@@ -233,7 +233,7 @@ function getCandidateMetrics(url: string): {
             ? 'bg-sys-blueBg/60 border-sky-500/50 ring-1 ring-sky-500/20'
             : isCandidateActive(cand.url)
               ? 'bg-sys-blueBg/70 border-sky-500/55 ring-1 ring-sky-500/20'
-              : 'bg-white/85 dark:bg-white/[0.04] border-hairline hover:border-sky-500/40 hover:bg-sky-500/[0.06] dark:hover:bg-sky-400/[0.08]'
+              : 'surface-tile hover:border-sky-500/40 hover:bg-sky-500/[0.06] dark:hover:bg-sky-400/[0.08]'
         "
         @click="emit('select', cand)"
       >

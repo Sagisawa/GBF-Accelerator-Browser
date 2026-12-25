@@ -1,7 +1,12 @@
+import fs from 'node:fs'
 import { dialog, ipcMain, shell, type WebContents } from 'electron'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { EngineControlRequest, EngineControlResponse } from '@shared/types'
+import type {
+  CacheDirAccessStatus,
+  EngineControlRequest,
+  EngineControlResponse,
+} from '@shared/types'
 import { normalizeCacheDir } from '../cacheDiscovery'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { EngineManager } from '../engineManager'
@@ -534,6 +539,74 @@ export function registerEngineIpc(ctx: IpcContext): void {
     }
     return { canceled: false, path: normalizeCacheDir(result.filePaths[0]) }
   })
+
+  ipcMain.handle(
+    IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS,
+    (event, dirPath?: string): CacheDirAccessStatus => {
+      if (!ctx.isShellSender(event.sender)) {
+        throw new Error('Unauthorized IPC sender')
+      }
+      const raw =
+        typeof dirPath === 'string' && dirPath.trim()
+          ? dirPath.trim()
+          : (ctx.engineManager.getInfo().detectedCacheDir ?? '').trim()
+      const normalized = raw ? normalizeCacheDir(raw) : ''
+      if (!normalized) {
+        return {
+          path: '',
+          exists: false,
+          readable: false,
+          writable: false,
+          error: 'Cache directory path is empty',
+        }
+      }
+      try {
+        const stat = fs.statSync(normalized)
+        if (!stat.isDirectory()) {
+          return {
+            path: normalized,
+            exists: false,
+            readable: false,
+            writable: false,
+            error: 'Target path is not a directory',
+          }
+        }
+      } catch (err) {
+        return {
+          path: normalized,
+          exists: false,
+          readable: false,
+          writable: false,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+
+      let readable = false
+      let writable = false
+      let accessError: string | undefined
+      try {
+        fs.accessSync(normalized, fs.constants.R_OK)
+        readable = true
+      } catch (err) {
+        accessError = err instanceof Error ? err.message : String(err)
+      }
+      try {
+        fs.accessSync(normalized, fs.constants.W_OK)
+        writable = true
+      } catch (err) {
+        if (!accessError) {
+          accessError = err instanceof Error ? err.message : String(err)
+        }
+      }
+      return {
+        path: normalized,
+        exists: true,
+        readable,
+        writable,
+        ...(accessError ? { error: accessError } : {}),
+      }
+    },
+  )
 
   ipcMain.handle(IPC_CHANNELS.ENGINE_OPEN_CONSOLE, async (event) => {
     if (!ctx.isShellSender(event.sender)) {

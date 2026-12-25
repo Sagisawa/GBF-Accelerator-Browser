@@ -32,6 +32,7 @@ import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiRange from '../components/ui/UiRange.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
@@ -140,11 +141,11 @@ function onBallKeyCaptureMouseUp(event: MouseEvent): void {
   }
 }
 
-function handleDeleteBall(ballId: string): void {
-  if (confirmDeleteBallId.value !== ballId) {
-    confirmDeleteBallId.value = ballId
-    return
-  }
+function requestDeleteBall(ballId: string): void {
+  confirmDeleteBallId.value = confirmDeleteBallId.value === ballId ? null : ballId
+}
+
+function confirmDeleteBall(ballId: string): void {
   confirmDeleteBallId.value = null
   void store.removeFloatingBall(ballId)
 }
@@ -459,36 +460,29 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
         </div>
 
         <div class="flex items-center gap-1 ml-auto">
-          <template v-if="confirmDeleteBallId === ball.id">
-            <UiButton
-              size="xs"
-              variant="desktop"
-              @click="confirmDeleteBallId = null"
-            >
-              {{ t('common.cancel') }}
-            </UiButton>
-            <UiButton
-              size="xs"
-              variant="danger"
-              data-testid="floating-ball-delete-confirm"
-              @click="handleDeleteBall(ball.id)"
-            >
-              {{ t('settings.floatingBall.confirmDeleteBtn') }}
-            </UiButton>
-          </template>
           <UiButton
-            v-else
             size="xs"
             variant="danger"
             data-testid="floating-ball-delete-btn"
             :title="t('settings.floatingBall.deleteBtn')"
-            @click="handleDeleteBall(ball.id)"
+            @click="requestDeleteBall(ball.id)"
           >
             <template #icon><Trash2 class="w-3 h-3" /></template>
             {{ t('settings.floatingBall.deleteBtn') }}
           </UiButton>
         </div>
       </div>
+
+      <UiConfirmAction
+        :open="confirmDeleteBallId === ball.id"
+        tone="rose"
+        :description="t('settings.floatingBall.deleteConfirmDesc', { name: ball.name || t('settings.floatingBall.defaultName') })"
+        :confirm-label="t('settings.floatingBall.confirmDeleteBtn')"
+        confirm-testid="floating-ball-delete-confirm"
+        confirm-variant="danger"
+        @cancel="confirmDeleteBallId = null"
+        @confirm="confirmDeleteBall(ball.id)"
+      />
     </UiCard>
   </div>
 </template>

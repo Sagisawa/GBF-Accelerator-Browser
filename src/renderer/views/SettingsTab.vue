@@ -18,6 +18,7 @@ import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiRange from '../components/ui/UiRange.vue'
@@ -542,23 +543,17 @@ onBeforeUnmount(() => {
         </template>
       </UiCardHeader>
 
-      <UiInsetPanel
-        v-if="confirmResetDefaults"
+      <UiConfirmAction
+        :open="confirmResetDefaults"
         data-testid="gestures-reset-confirm"
         tone="amber"
-        class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
-      >
-        <div class="font-semibold">{{ t('gestures.confirmResetTitle') }}</div>
-        <p class="opacity-90 leading-snug">{{ t('gestures.confirmResetDesc') }}</p>
-        <div class="flex items-center justify-end gap-2">
-          <UiButton size="xs" variant="desktop" @click="confirmResetDefaults = false">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton size="xs" variant="danger" @click="resetDefaults">
-            {{ t('gestures.confirmResetBtn') }}
-          </UiButton>
-        </div>
-      </UiInsetPanel>
+        :title="t('gestures.confirmResetTitle')"
+        :description="t('gestures.confirmResetDesc')"
+        :confirm-label="t('gestures.confirmResetBtn')"
+        confirm-variant="danger"
+        @cancel="confirmResetDefaults = false"
+        @confirm="resetDefaults"
+      />
 
       <div v-if="config.bindings.length === 0" class="text-fs-12 text-label-tertiary py-3 text-center">
         {{ t('gestures.emptyBindings') }}
@@ -591,27 +586,7 @@ onBeforeUnmount(() => {
               </option>
             </select>
 
-            <template v-if="confirmDeletePattern === binding.pattern">
-              <UiButton
-                size="xs"
-                variant="danger"
-                data-testid="gesture-delete-confirm-btn"
-                class="shrink-0"
-                @click="removeBinding(binding.pattern)"
-              >
-                {{ t('gestures.confirmDeleteBtn') }}
-              </UiButton>
-              <UiButton
-                size="xs"
-                variant="desktop"
-                class="shrink-0"
-                @click="confirmDeletePattern = null"
-              >
-                {{ t('common.cancel') }}
-              </UiButton>
-            </template>
             <button
-              v-else
               type="button"
               data-testid="gesture-delete-btn"
               class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-sys-red hover:bg-sys-redBg transition-colors cursor-pointer shrink-0"
@@ -622,6 +597,17 @@ onBeforeUnmount(() => {
               <Trash2 class="w-3.5 h-3.5" />
             </button>
           </div>
+
+          <UiConfirmAction
+            :open="confirmDeletePattern === binding.pattern"
+            tone="rose"
+            :description="t('gestures.deleteConfirmDesc', { arrows: formatGestureArrows(binding.pattern) })"
+            :confirm-label="t('gestures.confirmDeleteBtn')"
+            confirm-testid="gesture-delete-confirm-btn"
+            confirm-variant="danger"
+            @cancel="confirmDeletePattern = null"
+            @confirm="removeBinding(binding.pattern)"
+          />
 
           <UiCompoundField
             v-if="binding.action === 'navCustom'"

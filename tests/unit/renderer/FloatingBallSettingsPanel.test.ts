@@ -149,4 +149,46 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     expect(wrapper.text()).not.toContain(translate('zh', 'settings.floatingBall.opacityLabel'))
     expect(wrapper.text()).not.toContain(translate('zh', 'settings.floatingBall.resetPosBtn'))
   })
+
+  it('never deletes a floating ball on double-clicking the delete trigger without clicking confirm', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.floatingBallState = {
+      enabled: true,
+      reloadOnSameUrl: false,
+      balls: [
+        {
+          id: 'ball-1',
+          name: 'Ball 1',
+          enabled: true,
+          displayMode: 'overlay',
+          color: '#38bdf8',
+          opacity: 0.78,
+          keymap: '',
+          position: { xRatio: 0.8, yRatio: 0.5 },
+          savedUrl: null,
+          savedAt: null,
+        },
+      ],
+    }
+    const removeSpy = vi.spyOn(store, 'removeFloatingBall').mockResolvedValue(store.floatingBallState)
+
+    const wrapper = mount(FloatingBallSettingsPanel, { global: { plugins: [pinia] } })
+    const deleteTrigger = wrapper.get('[data-testid="floating-ball-delete-btn"]')
+
+    // Clicking the trigger opens confirmation; clicking it again toggles it closed without deleting
+    await deleteTrigger.trigger('click')
+    expect(wrapper.find('[data-testid="floating-ball-delete-confirm"]').exists()).toBe(true)
+    await deleteTrigger.trigger('click')
+    expect(wrapper.find('[data-testid="floating-ball-delete-confirm"]').exists()).toBe(false)
+    expect(removeSpy).not.toHaveBeenCalled()
+
+    // Only clicking the confirm action deletes
+    await deleteTrigger.trigger('click')
+    await wrapper.get('[data-testid="floating-ball-delete-confirm"]').trigger('click')
+    expect(removeSpy).toHaveBeenCalledWith('ball-1')
+
+    wrapper.unmount()
+  })
 })

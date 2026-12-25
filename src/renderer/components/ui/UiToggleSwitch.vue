@@ -28,7 +28,7 @@ function onToggle(): void {
     :aria-checked="modelValue"
     :aria-label="ariaLabel"
     :disabled="disabled"
-    class="relative inline-flex items-center shrink-0 w-9 h-5 p-0.5 rounded-full transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50 focus-visible:ring-offset-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.16)]"
+    class="relative inline-flex items-center shrink-0 w-9 h-5 p-0.5 rounded-full transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45 focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-canvas)] shadow-[inset_0_1px_2px_rgba(15,23,42,0.16)]"
     :class="[
       modelValue
         ? 'bg-emerald-500 hover:bg-emerald-600'

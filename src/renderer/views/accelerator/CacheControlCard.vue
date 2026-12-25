@@ -24,6 +24,7 @@ import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiConfirmAction from '../../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 
 const store = useShellStore()
@@ -342,84 +343,74 @@ onBeforeUnmount(() => {
       </UiButton>
     </div>
 
+    <UiConfirmAction
+      v-if="migrateConflictTargetDir !== null && confirmMigrateOverwrite"
+      :open="confirmMigrateOverwrite"
+      tone="rose"
+      :description="t('accelerator.migrateOverwriteConfirm')"
+      :confirm-label="t('accelerator.confirmOverwrite')"
+      confirm-variant="danger"
+      :loading="migratingStandard"
+      :disabled="isMaintenanceBusy || busyCacheAction !== null"
+      @cancel="confirmMigrateOverwrite = false"
+      @confirm="handleMigrateStandard('overwrite')"
+    >
+      <div
+        v-if="migrateConflictTargetDir"
+        class="font-mono text-fs-11 break-all opacity-90"
+      >
+        {{ migrateConflictTargetDir }}
+      </div>
+    </UiConfirmAction>
+
     <UiInsetPanel
-      v-if="migrateConflictTargetDir !== null"
-      :tone="confirmMigrateOverwrite ? 'rose' : 'amber'"
+      v-else-if="migrateConflictTargetDir !== null"
+      tone="amber"
       class="space-y-2 text-fs-12"
     >
-      <template v-if="confirmMigrateOverwrite">
-        <div class="leading-relaxed">
-          {{ t('accelerator.migrateOverwriteConfirm') }}
-        </div>
-        <div
-          v-if="migrateConflictTargetDir"
-          class="font-mono text-fs-11 break-all opacity-90"
+      <div class="leading-relaxed">
+        {{ t('accelerator.migrateConflictPrompt') }}
+      </div>
+      <div
+        v-if="migrateConflictTargetDir"
+        class="font-mono text-fs-11 break-all opacity-90"
+      >
+        {{ migrateConflictTargetDir }}
+      </div>
+      <div class="flex items-center justify-end gap-1.5 flex-wrap">
+        <UiButton
+          size="xs"
+          variant="ghost"
+          :disabled="migratingStandard"
+          @click="cancelMigrateConflict"
         >
-          {{ migrateConflictTargetDir }}
-        </div>
-        <div class="flex items-center justify-end gap-2">
-          <UiButton
-            size="xs"
-            variant="desktop"
-            :disabled="migratingStandard"
-            @click="confirmMigrateOverwrite = false"
-          >
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton
-            size="xs"
-            variant="danger"
-            :loading="migratingStandard"
-            :disabled="isMaintenanceBusy || busyCacheAction !== null"
-            @click="handleMigrateStandard('overwrite')"
-          >
-            {{ t('accelerator.confirmOverwrite') }}
-          </UiButton>
-        </div>
-      </template>
-      <template v-else>
-        <div class="leading-relaxed">
-          {{ t('accelerator.migrateConflictPrompt') }}
-        </div>
-        <div
-          v-if="migrateConflictTargetDir"
-          class="font-mono text-fs-11 break-all opacity-90"
+          {{ t('common.cancel') }}
+        </UiButton>
+        <UiButton
+          size="xs"
+          variant="desktop"
+          :disabled="migratingStandard || isMaintenanceBusy || busyCacheAction !== null"
+          @click="confirmMigrateOverwrite = true"
         >
-          {{ migrateConflictTargetDir }}
-        </div>
-        <div class="flex items-center justify-end gap-1.5 flex-wrap">
-          <UiButton
-            size="xs"
-            variant="ghost"
-            :disabled="migratingStandard"
-            @click="cancelMigrateConflict"
-          >
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton
-            size="xs"
-            variant="desktop"
-            :disabled="migratingStandard || isMaintenanceBusy || busyCacheAction !== null"
-            @click="confirmMigrateOverwrite = true"
-          >
-            {{ t('accelerator.migrateOverwrite') }}
-          </UiButton>
-          <UiButton
-            size="xs"
-            variant="success"
-            :loading="migratingStandard"
-            :disabled="isMaintenanceBusy || busyCacheAction !== null"
-            @click="handleMigrateStandard('switch_only')"
-          >
-            {{ t('accelerator.migrateSwitchOnly') }}
-          </UiButton>
-        </div>
-      </template>
+          {{ t('accelerator.migrateOverwrite') }}
+        </UiButton>
+        <UiButton
+          size="xs"
+          variant="success"
+          :loading="migratingStandard"
+          :disabled="isMaintenanceBusy || busyCacheAction !== null"
+          @click="handleMigrateStandard('switch_only')"
+        >
+          {{ t('accelerator.migrateSwitchOnly') }}
+        </UiButton>
+      </div>
     </UiInsetPanel>
 
     <UiInsetPanel
       v-if="isMaintenanceBusy"
       tone="sky"
+      role="status"
+      aria-live="polite"
       class="space-y-2 text-fs-12"
     >
       <div class="flex items-center justify-between gap-2">
@@ -438,21 +429,18 @@ onBeforeUnmount(() => {
       </div>
 
       <div
-        v-if="isSlimmingCache"
         class="w-full h-1.5 rounded-full bg-sky-500/20 overflow-hidden"
+        role="progressbar"
+        :aria-valuenow="isSlimmingCache && slimProgressPercent !== null ? slimProgressPercent : undefined"
+        aria-valuemin="0"
+        aria-valuemax="100"
       >
         <div
-          v-if="slimProgressPercent !== null"
+          v-if="isSlimmingCache && slimProgressPercent !== null"
           class="h-full bg-sky-500 transition-all duration-300"
           :style="{ width: `${slimProgressPercent}%` }"
         />
         <div v-else class="h-full w-1/2 bg-sky-500/80 rounded-full animate-pulse" />
-      </div>
-      <div
-        v-else-if="isAuditingCache"
-        class="w-full h-1.5 rounded-full bg-sky-500/20 overflow-hidden"
-      >
-        <div class="h-full w-1/2 bg-sky-500/80 rounded-full animate-pulse" />
       </div>
 
       <div
@@ -502,47 +490,33 @@ onBeforeUnmount(() => {
       </UiButton>
     </div>
 
-    <UiInsetPanel v-if="confirmSlimOld" tone="amber" class="space-y-2 text-fs-12">
-      <div class="leading-relaxed">
-        {{ t('accelerator.slimOldConfirm', { keep: SLIM_KEEP_VERSIONS }) }}
-      </div>
-      <div class="flex justify-end gap-2">
-        <UiButton size="xs" variant="desktop" @click="confirmSlimOld = false">
-          {{ t('common.cancel') }}
-        </UiButton>
-        <UiButton
-          size="xs"
-          variant="primary"
-          :loading="busyCacheAction === 'slim'"
-          @click="confirmAndSlimOld"
-        >
-          {{ t('accelerator.confirmSlim') }}
-        </UiButton>
-      </div>
-    </UiInsetPanel>
+    <UiConfirmAction
+      :open="confirmSlimOld"
+      tone="amber"
+      :description="t('accelerator.slimOldConfirm', { keep: SLIM_KEEP_VERSIONS })"
+      :confirm-label="t('accelerator.confirmSlim')"
+      confirm-variant="primary"
+      :loading="busyCacheAction === 'slim'"
+      @cancel="confirmSlimOld = false"
+      @confirm="confirmAndSlimOld"
+    />
 
-    <UiInsetPanel v-if="confirmClearAll" tone="rose" class="space-y-2 text-fs-12">
-      <div class="leading-relaxed">
-        {{ t('accelerator.clearAllConfirm') }}
-      </div>
-      <div class="flex justify-end gap-2">
-        <UiButton size="xs" variant="desktop" @click="confirmClearAll = false">
-          {{ t('common.cancel') }}
-        </UiButton>
-        <UiButton
-          size="xs"
-          variant="danger"
-          :loading="busyCacheAction === 'clearAll'"
-          @click="confirmAndClearAll"
-        >
-          {{ t('accelerator.confirmClear') }}
-        </UiButton>
-      </div>
-    </UiInsetPanel>
+    <UiConfirmAction
+      :open="confirmClearAll"
+      tone="rose"
+      :description="t('accelerator.clearAllConfirm')"
+      :confirm-label="t('accelerator.confirmClear')"
+      confirm-variant="danger"
+      :loading="busyCacheAction === 'clearAll'"
+      @cancel="confirmClearAll = false"
+      @confirm="confirmAndClearAll"
+    />
 
     <UiInsetPanel
       v-if="store.cacheFeedback"
       :tone="store.cacheFeedback.tone"
+      role="status"
+      aria-live="polite"
       class="flex items-start justify-between gap-2 text-fs-12 leading-relaxed"
     >
       <span class="min-w-0 break-words">{{ store.cacheFeedback.text }}</span>

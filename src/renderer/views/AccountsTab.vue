@@ -29,6 +29,8 @@ import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
 import UiCheckbox from '../components/ui/UiCheckbox.vue'
+import UiCollapsibleSection from '../components/ui/UiCollapsibleSection.vue'
+import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
@@ -158,12 +160,15 @@ async function handleHibernateProfile(profile: ProfileInfo): Promise<void> {
   setProfileFeedback('ok', t('accounts.hibernatedMsg', { name: displayProfileName(profile) }))
 }
 
-async function handleDeleteProfile(profile: ProfileInfo): Promise<void> {
+function requestDeleteProfile(profile: ProfileInfo): void {
   if (profile.isDefault || profile.isRunning) return
-  if (confirmDeleteProfileId.value !== profile.id) {
-    confirmDeleteProfileId.value = profile.id
-    return
-  }
+  clearSessionProfileId.value = null
+  confirmDeleteProfileId.value =
+    confirmDeleteProfileId.value === profile.id ? null : profile.id
+}
+
+async function confirmDeleteProfile(profile: ProfileInfo): Promise<void> {
+  if (profile.isDefault || profile.isRunning) return
   const res = await store.deleteProfile(profile.id)
   confirmDeleteProfileId.value = null
   if (!res.ok) {
@@ -214,6 +219,26 @@ async function handleProfileEntryChange(profileId: string, choice: AccountEntryC
   if (!res.ok) {
     setProfileFeedback('err', res.error || t('accounts.errUpdateFailed'))
   }
+}
+
+function formatProfileTuningSummary(p: ProfileInfo): string {
+  const entryLabel =
+    p.gameEntry === 'steam'
+      ? t('accounts.entryBadgeSteam')
+      : p.gameEntry === 'gree'
+        ? t('accounts.entryBadgeGree')
+        : p.gameEntry === 'web'
+          ? t('accounts.entryBadgeWeb')
+          : t('accounts.entryFollowGlobal')
+  if (isPrimaryProfile(p)) return entryLabel
+  const side = getProfileDockSide(p.id)
+  const dockLabel =
+    side === 'left'
+      ? t('tarou.dockLeft')
+      : side === 'right'
+        ? t('tarou.dockRight')
+        : t('tarou.dockFree')
+  return `${entryLabel} · ${dockLabel}`
 }
 
 const isCardLocked = computed(
@@ -880,24 +905,7 @@ onBeforeUnmount(() => {
                       >
                         <Edit3 class="w-3.5 h-3.5" />
                       </button>
-                      <UiButton
-                        v-if="confirmDeleteProfileId === p.id"
-                        size="xs"
-                        variant="danger"
-                        @click="handleDeleteProfile(p)"
-                      >
-                        {{ t('accounts.confirmDelete') }}
-                      </UiButton>
-                      <UiButton
-                        v-if="confirmDeleteProfileId === p.id"
-                        size="xs"
-                        variant="desktop"
-                        @click="confirmDeleteProfileId = null"
-                      >
-                        {{ t('common.cancel') }}
-                      </UiButton>
                       <button
-                        v-else
                         type="button"
                         data-testid="account-delete-btn"
                         :disabled="p.isDefault || p.isRunning"
@@ -914,97 +922,105 @@ onBeforeUnmount(() => {
                               ? t('accounts.closeWindowBeforeDeleteTip')
                               : t('accounts.deleteTip')
                         "
-                        @click="handleDeleteProfile(p)"
+                        @click="requestDeleteProfile(p)"
                       >
                         <Trash2 class="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
+                  <UiConfirmAction
+                    :open="confirmDeleteProfileId === p.id"
+                    tone="rose"
+                    :description="t('accounts.deleteConfirmDesc', { name: displayProfileName(p) })"
+                    :confirm-label="t('accounts.confirmDelete')"
+                    confirm-variant="danger"
+                    @cancel="confirmDeleteProfileId = null"
+                    @confirm="confirmDeleteProfile(p)"
+                  />
+
                   <div
-                    v-if="p.id !== store.layout.profileId || !isPrimaryProfile(p)"
-                    class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-fs-11"
+                    v-if="p.id !== store.layout.profileId"
+                    class="flex flex-wrap items-center gap-1.5 text-fs-11"
                   >
-                    <div v-if="p.id !== store.layout.profileId" class="flex flex-wrap items-center gap-1.5">
-                      <UiButton
-                        size="xs"
-                        variant="desktop"
-                        @click="handleSwitchProfile(p)"
+                    <UiButton
+                      size="xs"
+                      variant="desktop"
+                      @click="handleSwitchProfile(p)"
+                    >
+                      <template #icon><ArrowLeftRight class="w-3 h-3" /></template>
+                      {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
+                    </UiButton>
+                    <UiButton
+                      size="xs"
+                      variant="desktop"
+                      @click="handleOpenProfile(p)"
+                    >
+                      <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
+                      {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
+                    </UiButton>
+                    <UiButton
+                      v-if="!isPrimaryProfile(p) && p.isRunning"
+                      data-testid="account-hibernate-btn"
+                      size="xs"
+                      variant="desktop"
+                      :title="t('accounts.hibernateTip')"
+                      @click="handleHibernateProfile(p)"
+                    >
+                      <template #icon><Moon class="w-3 h-3 text-sys-amber" /></template>
+                      {{ t('accounts.hibernateBtn') }}
+                    </UiButton>
+                  </div>
+
+                  <UiCollapsibleSection
+                    :title="t('accounts.advancedOptionsTitle')"
+                    :summary="formatProfileTuningSummary(p)"
+                    data-testid="account-advanced-options"
+                  >
+                    <div class="flex flex-col gap-2 pt-1 text-fs-11">
+                      <div
+                        v-if="!isPrimaryProfile(p)"
+                        class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
                       >
-                        <template #icon><ArrowLeftRight class="w-3 h-3" /></template>
-                        {{ p.isRunning ? t('accounts.focusBtn') : t('accounts.switchBtn') }}
-                      </UiButton>
-                      <UiButton
-                        size="xs"
-                        variant="desktop"
-                        @click="handleOpenProfile(p)"
-                      >
-                        <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
-                        {{ p.isRunning ? t('accounts.wakeBtn') : t('accounts.newWindowBtn') }}
-                      </UiButton>
-                      <UiButton
-                        v-if="!isPrimaryProfile(p) && p.isRunning"
-                        data-testid="account-hibernate-btn"
-                        size="xs"
-                        variant="desktop"
-                        :title="t('accounts.hibernateTip')"
-                        @click="handleHibernateProfile(p)"
-                      >
-                        <template #icon><Moon class="w-3 h-3 text-sys-amber" /></template>
-                        {{ t('accounts.hibernateBtn') }}
-                      </UiButton>
+                        <span class="text-label-tertiary shrink-0">{{ t('accounts.dockLabel') }}</span>
+                        <UiSegmentedControl
+                          data-testid="account-dock-control"
+                          class="max-w-full ml-auto"
+                          size="xs"
+                          :model-value="getProfileDockSide(p.id)"
+                          :options="dockSideOptions"
+                          @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
+                        />
+                      </div>
+
+                      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                        <span class="text-label-tertiary shrink-0">{{ t('accounts.entryLabel') }}</span>
+                        <UiSegmentedControl
+                          class="max-w-full ml-auto"
+                          size="xs"
+                          :model-value="p.gameEntry ?? 'inherit'"
+                          :options="entryChoiceOptions"
+                          @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
+                        />
+                      </div>
                     </div>
+                  </UiCollapsibleSection>
 
-                    <UiSegmentedControl
-                      v-if="!isPrimaryProfile(p)"
-                      data-testid="account-dock-control"
-                      class="max-w-full ml-auto"
-                      size="xs"
-                      :model-value="getProfileDockSide(p.id)"
-                      :options="dockSideOptions"
-                      @update:model-value="handleProfileDockChange(p.id, $event as WindowDockSide)"
-                    />
-                  </div>
-
-                  <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 text-fs-11">
-                    <span class="text-label-tertiary shrink-0">{{ t('accounts.entryLabel') }}</span>
-                    <UiSegmentedControl
-                      class="max-w-full ml-auto"
-                      size="xs"
-                      :model-value="p.gameEntry ?? 'inherit'"
-                      :options="entryChoiceOptions"
-                      @update:model-value="handleProfileEntryChange(p.id, $event as AccountEntryChoice)"
-                    />
-                  </div>
-
-                  <UiInsetPanel
-                    v-if="clearSessionProfileId === p.id"
+                  <UiConfirmAction
+                    :open="clearSessionProfileId === p.id"
                     tone="amber"
-                    class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
+                    :title="t('accounts.clearSessionConfirmTitle', { name: displayProfileName(p) })"
+                    :description="t('accounts.clearSessionConfirmDesc')"
+                    :confirm-label="t('accounts.clearSessionConfirmBtn')"
+                    confirm-variant="danger"
+                    :disabled="clearingSession"
+                    @cancel="clearSessionProfileId = null"
+                    @confirm="confirmClearProfileSession(p)"
                   >
-                    <div class="font-semibold">
-                      {{ t('accounts.clearSessionConfirmTitle', { name: displayProfileName(p) }) }}
-                    </div>
-                    <p class="opacity-90 leading-snug">
-                      {{ t('accounts.clearSessionConfirmDesc') }}
-                    </p>
                     <UiCheckbox v-model="clearSessionIncludeExt" tone="amber">
                       {{ t('accounts.clearSessionIncludeExtOption') }}
                     </UiCheckbox>
-                    <div class="flex items-center justify-end gap-2">
-                      <UiButton size="xs" variant="desktop" @click="clearSessionProfileId = null">
-                        {{ t('common.cancel') }}
-                      </UiButton>
-                      <UiButton
-                        size="xs"
-                        variant="danger"
-                        :disabled="clearingSession"
-                        @click="confirmClearProfileSession(p)"
-                      >
-                        {{ t('accounts.clearSessionConfirmBtn') }}
-                      </UiButton>
-                    </div>
-                  </UiInsetPanel>
+                  </UiConfirmAction>
                 </template>
               </div>
             </div>

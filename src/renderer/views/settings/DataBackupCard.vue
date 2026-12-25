@@ -8,6 +8,7 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiCheckbox from '../../components/ui/UiCheckbox.vue'
+import UiConfirmAction from '../../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 
@@ -158,29 +159,17 @@ async function handleConfirmClearAllData(): Promise<void> {
         </UiButton>
       </div>
 
-      <UiInsetPanel
-        v-if="confirmResetBrowser"
+      <UiConfirmAction
+        :open="confirmResetBrowser"
         tone="amber"
-        class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
-      >
-        <div class="font-semibold">{{ t('settings.dataManagement.resetBrowserConfirmTitle') }}</div>
-        <p class="opacity-90 leading-snug">
-          {{ t('settings.dataManagement.resetBrowserConfirmDesc') }}
-        </p>
-        <div class="flex items-center justify-end gap-2">
-          <UiButton size="xs" variant="desktop" @click="confirmResetBrowser = false">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton
-            size="xs"
-            variant="primary"
-            :disabled="dataActionBusy"
-            @click="handleConfirmResetBrowserSettings"
-          >
-            {{ t('settings.dataManagement.resetBrowserConfirmBtn') }}
-          </UiButton>
-        </div>
-      </UiInsetPanel>
+        :title="t('settings.dataManagement.resetBrowserConfirmTitle')"
+        :description="t('settings.dataManagement.resetBrowserConfirmDesc')"
+        :confirm-label="t('settings.dataManagement.resetBrowserConfirmBtn')"
+        confirm-variant="primary"
+        :disabled="dataActionBusy"
+        @cancel="confirmResetBrowser = false"
+        @confirm="handleConfirmResetBrowserSettings"
+      />
     </div>
 
     <div class="rounded-xl border border-rose-500/20 bg-rose-500/[0.04] dark:bg-rose-500/[0.07] p-3 flex flex-col gap-2.5">
@@ -216,29 +205,17 @@ async function handleConfirmClearAllData(): Promise<void> {
         </UiButton>
       </div>
 
-      <UiInsetPanel
-        v-if="confirmClearAllData"
+      <UiConfirmAction
+        :open="confirmClearAllData"
         tone="rose"
-        class="flex flex-col gap-2 text-fs-115 animate-fade-soft"
-      >
-        <div class="font-semibold">{{ t('settings.dataManagement.clearAllConfirmTitle') }}</div>
-        <p class="opacity-90 leading-snug">
-          {{ t('settings.dataManagement.clearAllConfirmDesc') }}
-        </p>
-        <div class="flex items-center justify-end gap-2">
-          <UiButton size="xs" variant="desktop" @click="confirmClearAllData = false">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton
-            size="xs"
-            variant="danger"
-            :disabled="dataActionBusy"
-            @click="handleConfirmClearAllData"
-          >
-            {{ t('settings.dataManagement.clearAllConfirmBtn') }}
-          </UiButton>
-        </div>
-      </UiInsetPanel>
+        :title="t('settings.dataManagement.clearAllConfirmTitle')"
+        :description="t('settings.dataManagement.clearAllConfirmDesc')"
+        :confirm-label="t('settings.dataManagement.clearAllConfirmBtn')"
+        confirm-variant="danger"
+        :disabled="dataActionBusy"
+        @cancel="confirmClearAllData = false"
+        @confirm="handleConfirmClearAllData"
+      />
     </div>
 
     <UiInsetPanel

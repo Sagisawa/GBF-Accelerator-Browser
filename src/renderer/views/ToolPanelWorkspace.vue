@@ -30,6 +30,7 @@ import { useGlassTabBar } from '../composables/useGlassTabBar'
 import { formatPanelFontScalePercent } from '../utils/panelFontScale'
 import { isEditableKeyboardTarget } from '../utils/shellKeyboard'
 import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
+import UiStatusLiveRegion from '../components/ui/UiStatusLiveRegion.vue'
 import UiThemeToggle from '../components/ui/UiThemeToggle.vue'
 import TarouHostPanel from './TarouHostPanel.vue'
 
@@ -667,5 +668,6 @@ onBeforeUnmount(() => {
         class="animate-tab-in"
       />
     </div>
+    <UiStatusLiveRegion />
   </div>
 </template>

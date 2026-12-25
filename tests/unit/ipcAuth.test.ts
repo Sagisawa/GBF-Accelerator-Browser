@@ -1727,5 +1727,39 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     bridge.dispose()
   })
+
+  it('authorizes ENGINE_CHECK_CACHE_DIR_ACCESS and performs read-only permission checks', async () => {
+    const { bridge, shellEvent, unknownEvent, gameEvent } = setupBridge()
+    const handler = ipcHandlers.get(IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS)!
+    expect(handler).toBeTypeOf('function')
+
+    await expect(async () => handler(unknownEvent)).rejects.toThrow('Unauthorized IPC sender')
+    await expect(async () => handler(gameEvent)).rejects.toThrow('Unauthorized IPC sender')
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-cache-access-'))
+    try {
+      const okRes = (await handler(shellEvent, tmpDir)) as {
+        exists: boolean
+        readable: boolean
+        writable: boolean
+      }
+      expect(okRes.exists).toBe(true)
+      expect(okRes.readable).toBe(true)
+      expect(okRes.writable).toBe(true)
+
+      const missingRes = (await handler(shellEvent, path.join(tmpDir, 'nonexistent-dir'))) as {
+        exists: boolean
+        readable: boolean
+        writable: boolean
+      }
+      expect(missingRes.exists).toBe(false)
+      expect(missingRes.readable).toBe(false)
+      expect(missingRes.writable).toBe(false)
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+
+    bridge.dispose()
+  })
 })
 

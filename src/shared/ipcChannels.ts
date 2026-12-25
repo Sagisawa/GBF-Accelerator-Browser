@@ -4,6 +4,7 @@ export const IPC_CHANNELS = {
   ENGINE_INFO_CHANGED: 'engine:infoChanged',
   ENGINE_CONTROL_REQUEST: 'engine:controlRequest',
   ENGINE_SELECT_CACHE_DIR: 'engine:selectCacheDir',
+  ENGINE_CHECK_CACHE_DIR_ACCESS: 'engine:checkCacheDirAccess',
   ENGINE_OPEN_CONSOLE: 'engine:openConsole',
   ENGINE_GET_MANAGED_PROXY_STATE: 'engine:getManagedProxyState',
   ENGINE_SET_FOLLOW_SYSTEM_PROXY: 'engine:setFollowSystemProxy',

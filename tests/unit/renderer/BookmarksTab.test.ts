@@ -1096,4 +1096,49 @@ describe('BookmarksTab.vue', () => {
     )
     wrapper.unmount()
   })
+
+  it('closes the floating bookmark editor drawer on Escape and backdrop click', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [{ name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' }],
+    }
+
+    const wrapper = mount(BookmarksTab, { global: { plugins: [pinia] } })
+    const addBtn = wrapper
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'bookmarks.addBtn'))!
+    await addBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-editor-backdrop"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(true)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(false)
+
+    await addBtn.trigger('click')
+    await nextTick()
+    // Entering key capture: first Escape cancels capture without closing the drawer; second closes drawer
+    const keyInput = wrapper.get(
+      `input[placeholder="${translate('zh', 'bookmarks.clickToBindPlaceholder')}"]`,
+    )
+    await keyInput.trigger('click')
+    await nextTick()
+    expect((keyInput.element as HTMLInputElement).value).toBe(
+      translate('zh', 'bookmarks.pressKeyPlaceholder'),
+    )
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(true)
+    expect((keyInput.element as HTMLInputElement).value).toBe('')
+
+    await wrapper.get('[data-testid="bookmark-editor-backdrop"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })

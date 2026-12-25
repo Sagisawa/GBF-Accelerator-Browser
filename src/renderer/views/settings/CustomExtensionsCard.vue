@@ -21,6 +21,7 @@ import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiConfirmAction from '../../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
@@ -156,12 +157,13 @@ async function handleReloadItem(id: string, name: string): Promise<void> {
   }
 }
 
-async function handleRemoveItem(id: string): Promise<void> {
+function requestRemoveItem(id: string): void {
   if (controlsDisabled.value) return
-  if (confirmRemoveId.value !== id) {
-    confirmRemoveId.value = id
-    return
-  }
+  confirmRemoveId.value = confirmRemoveId.value === id ? null : id
+}
+
+async function confirmRemoveItem(id: string): Promise<void> {
+  if (controlsDisabled.value) return
   confirmRemoveId.value = null
   busy.value = true
   try {
@@ -344,34 +346,14 @@ function formatWarning(code: CustomExtensionWarningCode): string {
               >
                 <RefreshCw class="w-3 h-3" />
               </button>
-              <template v-if="confirmRemoveId === ext.id">
-                <UiButton
-                  size="xs"
-                  variant="danger"
-                  data-testid="custom-ext-delete-confirm"
-                  :disabled="controlsDisabled"
-                  @click="handleRemoveItem(ext.id)"
-                >
-                  {{ t('settings.customExtensions.confirmDeleteBtn') }}
-                </UiButton>
-                <UiButton
-                  size="xs"
-                  variant="desktop"
-                  data-testid="custom-ext-delete-cancel"
-                  @click="confirmRemoveId = null"
-                >
-                  {{ t('common.cancel') }}
-                </UiButton>
-              </template>
               <button
-                v-else
                 type="button"
                 data-testid="custom-ext-delete-btn"
                 class="w-6 h-6 rounded-lg ui-control flex items-center justify-center text-sys-red cursor-pointer"
                 :title="t('settings.customExtensions.deleteTip')"
                 :aria-label="t('settings.customExtensions.deleteTip')"
                 :disabled="controlsDisabled"
-                @click="handleRemoveItem(ext.id)"
+                @click="requestRemoveItem(ext.id)"
               >
                 <Trash2 class="w-3 h-3" />
               </button>
@@ -383,6 +365,19 @@ function formatWarning(code: CustomExtensionWarningCode): string {
               />
             </div>
           </div>
+
+          <UiConfirmAction
+            :open="confirmRemoveId === ext.id"
+            tone="rose"
+            :description="t('settings.customExtensions.deleteConfirmDesc', { name: ext.manifest.name })"
+            :confirm-label="t('settings.customExtensions.confirmDeleteBtn')"
+            confirm-testid="custom-ext-delete-confirm"
+            cancel-testid="custom-ext-delete-cancel"
+            confirm-variant="danger"
+            :disabled="controlsDisabled"
+            @cancel="confirmRemoveId = null"
+            @confirm="confirmRemoveItem(ext.id)"
+          />
 
           <div v-if="ext.manifest.description" class="text-label-tertiary leading-snug">
             {{ ext.manifest.description }}

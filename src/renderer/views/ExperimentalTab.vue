@@ -42,6 +42,7 @@ import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
@@ -71,6 +72,7 @@ const activeSubTab = ref<SettingsSubTab>(
   store.pendingExperimentalSection ? SECTION_TO_SUBTAB[store.pendingExperimentalSection] : 'general',
 )
 const immersiveExpandTrigger = ref(0)
+const companionExpandTrigger = ref(0)
 
 const hasActiveExperimentalFeatures = computed(
   () =>
@@ -165,6 +167,8 @@ function handleQuickSearchSelect(item: QuickSearchItem): void {
       void store.toggleTheme()
     } else if (item.actionId === 'open-companion') {
       void store.openCompanionUrl()
+    } else if (item.actionId === 'run-healthcheck') {
+      store.requestNetworkHealthCheck()
     } else if (item.actionId === 'clear-ram-cache') {
       store.setActiveTab('accelerator')
       void store.clearEngineCache(true)
@@ -182,6 +186,8 @@ function handleQuickSearchSelect(item: QuickSearchItem): void {
   }
   if (item.sectionAnchor === 'immersive') {
     immersiveExpandTrigger.value += 1
+  } else if (item.sectionAnchor === 'companion') {
+    companionExpandTrigger.value += 1
   }
   if (item.sectionAnchor) {
     void scrollAndFlashAnchor(item.sectionAnchor)
@@ -430,6 +436,8 @@ async function scrollToPendingSection(): Promise<void> {
   activeSubTab.value = SECTION_TO_SUBTAB[section]
   if (section === 'immersive') {
     immersiveExpandTrigger.value += 1
+  } else if (section === 'companion') {
+    companionExpandTrigger.value += 1
   }
   await nextTick()
   const immersiveTarget =
@@ -822,6 +830,7 @@ watch(
       <div ref="windowBehaviorSectionRef" data-settings-section="window-behavior" class="flex flex-col gap-4 scroll-mt-2">
         <WindowBehaviorCard
           :expand-immersive-trigger="immersiveExpandTrigger"
+          :expand-companion-trigger="companionExpandTrigger"
         />
         <ExtensionNotificationsCard />
       </div>
@@ -854,27 +863,23 @@ watch(
           {{ t('settings.raidAnim.descriptionPrefix') }}<code class="code-chip">game.granbluefantasy.jp</code> / <code class="code-chip">gbf.game.mbga.jp</code> / <code class="code-chip">steam.granbluefantasy.com</code>{{ t('settings.raidAnim.descriptionMid1') }}<code class="code-chip">cssOrigin: 'user'</code>{{ t('settings.raidAnim.descriptionMid2') }}<code class="code-chip">.cnt-raid .prt-command*</code>{{ t('settings.raidAnim.descriptionSuffix') }}
         </p>
 
-        <UiInsetPanel
-          v-if="pendingAnimRiskConfirm && !store.layout.skipRaidAnimCss"
+        <UiConfirmAction
+          :open="pendingAnimRiskConfirm && !store.layout.skipRaidAnimCss"
           tone="amber"
-          class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
+          :title="t('settings.raidAnim.confirmTitle')"
+          :cancel-label="t('settings.raidAnim.confirmCancel')"
+          :confirm-label="t('settings.raidAnim.confirmEnable')"
+          confirm-variant="primary"
+          @cancel="cancelEnableSkipRaidAnim"
+          @confirm="confirmEnableSkipRaidAnim"
         >
-          <div class="font-semibold">{{ t('settings.raidAnim.confirmTitle') }}</div>
           <p class="opacity-90 leading-relaxed">
             {{ t('settings.raidAnim.confirmBodyPrefix') }}<code class="code-chip">&lt;style&gt;</code>{{ t('settings.raidAnim.confirmBodyMid') }}<code class="code-chip">getComputedStyle</code>{{ t('settings.raidAnim.confirmBodyMid2') }}<code class="code-chip">transitionend</code>{{ t('settings.raidAnim.confirmBodySuffix') }}
           </p>
-          <div class="flex items-center justify-end gap-2">
-            <UiButton size="xs" variant="desktop" @click="cancelEnableSkipRaidAnim">{{
-              t('settings.raidAnim.confirmCancel')
-            }}</UiButton>
-            <UiButton size="xs" variant="primary" @click="confirmEnableSkipRaidAnim">{{
-              t('settings.raidAnim.confirmEnable')
-            }}</UiButton>
-          </div>
-        </UiInsetPanel>
+        </UiConfirmAction>
 
         <UiInsetPanel
-          v-else-if="store.layout.skipRaidAnimCss"
+          v-if="!pendingAnimRiskConfirm && store.layout.skipRaidAnimCss"
           tone="amber"
           class="text-fs-12"
         >

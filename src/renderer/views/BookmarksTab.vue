@@ -49,6 +49,8 @@ import { useShellStore } from '../stores/shellStore'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
 import UiCardHeader from '../components/ui/UiCardHeader.vue'
+import UiCollapsibleSection from '../components/ui/UiCollapsibleSection.vue'
+import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiRange from '../components/ui/UiRange.vue'
@@ -603,7 +605,37 @@ watch(
   { immediate: true, flush: 'post' },
 )
 
+const appearanceTuningOpen = ref(false)
+const appearanceTuningSummary = computed(() => {
+  const scalePct = Math.round((config.value.scale ?? 1) * 100)
+  const opacityPct = Math.round((config.value.opacity ?? 1) * 100)
+  return `${scalePct}% · ${opacityPct}% · ${config.value.margin}px`
+})
+
+function onEditorKeydown(event: KeyboardEvent): void {
+  if (!editorOpen.value || event.key !== 'Escape' || event.isComposing) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (awaitingKeyCapture.value) {
+    awaitingKeyCapture.value = false
+    return
+  }
+  closeEditor()
+}
+
+watch(editorOpen, (open) => {
+  if (typeof window === 'undefined') return
+  if (open) {
+    window.addEventListener('keydown', onEditorKeydown, true)
+  } else {
+    window.removeEventListener('keydown', onEditorKeydown, true)
+  }
+})
+
 onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onEditorKeydown, true)
+  }
   if (feedbackTimer !== null) {
     clearTimeout(feedbackTimer)
     feedbackTimer = null
@@ -612,6 +644,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div class="relative h-full overflow-hidden">
   <div class="panel-scroll h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-125">
     <!-- Master Toggles -->
     <UiCard>
@@ -674,221 +707,7 @@ onBeforeUnmount(() => {
       </button>
     </UiInsetPanel>
 
-    <!-- Add / Edit Drawer -->
-    <div
-      v-if="editorOpen"
-      ref="editorCardRef"
-      data-testid="bookmark-editor-card"
-      :data-editor-variant="editorMinimalExternalTopBar ? 'external-top-bar' : 'full'"
-      class="scroll-mt-2"
-    >
-    <UiCard class="!border-sky-500/40 animate-modal-in">
-      <UiCardHeader :title="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')">
-        <template #actions>
-          <button
-            type="button"
-            class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 cursor-pointer"
-            @click="closeEditor"
-          >
-            <X class="w-3.5 h-3.5" />
-          </button>
-        </template>
-      </UiCardHeader>
-
-      <div class="grid grid-cols-[minmax(68px,auto)_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-fs-12">
-        <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
-        <input
-          ref="nameInputRef"
-          v-model="draft.name"
-          type="text"
-          data-testid="bookmark-name-input"
-          :placeholder="editorMinimalExternalTopBar ? t('bookmarks.topBarSiteNamePlaceholder') : t('bookmarks.namePlaceholder')"
-          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-fs-12"
-          @keydown="editorMinimalExternalTopBar && onMinimalEditorInputKeydown($event)"
-        />
-
-        <span class="text-label-secondary">{{ t('bookmarks.urlLabel') }}</span>
-        <input
-          v-if="editorMinimalExternalTopBar"
-          v-model="draft.url"
-          type="text"
-          data-testid="bookmark-url-input"
-          :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
-          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-fs-12"
-          :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
-          @keydown="onMinimalEditorInputKeydown"
-        />
-        <UiCompoundField
-          v-else
-          class="w-full min-w-0"
-          :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
-        >
-          <input
-            v-model="draft.url"
-            type="text"
-            data-testid="bookmark-url-input"
-            placeholder="#mypage / https://... / reload"
-            class="flex-1 px-2 py-0.5 font-mono text-fs-12"
-          />
-          <UiButton
-            size="xs"
-            variant="desktop"
-            class="shrink-0"
-            :title="t('bookmarks.fillCurrentHashTip')"
-            @click="draft.url = extractCurrentHashOrUrl()"
-          >
-            <template #icon><MapPin class="w-3.5 h-3.5 text-sys-blue" /></template>
-          </UiButton>
-        </UiCompoundField>
-
-        <template v-if="!editorMinimalExternalTopBar">
-          <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
-          <div class="flex flex-wrap gap-1.5">
-            <button
-              v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
-              :key="cmd"
-              type="button"
-              class="ui-control px-2 py-0.5 rounded-full text-fs-11 font-mono cursor-pointer"
-              @click="draft.url = cmd"
-            >
-              {{ cmd }}
-            </button>
-          </div>
-
-          <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
-          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
-            <button
-              v-for="preset in BOOKMARK_PRESET_COLORS"
-              :key="preset"
-              type="button"
-              data-testid="bookmark-color-swatch"
-              class="w-4 h-4 rounded-full border transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
-              :class="
-                draft.background.toLowerCase() === preset.toLowerCase()
-                  ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900 scale-110 border-white'
-                  : 'border-black/20 hover:scale-105'
-              "
-              :style="{ backgroundColor: preset }"
-              :title="t('bookmarks.presetColorTip', { color: preset })"
-              :aria-label="t('bookmarks.presetColorTip', { color: preset })"
-              @click="draft.background = preset"
-            />
-            <input
-              v-model="draft.background"
-              type="color"
-              class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer ml-0.5"
-            />
-            <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
-              <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
-              {{ t('bookmarks.randomColor') }}
-            </UiButton>
-          </div>
-
-          <span class="text-label-secondary">{{ t('bookmarks.indexLabel') }}</span>
-          <div class="flex flex-wrap items-center gap-2 min-w-0">
-            <input
-              v-model.number="draft.index"
-              type="number"
-              min="1"
-              max="100"
-              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-fs-12"
-            />
-            <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
-            <select
-              v-model.number="draft.parent"
-              data-testid="bookmark-parent-select"
-              class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-fs-12 cursor-pointer"
-            >
-              <option
-                v-for="opt in parentOptions"
-                :key="opt.value"
-                :value="opt.value"
-              >
-                {{ opt.label }}
-              </option>
-            </select>
-          </div>
-
-          <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
-          <UiCompoundField class="w-full min-w-0">
-            <input
-              ref="keyInputRef"
-              type="text"
-              readonly
-              :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
-              :placeholder="t('bookmarks.clickToBindPlaceholder')"
-              class="flex-1 px-2 py-0.5 text-center font-mono text-fs-12 cursor-pointer"
-              :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
-              @click="startKeyCapture"
-              @blur="awaitingKeyCapture = false"
-              @keydown="onKeyCaptureKeyDown"
-              @mousedown="onKeyCaptureMouseDown"
-              @mouseup="onKeyCaptureMouseUp"
-              @auxclick.prevent
-            />
-            <UiButton size="xs" variant="desktop" class="shrink-0 whitespace-nowrap" @click="clearCapturedKey">{{
-              t('bookmarks.clearKey')
-            }}</UiButton>
-          </UiCompoundField>
-          <p
-            v-if="conflictingBookmark"
-            class="col-start-2 text-fs-11 text-sys-amber leading-snug"
-          >
-            {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
-          </p>
-
-          <template v-if="editorMode === 'edit'">
-            <span class="text-label-secondary">{{ t('bookmarks.displayTargetsLabel') }}</span>
-            <div class="flex flex-col gap-1.5 min-w-0">
-              <div class="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  data-testid="bookmark-draft-overlay-toggle"
-                  :aria-pressed="draft.showInOverlay"
-                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
-                  :class="
-                    draft.showInOverlay
-                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
-                      : 'ui-control text-label-tertiary'
-                  "
-                  @click="draft.showInOverlay = !draft.showInOverlay"
-                >
-                  {{ t('bookmarks.showInOverlayOption') }}
-                </button>
-                <button
-                  type="button"
-                  data-testid="bookmark-draft-topbar-toggle"
-                  :aria-pressed="draft.showInTopBar"
-                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
-                  :class="
-                    draft.showInTopBar
-                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
-                      : 'ui-control text-label-tertiary'
-                  "
-                  @click="draft.showInTopBar = !draft.showInTopBar"
-                >
-                  {{ t('bookmarks.showInTopBarOption') }}
-                </button>
-              </div>
-              <p
-                v-if="!draft.showInOverlay && !draft.showInTopBar"
-                class="text-fs-11 text-label-tertiary leading-snug"
-              >
-                {{ t('bookmarks.bothHiddenHint') }}
-              </p>
-            </div>
-          </template>
-        </template>
-      </div>
-
-      <div class="flex justify-end gap-2 pt-2 hairline-t">
-        <UiButton variant="desktop" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
-        <UiButton variant="primary" :disabled="!draftUrlValid" @click="saveDraft">{{
-          t('common.save')
-        }}</UiButton>
-      </div>
-    </UiCard>
-    </div>
+    <!-- Add / Edit Drawer is rendered as an in-panel floating sheet below the scroll layer so long lists preserve scroll position -->
 
     <!-- Bookmark List & Import/Export -->
     <UiCard>
@@ -919,46 +738,35 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <UiInsetPanel
-        v-if="confirmResetDefaults"
+      <UiConfirmAction
+        :open="confirmResetDefaults"
         data-testid="bookmarks-reset-confirm"
         tone="amber"
-        class="flex flex-col gap-2 text-fs-12 animate-fade-soft"
-      >
-        <div class="font-semibold">{{ t('bookmarks.confirmResetTitle') }}</div>
-        <p class="opacity-90 leading-snug">{{ t('bookmarks.confirmResetDesc') }}</p>
-        <div class="flex items-center justify-end gap-2">
-          <UiButton size="xs" variant="desktop" @click="confirmResetDefaults = false">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton size="xs" variant="danger" @click="handleResetDefaults">
-            {{ t('bookmarks.confirmResetBtn') }}
-          </UiButton>
-        </div>
-      </UiInsetPanel>
+        :title="t('bookmarks.confirmResetTitle')"
+        :description="t('bookmarks.confirmResetDesc')"
+        :confirm-label="t('bookmarks.confirmResetBtn')"
+        confirm-variant="danger"
+        @cancel="confirmResetDefaults = false"
+        @confirm="handleResetDefaults"
+      />
 
-      <UiInsetPanel
-        v-if="pendingDeleteEntry && !pendingDeleteInTopBar"
+      <UiConfirmAction
+        :open="Boolean(pendingDeleteEntry && !pendingDeleteInTopBar)"
         data-testid="bookmarks-delete-confirm"
         tone="rose"
-        class="flex flex-wrap items-center justify-between gap-2 text-fs-12 animate-fade-soft"
+        :confirm-label="t('bookmarks.confirmDeleteBtn')"
+        confirm-variant="danger"
+        @cancel="confirmDeleteIndex = null"
+        @confirm="pendingDeleteEntry && removeBookmark(pendingDeleteEntry.listIndex)"
       >
-        <span class="font-medium truncate min-w-0">
+        <span v-if="pendingDeleteEntry" class="font-medium break-words">
           {{ t('bookmarks.deleteTip') }}:
           <template v-if="isBookmarkShownInOverlay(pendingDeleteEntry.item)">
             #{{ pendingDeleteEntry.item.index }}
           </template>
           {{ pendingDeleteEntry.item.name }}
         </span>
-        <div class="flex items-center gap-1.5 shrink-0 ml-auto">
-          <UiButton size="xs" variant="desktop" @click="confirmDeleteIndex = null">
-            {{ t('common.cancel') }}
-          </UiButton>
-          <UiButton size="xs" variant="danger" @click="removeBookmark(pendingDeleteEntry.listIndex)">
-            {{ t('bookmarks.confirmDeleteBtn') }}
-          </UiButton>
-        </div>
-      </UiInsetPanel>
+      </UiConfirmAction>
 
       <!-- Floating overlay top-level tags -->
       <div class="flex flex-col gap-1.5">
@@ -1334,91 +1142,326 @@ onBeforeUnmount(() => {
           @update:model-value="updateConfigPatch({ followGameZoom: $event })"
         />
 
-        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
-            t('bookmarks.scaleLabel')
-          }}</span>
-          <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-            <UiRange
-              :min="0.5"
-              :max="2.5"
-              :step="0.05"
-              :model-value="config.scale ?? 1"
-              class="flex-1 min-w-0"
-              @update:model-value="updateConfigPatch({ scale: $event })"
-            />
-            <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
-              {{ Math.round((config.scale ?? 1) * 100) }}%
-            </span>
-          </div>
-        </div>
+        <UiCollapsibleSection
+          v-model="appearanceTuningOpen"
+          :title="t('bookmarks.advancedTuningTitle')"
+          :summary="appearanceTuningSummary"
+          data-testid="bookmarks-appearance-tuning"
+          class="mt-2"
+        >
+          <div class="flex flex-col text-fs-12">
+            <div class="py-2 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+              <span class="text-fs-125 font-medium text-label-primary shrink-0">{{
+                t('bookmarks.scaleLabel')
+              }}</span>
+              <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
+                <UiRange
+                  :min="0.5"
+                  :max="2.5"
+                  :step="0.05"
+                  :model-value="config.scale ?? 1"
+                  class="flex-1 min-w-0"
+                  @update:model-value="updateConfigPatch({ scale: $event })"
+                />
+                <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
+                  {{ Math.round((config.scale ?? 1) * 100) }}%
+                </span>
+              </div>
+            </div>
 
-        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
-            t('bookmarks.opacityLabel')
-          }}</span>
-          <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
-            <UiRange
-              data-testid="bookmarks-opacity-slider"
-              :min="MIN_BOOKMARK_OPACITY"
-              :max="MAX_BOOKMARK_OPACITY"
-              :step="0.05"
-              :model-value="config.opacity ?? 1"
-              class="flex-1 min-w-0"
-              @update:model-value="updateConfigPatch({ opacity: $event })"
-            />
-            <span class="w-10 shrink-0 text-right font-mono tnum text-label-secondary">
-              {{ Math.round((config.opacity ?? 1) * 100) }}%
-            </span>
-          </div>
-        </div>
+            <div class="py-2 hairline-b flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+              <span class="text-fs-125 font-medium text-label-primary shrink-0">{{
+                t('bookmarks.opacityLabel')
+              }}</span>
+              <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
+                <UiRange
+                  data-testid="bookmarks-opacity-slider"
+                  :min="MIN_BOOKMARK_OPACITY"
+                  :max="MAX_BOOKMARK_OPACITY"
+                  :step="0.05"
+                  :model-value="config.opacity ?? 1"
+                  class="flex-1 min-w-0"
+                  @update:model-value="updateConfigPatch({ opacity: $event })"
+                />
+                <span class="w-10 shrink-0 text-right font-mono tnum text-label-secondary">
+                  {{ Math.round((config.opacity ?? 1) * 100) }}%
+                </span>
+              </div>
+            </div>
 
-        <div class="py-2.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
-            t('bookmarks.marginLabel')
-          }}</span>
-          <div class="flex items-center gap-2 ml-auto">
+            <div class="py-2 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+              <span class="text-fs-125 font-medium text-label-primary shrink-0">{{
+                t('bookmarks.marginLabel')
+              }}</span>
+              <div class="flex items-center gap-2 ml-auto">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  :value="config.margin"
+                  class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
+                  @change="
+                    updateConfigPatch({
+                      margin: Number(($event.target as HTMLInputElement).value),
+                    })
+                  "
+                />
+                <span class="text-label-tertiary shrink-0">{{ t('bookmarks.marginUnit') }}</span>
+              </div>
+            </div>
+
+            <div class="pt-2 pb-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+              <span class="text-fs-125 font-medium text-label-primary shrink-0">{{
+                t('bookmarks.hideDelayLabel')
+              }}</span>
+              <div class="flex items-center gap-2 ml-auto">
+                <input
+                  type="number"
+                  min="-2"
+                  max="60"
+                  :value="config.hideDelay"
+                  class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
+                  @change="
+                    updateConfigPatch({
+                      hideDelay: Number(($event.target as HTMLInputElement).value),
+                    })
+                  "
+                />
+                <span class="text-label-tertiary shrink-0">{{ t('bookmarks.hideDelayUnit') }}</span>
+              </div>
+            </div>
+          </div>
+
+          <p class="text-fs-115 text-label-tertiary leading-relaxed pt-1.5 hairline-t">
+            {{ t('bookmarks.hideDelayNote') }}
+          </p>
+        </UiCollapsibleSection>
+      </div>
+    </UiCard>
+  </div>
+
+  <!-- In-panel floating editor drawer (preserves scroll position in long bookmark lists) -->
+  <div
+    v-if="editorOpen"
+    data-testid="bookmark-editor-backdrop"
+    class="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/35 dark:bg-black/55 backdrop-blur-[2px] px-3.5 pt-[48px] pb-4 animate-fade-soft"
+    @click.self="closeEditor"
+  >
+    <div
+      ref="editorCardRef"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')"
+      data-testid="bookmark-editor-card"
+      :data-editor-variant="editorMinimalExternalTopBar ? 'external-top-bar' : 'full'"
+      class="w-full max-h-full overflow-y-auto surface-popover rounded-[20px] border !border-sky-500/45 p-4 flex flex-col gap-3.5 shadow-2xl animate-modal-in"
+    >
+      <UiCardHeader :title="editorMode === 'add' ? t('bookmarks.addTitle') : t('bookmarks.editTitle')">
+        <template #actions>
+          <button
+            type="button"
+            class="w-6 h-6 rounded-lg flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-slate-500/10 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
+            :aria-label="t('common.close')"
+            @click="closeEditor"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </template>
+      </UiCardHeader>
+
+      <div class="grid grid-cols-[minmax(68px,auto)_minmax(0,1fr)] items-center gap-x-2.5 gap-y-2.5 text-fs-12">
+        <span class="text-label-secondary">{{ t('bookmarks.nameLabel') }}</span>
+        <input
+          ref="nameInputRef"
+          v-model="draft.name"
+          type="text"
+          data-testid="bookmark-name-input"
+          :placeholder="editorMinimalExternalTopBar ? t('bookmarks.topBarSiteNamePlaceholder') : t('bookmarks.namePlaceholder')"
+          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 text-fs-12"
+          @keydown="editorMinimalExternalTopBar && onMinimalEditorInputKeydown($event)"
+        />
+
+        <span class="text-label-secondary">{{ t('bookmarks.urlLabel') }}</span>
+        <input
+          v-if="editorMinimalExternalTopBar"
+          v-model="draft.url"
+          type="text"
+          data-testid="bookmark-url-input"
+          :placeholder="t('bookmarks.topBarSiteUrlPlaceholder')"
+          class="ui-input w-full min-w-0 rounded-lg px-2.5 py-1.5 font-mono text-fs-12"
+          :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
+          @keydown="onMinimalEditorInputKeydown"
+        />
+        <UiCompoundField
+          v-else
+          class="w-full min-w-0"
+          :class="draft.url && !draftUrlValid ? '!border-rose-500/70' : ''"
+        >
+          <input
+            v-model="draft.url"
+            type="text"
+            data-testid="bookmark-url-input"
+            placeholder="#mypage / https://... / reload"
+            class="flex-1 px-2 py-0.5 font-mono text-fs-12"
+          />
+          <UiButton
+            size="xs"
+            variant="desktop"
+            class="shrink-0"
+            :title="t('bookmarks.fillCurrentHashTip')"
+            @click="draft.url = extractCurrentHashOrUrl()"
+          >
+            <template #icon><MapPin class="w-3.5 h-3.5 text-sys-blue" /></template>
+          </UiButton>
+        </UiCompoundField>
+
+        <template v-if="!editorMinimalExternalTopBar">
+          <span class="text-label-secondary">{{ t('bookmarks.quickCmdLabel') }}</span>
+          <div class="flex flex-wrap gap-1.5">
+            <button
+              v-for="cmd in ['reload', 'back', 'forward', 'back&forward', 'none']"
+              :key="cmd"
+              type="button"
+              class="ui-control px-2 py-0.5 rounded-full text-fs-11 font-mono cursor-pointer"
+              @click="draft.url = cmd"
+            >
+              {{ cmd }}
+            </button>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
+          <div class="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              v-for="preset in BOOKMARK_PRESET_COLORS"
+              :key="preset"
+              type="button"
+              data-testid="bookmark-color-swatch"
+              class="w-4 h-4 rounded-full border transition-transform cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+              :class="
+                draft.background.toLowerCase() === preset.toLowerCase()
+                  ? 'ring-2 ring-sky-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900 scale-110 border-white'
+                  : 'border-black/20 hover:scale-105'
+              "
+              :style="{ backgroundColor: preset }"
+              :title="t('bookmarks.presetColorTip', { color: preset })"
+              :aria-label="t('bookmarks.presetColorTip', { color: preset })"
+              @click="draft.background = preset"
+            />
             <input
+              v-model="draft.background"
+              type="color"
+              class="w-6 h-5 rounded-md bg-transparent border-0 p-0 cursor-pointer ml-0.5"
+            />
+            <UiButton size="xs" variant="desktop" @click="draft.background = pickRandomColor()">
+              <template #icon><Shuffle class="w-3.5 h-3.5" /></template>
+              {{ t('bookmarks.randomColor') }}
+            </UiButton>
+          </div>
+
+          <span class="text-label-secondary">{{ t('bookmarks.indexLabel') }}</span>
+          <div class="flex flex-wrap items-center gap-2 min-w-0">
+            <input
+              v-model.number="draft.index"
               type="number"
-              min="0"
+              min="1"
               max="100"
-              :value="config.margin"
-              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
-              @change="
-                updateConfigPatch({
-                  margin: Number(($event.target as HTMLInputElement).value),
-                })
-              "
+              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum text-fs-12"
             />
-            <span class="text-label-tertiary shrink-0">{{ t('bookmarks.marginUnit') }}</span>
+            <span class="text-label-secondary shrink-0">{{ t('bookmarks.parentLabel') }}</span>
+            <select
+              v-model.number="draft.parent"
+              data-testid="bookmark-parent-select"
+              class="ui-select flex-1 min-w-[110px] rounded-lg px-2 py-1 text-fs-12 cursor-pointer"
+            >
+              <option
+                v-for="opt in parentOptions"
+                :key="opt.value"
+                :value="opt.value"
+              >
+                {{ opt.label }}
+              </option>
+            </select>
           </div>
-        </div>
 
-        <div class="pt-2.5 pb-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
-          <span class="text-fs-13 font-medium text-label-primary shrink-0">{{
-            t('bookmarks.hideDelayLabel')
-          }}</span>
-          <div class="flex items-center gap-2 ml-auto">
+          <span class="text-label-secondary">{{ t('bookmarks.keymapFieldLabel') }}</span>
+          <UiCompoundField class="w-full min-w-0">
             <input
-              type="number"
-              min="-2"
-              max="60"
-              :value="config.hideDelay"
-              class="ui-input w-16 rounded-lg px-2 py-1 font-mono tnum"
-              @change="
-                updateConfigPatch({
-                  hideDelay: Number(($event.target as HTMLInputElement).value),
-                })
-              "
+              ref="keyInputRef"
+              type="text"
+              readonly
+              :value="awaitingKeyCapture ? t('bookmarks.pressKeyPlaceholder') : formatBookmarkKeymapLabel(draft.keymap, language)"
+              :placeholder="t('bookmarks.clickToBindPlaceholder')"
+              class="flex-1 px-2 py-0.5 text-center font-mono text-fs-12 cursor-pointer"
+              :class="awaitingKeyCapture ? '!text-sys-blue' : ''"
+              @click="startKeyCapture"
+              @blur="awaitingKeyCapture = false"
+              @keydown="onKeyCaptureKeyDown"
+              @mousedown="onKeyCaptureMouseDown"
+              @mouseup="onKeyCaptureMouseUp"
+              @auxclick.prevent
             />
-            <span class="text-label-tertiary shrink-0">{{ t('bookmarks.hideDelayUnit') }}</span>
-          </div>
-        </div>
+            <UiButton size="xs" variant="desktop" class="shrink-0 whitespace-nowrap" @click="clearCapturedKey">{{
+              t('bookmarks.clearKey')
+            }}</UiButton>
+          </UiCompoundField>
+          <p
+            v-if="conflictingBookmark"
+            class="col-start-2 text-fs-11 text-sys-amber leading-snug"
+          >
+            {{ t('bookmarks.keymapConflictTransfer', { name: conflictingBookmark.name }) }}
+          </p>
+
+          <template v-if="editorMode === 'edit'">
+            <span class="text-label-secondary">{{ t('bookmarks.displayTargetsLabel') }}</span>
+            <div class="flex flex-col gap-1.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="bookmark-draft-overlay-toggle"
+                  :aria-pressed="draft.showInOverlay"
+                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
+                  :class="
+                    draft.showInOverlay
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                      : 'ui-control text-label-tertiary'
+                  "
+                  @click="draft.showInOverlay = !draft.showInOverlay"
+                >
+                  {{ t('bookmarks.showInOverlayOption') }}
+                </button>
+                <button
+                  type="button"
+                  data-testid="bookmark-draft-topbar-toggle"
+                  :aria-pressed="draft.showInTopBar"
+                  class="px-2.5 py-1 rounded-lg text-fs-12 font-medium border transition-colors cursor-pointer"
+                  :class="
+                    draft.showInTopBar
+                      ? 'bg-sky-500/15 border-sky-500/50 text-sky-600 dark:text-sky-300'
+                      : 'ui-control text-label-tertiary'
+                  "
+                  @click="draft.showInTopBar = !draft.showInTopBar"
+                >
+                  {{ t('bookmarks.showInTopBarOption') }}
+                </button>
+              </div>
+              <p
+                v-if="!draft.showInOverlay && !draft.showInTopBar"
+                class="text-fs-11 text-label-tertiary leading-snug"
+              >
+                {{ t('bookmarks.bothHiddenHint') }}
+              </p>
+            </div>
+          </template>
+        </template>
       </div>
 
-      <p class="text-fs-115 text-label-tertiary leading-relaxed pt-2 hairline-t">
-        {{ t('bookmarks.hideDelayNote') }}
-      </p>
-    </UiCard>
+      <div class="flex justify-end gap-2 pt-2 hairline-t">
+        <UiButton variant="desktop" @click="closeEditor">{{ t('common.cancel') }}</UiButton>
+        <UiButton variant="primary" :disabled="!draftUrlValid" @click="saveDraft">{{
+          t('common.save')
+        }}</UiButton>
+      </div>
+    </div>
+  </div>
   </div>
 </template>

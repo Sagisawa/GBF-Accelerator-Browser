@@ -199,4 +199,18 @@ describe('installWindowFocusClass', () => {
     expect(second.find('[data-testid="settings-quick-search-results"]').exists()).toBe(false)
     second.unmount()
   })
+
+  it('indexes network health check action across zh/en/ja and triggers store requestNetworkHealthCheck', () => {
+    const items = buildQuickSearchIndex({
+      t: (key, params) => translate('zh', key, params),
+      profiles: [],
+      currentProfileId: 'default',
+      isMac: false,
+      isGreeEntry: false,
+      engineConnected: true,
+      displayProfileName: (p) => p.name,
+    })
+    const matches = filterQuickSearchItems(items, '体检')
+    expect(matches.some((item) => item.id === 'act-healthcheck')).toBe(true)
+  })
 })

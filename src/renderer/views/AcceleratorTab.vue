@@ -10,6 +10,7 @@ import UiCard from '../components/ui/UiCard.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import CacheControlCard from './accelerator/CacheControlCard.vue'
 import EngineLogsCard from './accelerator/EngineLogsCard.vue'
+import NetworkHealthCheckCard from './accelerator/NetworkHealthCheckCard.vue'
 import ProxyStrategyCard from './accelerator/ProxyStrategyCard.vue'
 
 const store = useShellStore()
@@ -320,6 +321,7 @@ const totalApisText = computed(() => {
       </div>
     </UiCard>
 
+    <NetworkHealthCheckCard />
     <CacheControlCard />
     <ProxyStrategyCard />
     <EngineLogsCard />

@@ -72,6 +72,14 @@ export interface EngineControlResponse<T = unknown> {
   error?: string
 }
 
+export interface CacheDirAccessStatus {
+  path: string
+  exists: boolean
+  readable: boolean
+  writable: boolean
+  error?: string
+}
+
 export type ActiveRightTab =
   | 'tarou'
   | 'accelerator'

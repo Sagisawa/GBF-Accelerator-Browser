@@ -5,6 +5,7 @@ export type SettingsSubTabId = 'general' | 'extensions' | 'maintenance'
 export type QuickSearchActionId =
   | 'toggle-theme'
   | 'open-companion'
+  | 'run-healthcheck'
   | 'clear-ram-cache'
   | 'reopen-onboarding'
 
@@ -383,6 +384,30 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
       badge: badgeAction,
       keywords: ['companion', 'dual', 'window', '伴随', '双开', '新窗口', 'コンパニオン'],
       actionId: 'open-companion',
+    },
+    {
+      id: 'act-healthcheck',
+      kind: 'action',
+      label: t('accelerator.healthCheck.title'),
+      description: t('settings.quickSearch.actionHealthCheckDesc'),
+      badge: badgeAction,
+      keywords: [
+        'health',
+        'check',
+        'diagnose',
+        'network',
+        'proxy',
+        'ca',
+        'cache',
+        'repair',
+        '体检',
+        '诊断',
+        '网络',
+        '修复',
+        '代理',
+        '診断',
+      ],
+      actionId: 'run-healthcheck',
     },
     ...(engineConnected
       ? [

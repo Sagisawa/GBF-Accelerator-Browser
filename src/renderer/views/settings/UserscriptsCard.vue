@@ -18,6 +18,7 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiCheckbox from '../../components/ui/UiCheckbox.vue'
+import UiConfirmAction from '../../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
@@ -256,12 +257,13 @@ async function handleClearUserscriptStorage(scriptId: string, name: string): Pro
   }
 }
 
-async function handleRemoveUserscriptItem(scriptId: string): Promise<void> {
+function requestRemoveUserscriptItem(scriptId: string): void {
   if (userscriptControlsDisabled.value) return
-  if (confirmRemoveScriptId.value !== scriptId) {
-    confirmRemoveScriptId.value = scriptId
-    return
-  }
+  confirmRemoveScriptId.value = confirmRemoveScriptId.value === scriptId ? null : scriptId
+}
+
+async function confirmRemoveUserscriptItem(scriptId: string): Promise<void> {
+  if (userscriptControlsDisabled.value) return
   confirmRemoveScriptId.value = null
   userscriptBusy.value = true
   try {
@@ -508,33 +510,14 @@ function formatUserscriptWarning(code: string): string {
               >
                 <Eraser class="w-3 h-3" />
               </button>
-              <template v-if="confirmRemoveScriptId === script.id">
-                <UiButton
-                  size="xs"
-                  variant="danger"
-                  data-testid="userscript-delete-confirm"
-                  :disabled="userscriptControlsDisabled"
-                  @click="handleRemoveUserscriptItem(script.id)"
-                >
-                  {{ t('settings.userscripts.confirmDeleteBtn') }}
-                </UiButton>
-                <UiButton
-                  size="xs"
-                  variant="desktop"
-                  @click="confirmRemoveScriptId = null"
-                >
-                  {{ t('common.cancel') }}
-                </UiButton>
-              </template>
               <button
-                v-else
                 type="button"
                 data-testid="userscript-delete-btn"
                 class="w-6 h-6 rounded-lg ui-control flex items-center justify-center text-sys-red cursor-pointer"
                 :title="t('settings.userscripts.deleteTip')"
                 :aria-label="t('settings.userscripts.deleteTip')"
                 :disabled="userscriptControlsDisabled"
-                @click="handleRemoveUserscriptItem(script.id)"
+                @click="requestRemoveUserscriptItem(script.id)"
               >
                 <Trash2 class="w-3 h-3" />
               </button>
@@ -546,6 +529,18 @@ function formatUserscriptWarning(code: string): string {
               />
             </div>
           </div>
+
+          <UiConfirmAction
+            :open="confirmRemoveScriptId === script.id"
+            tone="rose"
+            :description="t('settings.userscripts.deleteConfirmDesc', { name: script.meta.name })"
+            :confirm-label="t('settings.userscripts.confirmDeleteBtn')"
+            confirm-testid="userscript-delete-confirm"
+            confirm-variant="danger"
+            :disabled="userscriptControlsDisabled"
+            @cancel="confirmRemoveScriptId = null"
+            @confirm="confirmRemoveUserscriptItem(script.id)"
+          />
 
           <div v-if="script.meta.description" class="text-label-tertiary leading-snug">
             {{ script.meta.description }}

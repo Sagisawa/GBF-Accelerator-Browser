@@ -2,6 +2,7 @@ import type { Ref, ShallowRef } from 'vue'
 import { resolveCacheDirErrorKey, translate } from '@shared/i18n'
 import type {
   AppSettings,
+  CacheDirAccessStatus,
   EngineInfo,
   LogEntry,
   ManagedProxyState,
@@ -543,6 +544,25 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     }
   }
 
+  async function checkCacheDirAccess(dirPath?: string): Promise<CacheDirAccessStatus> {
+    if (typeof window.gbfShell?.checkCacheDirAccess !== 'function') {
+      const fallbackPath = (
+        dirPath ||
+        runtimeStatus.value?.cache?.cache_dir ||
+        goConfig.value?.cache_dir ||
+        engineInfo.value.detectedCacheDir ||
+        ''
+      ).trim()
+      return {
+        path: fallbackPath,
+        exists: Boolean(fallbackPath),
+        readable: Boolean(fallbackPath),
+        writable: Boolean(fallbackPath),
+      }
+    }
+    return window.gbfShell.checkCacheDirAccess(dirPath)
+  }
+
   function clearLogView(): void {
     clearPendingSseLogs()
     logs.value = []
@@ -558,6 +578,7 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     applyConfigPatch,
     applyCacheDirChange,
     pickAndApplyCacheDir,
+    checkCacheDirAccess,
     detectAndApplyAcgPowerCache,
     openCacheFolder,
     clearEngineCache,
