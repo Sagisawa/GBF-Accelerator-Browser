@@ -273,7 +273,12 @@ export class DiagnosticsController {
   hideForBossKey(): void {
     this.bossKeyHidden = true
     const win = this.window
-    if (!win || win.isDestroyed() || typeof win.isVisible !== 'function') {
+    if (
+      !win ||
+      win.isDestroyed() ||
+      typeof win.isVisible !== 'function' ||
+      typeof win.isMinimized !== 'function'
+    ) {
       this.wasVisibleBeforeBossKey = false
       this.wasMinimizedBeforeBossKey = false
       return

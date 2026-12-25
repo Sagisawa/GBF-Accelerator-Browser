@@ -478,6 +478,59 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
       ball.dispose()
     }
   })
+
+  it('does not reset the idle recycle countdown on repeated hidden syncLayout/hide calls', () => {
+    vi.useFakeTimers()
+    const parent = new MockBrowserWindow({ show: true })
+    const bookmark = new BookmarkOverlay({
+      preloadDir: '/tmp/preload',
+      rendererDir: '/tmp/renderer',
+    })
+
+    try {
+      bookmark.init(parent as unknown as Electron.BaseWindow)
+      const enabledState = {
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+        list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
+        hoveredIndex: null,
+      }
+      const disabledState = {
+        ...enabledState,
+        config: { ...enabledState.config, enabled: false },
+      }
+
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: enabledState,
+      })
+      const firstWin = createdWindows[1]!
+
+      // Disable once -> starts the 120s countdown
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: disabledState,
+      })
+
+      // Repeated window move/focus syncs every 30s must NOT starve the 120s timer
+      for (let i = 0; i < 3; i += 1) {
+        vi.advanceTimersByTime(30_000)
+        bookmark.syncLayout({
+          visible: true,
+          clipBounds: { x: i * 10, y: 34, width: 480, height: 700 },
+          state: disabledState,
+        })
+      }
+      expect(firstWin.destroy).not.toHaveBeenCalled()
+
+      // Remaining 30s finishes the original 120s countdown cleanly
+      vi.advanceTimersByTime(30_000)
+      expect(firstWin.destroy).toHaveBeenCalledTimes(1)
+    } finally {
+      bookmark.dispose()
+    }
+  })
 })
 
 describe('DiagnosticsController and UpdateDialogWindow ManagedOverlayEntry support', () => {

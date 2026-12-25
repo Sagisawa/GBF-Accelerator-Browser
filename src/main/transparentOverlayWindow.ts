@@ -451,7 +451,6 @@ export class TransparentOverlayWindow {
   }
 
   private scheduleIdleDestroy(): void {
-    this.clearIdleDestroyTimer()
     if (
       this.idleDestroyMs === null ||
       this.disposed ||
@@ -461,6 +460,12 @@ export class TransparentOverlayWindow {
       !this.overlayWindow ||
       this.overlayWindow.isDestroyed()
     ) {
+      this.clearIdleDestroyTimer()
+      return
+    }
+    // Preserve an already-running countdown so repeated hide()/syncLayout() calls while hidden
+    // (e.g. window move/focus/blur/navigation while bookmarks are disabled) never starve recycling.
+    if (this.idleDestroyTimer) {
       return
     }
     this.idleDestroyTimer = setTimeout(() => {
