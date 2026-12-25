@@ -57,6 +57,11 @@ import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { IPC_CHANNEL_SENDER_POLICY } from '@shared/ipcChannelPolicy'
 import { getResetWindowOpacityShortcutLabel } from '@shared/platform'
+import {
+  DEFAULT_DOCK_STATE,
+  type DockState,
+  type ProfileActionResult,
+} from '@shared/types'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 
 afterEach(() => {
@@ -297,6 +302,36 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       sendToMainWindow: vi.fn(),
     }
 
+    const profileManager = {
+      listProfiles: vi.fn(() => []),
+      createProfile: vi.fn((): ProfileActionResult => ({ ok: true })),
+      renameProfile: vi.fn((): ProfileActionResult => ({ ok: true })),
+      reorderProfiles: vi.fn((): ProfileActionResult => ({ ok: true })),
+      setProfileGameEntry: vi.fn((): ProfileActionResult => ({ ok: true })),
+      deleteProfile: vi.fn(async (): Promise<ProfileActionResult> => ({ ok: true })),
+      setGetLanguage: vi.fn(),
+    }
+    const coordinator = {
+      getPrimaryRuntime: () => runtime as never,
+      getRuntime: () => runtime as never,
+      listRuntimes: () => [runtime as never],
+      resolveRuntimeBySender: (sender: unknown) =>
+        sender === shellWc ||
+        sender === inlineToolPanelWc ||
+        sender === gameWc ||
+        sender === companionGameWc ||
+        sender === handleOverlayWc ||
+        sender === floatingBallOverlayWc ||
+        sender === bookmarkOverlayWc ||
+        sender === topToastOverlayWc
+          ? (runtime as never)
+          : null,
+      openProfile: vi.fn(async () => ({ ok: true })),
+      switchProfile: vi.fn(async () => ({ ok: true })),
+      setProfileDockMode: vi.fn((): DockState => ({ ...DEFAULT_DOCK_STATE, placements: {} })),
+      getEffectiveDockState: vi.fn(),
+    }
+
     const bridge = new IpcBridge({
       engineManager: {
         getInfo: () => ({ mode: 'unavailable', proxyPort: 0, controlPort: 0 }),
@@ -336,15 +371,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         }),
         completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
-      profileManager: {
-        listProfiles: vi.fn(() => []),
-        createProfile: vi.fn(() => ({ ok: true })),
-        renameProfile: vi.fn(() => ({ ok: true })),
-        reorderProfiles: vi.fn(() => ({ ok: true })),
-        setProfileGameEntry: vi.fn(() => ({ ok: true })),
-        deleteProfile: vi.fn(async () => ({ ok: true })),
-        setGetLanguage: vi.fn(),
-      } as never,
+      profileManager: profileManager as never,
       bookmarkManager: bookmarkManager as never,
       gestureManager: gestureManager as never,
       quickSiteFaviconService: {
@@ -368,32 +395,15 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         skipVersion: vi.fn(() => ({ phase: 'idle' })),
         openDownloadPage: vi.fn(async () => ({ ok: true })),
       } as never,
-      coordinator: {
-        getPrimaryRuntime: () => runtime as never,
-        getRuntime: () => runtime as never,
-        listRuntimes: () => [runtime as never],
-        resolveRuntimeBySender: (sender: unknown) =>
-          sender === shellWc ||
-          sender === inlineToolPanelWc ||
-          sender === gameWc ||
-          sender === companionGameWc ||
-          sender === handleOverlayWc ||
-          sender === floatingBallOverlayWc ||
-          sender === bookmarkOverlayWc ||
-          sender === topToastOverlayWc
-            ? (runtime as never)
-            : null,
-        openProfile: vi.fn(async () => ({ ok: true })),
-        switchProfile: vi.fn(async () => ({ ok: true })),
-        setProfileDockMode: vi.fn(),
-        getEffectiveDockState: vi.fn(),
-      },
+      coordinator,
     })
 
     bridge.registerHandlers()
     return {
       bridge,
       runtime,
+      profileManager,
+      coordinator,
       bookmarkManager,
       gestureManager,
       floatingBallManager,
@@ -1758,6 +1768,70 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+
+    bridge.dispose()
+  })
+
+  it('synchronously applies dockSide on PROFILE_CREATE for authorized shell senders while rejecting non-shell senders', () => {
+    const { bridge, runtime, profileManager, coordinator, shellEvent, gameEvent, unknownEvent } =
+      setupBridge()
+    const handler = ipcHandlers.get(IPC_CHANNELS.PROFILE_CREATE)!
+
+    const nextDockState: DockState = {
+      ...DEFAULT_DOCK_STATE,
+      placements: {
+        'profile:profile_dock1': {
+          windowKey: 'profile:profile_dock1',
+          kind: 'profileWindow',
+          dockSide: 'right',
+        },
+      },
+    }
+    profileManager.createProfile.mockReturnValue({
+      ok: true,
+      profile: {
+        id: 'profile_dock1',
+        name: 'Steam Alt',
+        partition: 'persist:gbf-profile-profile_dock1',
+        color: '#fbbf24',
+        gameEntry: 'steam',
+        isDefault: false,
+        isRunning: false,
+        createdAt: 1,
+      },
+      profiles: [],
+    })
+    coordinator.setProfileDockMode.mockReturnValue(nextDockState)
+
+    // Non-shell senders remain blocked before touching profileManager or coordinator
+    for (const badEvent of [gameEvent, unknownEvent]) {
+      expect(handler(badEvent, { name: 'Bad', dockSide: 'right' })).toMatchObject({ ok: false })
+    }
+    expect(profileManager.createProfile).not.toHaveBeenCalled()
+    expect(coordinator.setProfileDockMode).not.toHaveBeenCalled()
+
+    // Authorized shell sender with dockSide applies dock preference synchronously and returns dockState
+    const res = handler(shellEvent, {
+      name: 'Steam Alt',
+      color: '#fbbf24',
+      gameEntry: 'steam',
+      dockSide: 'right',
+    })
+    expect(coordinator.setProfileDockMode).toHaveBeenCalledWith(
+      { profileId: 'profile_dock1', dockSide: 'right' },
+      runtime,
+    )
+    expect(res).toMatchObject({
+      ok: true,
+      profile: { id: 'profile_dock1', name: 'Steam Alt' },
+      dockState: nextDockState,
+    })
+
+    // Without dockSide, coordinator.setProfileDockMode is not invoked
+    coordinator.setProfileDockMode.mockClear()
+    const resNoDock = handler(shellEvent, { name: 'Plain Alt' })
+    expect(coordinator.setProfileDockMode).not.toHaveBeenCalled()
+    expect(resNoDock).not.toHaveProperty('dockState')
 
     bridge.dispose()
   })

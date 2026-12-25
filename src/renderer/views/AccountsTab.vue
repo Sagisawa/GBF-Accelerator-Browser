@@ -16,9 +16,9 @@ import {
   X,
 } from 'lucide-vue-next'
 import {
+  DEFAULT_PROFILE_COLOR,
   DEFAULT_PROFILE_NAME,
-  PROFILE_PRESET_COLORS,
-  type GameEntryId,
+  MAX_PROFILE_NAME_LEN,
   type ProfileInfo,
   type WindowDockSide,
 } from '@shared/types'
@@ -34,11 +34,15 @@ import UiConfirmAction from '../components/ui/UiConfirmAction.vue'
 import UiCompoundField from '../components/ui/UiCompoundField.vue'
 import UiInsetPanel from '../components/ui/UiInsetPanel.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
+import AccountColorPicker from './accounts/AccountColorPicker.vue'
+import AccountCreatorPanel, {
+  type AccountCreateSubmitPayload,
+  type AccountEntryChoice,
+} from './accounts/AccountCreatorPanel.vue'
+import { pickNextUnusedProfileColor } from './accounts/profileColor'
 
 const store = useShellStore()
 const { t } = useI18n()
-
-type AccountEntryChoice = 'inherit' | GameEntryId
 
 const dockSideOptions = computed<ReadonlyArray<{ value: WindowDockSide; label: string }>>(() => [
   { value: 'none', label: t('settings.window.dockFree') },
@@ -66,8 +70,30 @@ function isPrimaryProfile(profile: ProfileInfo): boolean {
 
 const canReorder = computed(() => store.profiles.length > 1)
 
-const newProfileName = ref('')
-const newProfileColor = ref<string>(PROFILE_PRESET_COLORS[0] ?? '#38bdf8')
+interface ProfileFeedbackState {
+  type: 'ok' | 'err'
+  text: string
+  actionProfileId?: string
+}
+
+const creatorOpen = ref(false)
+const creatorInitialColor = ref<string>(DEFAULT_PROFILE_COLOR)
+const creatingProfile = ref(false)
+const creatorError = ref<string | null>(null)
+const openingFeedbackProfile = ref(false)
+const highlightedProfileId = ref<string | null>(null)
+
+const existingProfileNames = computed<string[]>(() => {
+  const names: string[] = []
+  for (const profile of store.profiles) {
+    names.push(profile.name)
+    const localized = displayProfileName(profile)
+    if (localized !== profile.name) {
+      names.push(localized)
+    }
+  }
+  return names
+})
 const editingProfileId = ref<string | null>(null)
 const editProfileName = ref('')
 const editProfileColor = ref('#38bdf8')
@@ -75,10 +101,72 @@ const confirmDeleteProfileId = ref<string | null>(null)
 const clearSessionProfileId = ref<string | null>(null)
 const clearSessionIncludeExt = ref(false)
 const clearingSession = ref(false)
-const profileFeedback = ref<{ type: 'ok' | 'err'; text: string } | null>(null)
+const profileFeedback = ref<ProfileFeedbackState | null>(null)
+let feedbackDismissTimer: ReturnType<typeof setTimeout> | null = null
+let highlightClearTimer: ReturnType<typeof setTimeout> | null = null
 
-function setProfileFeedback(type: 'ok' | 'err', text: string): void {
-  profileFeedback.value = { type, text }
+const FEEDBACK_AUTODISMISS_MS = 5000
+const FEEDBACK_ACTION_AUTODISMISS_MS = 9000
+const PROFILE_HIGHLIGHT_DURATION_MS = 1650
+
+function clearProfileFeedback(): void {
+  if (feedbackDismissTimer !== null) {
+    clearTimeout(feedbackDismissTimer)
+    feedbackDismissTimer = null
+  }
+  profileFeedback.value = null
+}
+
+function setProfileFeedback(
+  type: 'ok' | 'err',
+  text: string,
+  actionProfileId?: string,
+): void {
+  if (feedbackDismissTimer !== null) {
+    clearTimeout(feedbackDismissTimer)
+    feedbackDismissTimer = null
+  }
+  profileFeedback.value = {
+    type,
+    text,
+    ...(actionProfileId ? { actionProfileId } : {}),
+  }
+  if (type === 'ok') {
+    const duration = actionProfileId ? FEEDBACK_ACTION_AUTODISMISS_MS : FEEDBACK_AUTODISMISS_MS
+    feedbackDismissTimer = setTimeout(() => {
+      feedbackDismissTimer = null
+      profileFeedback.value = null
+    }, duration)
+  }
+}
+
+function clearProfileHighlight(): void {
+  if (highlightClearTimer !== null) {
+    clearTimeout(highlightClearTimer)
+    highlightClearTimer = null
+  }
+  highlightedProfileId.value = null
+}
+
+async function flashAndRevealProfile(profileId: string): Promise<void> {
+  clearProfileHighlight()
+  highlightedProfileId.value = profileId
+  highlightClearTimer = setTimeout(() => {
+    highlightClearTimer = null
+    highlightedProfileId.value = null
+  }, PROFILE_HIGHLIGHT_DURATION_MS)
+
+  await nextTick()
+  const items = orderListRef.value?.querySelectorAll<HTMLElement>(ORDER_ITEM_SELECTOR) ?? []
+  for (const el of items) {
+    if (el.dataset.profileId === profileId) {
+      el.scrollIntoView?.({
+        block: 'nearest',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+      break
+    }
+  }
 }
 
 function getProfileDockSide(profileId: string): WindowDockSide {
@@ -91,22 +179,110 @@ function getProfileDockSide(profileId: string): WindowDockSide {
   )
 }
 
-async function handleCreateProfile(): Promise<void> {
-  const name = newProfileName.value.trim()
+function openCreator(): void {
+  if (creatingProfile.value) return
+  editingProfileId.value = null
+  confirmDeleteProfileId.value = null
+  clearSessionProfileId.value = null
+  creatorError.value = null
+  creatorInitialColor.value = pickNextUnusedProfileColor(store.profiles)
+  creatorOpen.value = true
+}
+
+function closeCreator(): void {
+  if (creatingProfile.value) return
+  creatorError.value = null
+  creatorOpen.value = false
+}
+
+async function handleCreatorSubmit(payload: AccountCreateSubmitPayload): Promise<void> {
+  if (creatingProfile.value) return
+  const name = payload.name.trim()
   if (!name) {
-    setProfileFeedback('err', t('accounts.errNameRequired'))
+    creatorError.value = t('accounts.errNameRequired')
     return
   }
-  const res = await store.createProfile({ name, color: newProfileColor.value })
-  if (!res.ok) {
-    setProfileFeedback('err', res.error || t('accounts.errCreateFailed'))
-    return
+
+  creatorError.value = null
+  creatingProfile.value = true
+  try {
+    const res = await store.createProfile({
+      name,
+      color: payload.color,
+      ...(payload.gameEntry !== undefined ? { gameEntry: payload.gameEntry } : {}),
+      dockSide: payload.dockSide,
+    })
+    if (!res.ok) {
+      creatorError.value = res.error || t('accounts.errCreateFailed')
+      return
+    }
+
+    const createdProfile = res.profile
+    const createdName = createdProfile?.name ?? name
+    creatorOpen.value = false
+
+    if (createdProfile) {
+      void flashAndRevealProfile(createdProfile.id)
+    }
+
+    if (payload.openAfterCreate && createdProfile) {
+      const openRes = await store.openProfile(createdProfile.id)
+      if (!openRes.ok) {
+        setProfileFeedback('err', openRes.error || t('accounts.errOpenFailed'))
+        return
+      }
+      setProfileFeedback('ok', t('accounts.createdAndOpenedMsg', { name: createdName }))
+      return
+    }
+
+    setProfileFeedback(
+      'ok',
+      t('accounts.createdMsg', { name: createdName }),
+      createdProfile?.id,
+    )
+  } catch (err) {
+    creatorError.value =
+      err instanceof Error ? err.message : t('accounts.errCreateFailed')
+  } finally {
+    creatingProfile.value = false
   }
-  newProfileName.value = ''
-  setProfileFeedback('ok', t('accounts.createdMsg', { name: res.profile?.name ?? name }))
+}
+
+const canOpenFeedbackProfile = computed(() => {
+  const fb = profileFeedback.value
+  if (!fb || fb.type !== 'ok' || !fb.actionProfileId) return false
+  const target = store.profiles.find((item) => item.id === fb.actionProfileId)
+  return Boolean(target && !target.isRunning && target.id !== store.layout.profileId)
+})
+
+async function handleOpenCreatedProfile(profileId: string): Promise<void> {
+  if (openingFeedbackProfile.value) return
+  if (feedbackDismissTimer !== null) {
+    clearTimeout(feedbackDismissTimer)
+    feedbackDismissTimer = null
+  }
+  openingFeedbackProfile.value = true
+  try {
+    const res = await store.openProfile(profileId)
+    if (!res.ok) {
+      setProfileFeedback('err', res.error || t('accounts.errOpenFailed'))
+      return
+    }
+    clearProfileFeedback()
+  } catch (err) {
+    setProfileFeedback(
+      'err',
+      err instanceof Error ? err.message : t('accounts.errOpenFailed'),
+    )
+  } finally {
+    openingFeedbackProfile.value = false
+  }
 }
 
 function startEditProfile(profile: ProfileInfo): void {
+  if (!creatingProfile.value) {
+    creatorOpen.value = false
+  }
   editingProfileId.value = profile.id
   editProfileName.value = profile.name
   editProfileColor.value = profile.color
@@ -116,6 +292,17 @@ function startEditProfile(profile: ProfileInfo): void {
 
 function cancelEditProfile(): void {
   editingProfileId.value = null
+}
+
+function onEditNameKeyDown(profileId: string, event: KeyboardEvent): void {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    void commitEditProfile(profileId)
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    cancelEditProfile()
+  }
 }
 
 async function commitEditProfile(profileId: string): Promise<void> {
@@ -234,10 +421,10 @@ function formatProfileTuningSummary(p: ProfileInfo): string {
   const side = getProfileDockSide(p.id)
   const dockLabel =
     side === 'left'
-      ? t('tarou.dockLeft')
+      ? t('accounts.dockLeft')
       : side === 'right'
-        ? t('tarou.dockRight')
-        : t('tarou.dockFree')
+        ? t('accounts.dockRight')
+        : t('accounts.dockFree')
   return `${entryLabel} · ${dockLabel}`
 }
 
@@ -707,6 +894,8 @@ watch(
 onBeforeUnmount(() => {
   clearDragState()
   clearFlipAnimation()
+  clearProfileFeedback()
+  clearProfileHighlight()
 })
 </script>
 
@@ -721,7 +910,54 @@ onBeforeUnmount(() => {
         <template #badge>
           <UiBadge variant="neutral">{{ t('accounts.badge') }}</UiBadge>
         </template>
+        <template #actions>
+          <UiButton
+            data-testid="account-open-creator-btn"
+            size="xs"
+            variant="primary"
+            class="shrink-0 whitespace-nowrap"
+            :disabled="creatingProfile"
+            @click="openCreator"
+          >
+            <template #icon>
+              <Plus class="w-3.5 h-3.5" />
+            </template>
+            {{ t('accounts.openCreatorBtn') }}
+          </UiButton>
+        </template>
       </UiCardHeader>
+
+      <UiInsetPanel
+        v-if="profileFeedback"
+        data-testid="account-feedback-banner"
+        :tone="profileFeedback.type === 'err' ? 'rose' : 'sky'"
+        class="text-fs-12 animate-fade-soft flex flex-wrap items-center justify-between gap-2"
+      >
+        <span class="min-w-0 flex-1 leading-snug">{{ profileFeedback.text }}</span>
+        <div class="flex items-center gap-1.5 shrink-0 ml-auto">
+          <UiButton
+            v-if="canOpenFeedbackProfile && profileFeedback.actionProfileId"
+            data-testid="account-feedback-open-btn"
+            size="xs"
+            variant="desktop"
+            :loading="openingFeedbackProfile"
+            @click="handleOpenCreatedProfile(profileFeedback.actionProfileId)"
+          >
+            <template #icon><ExternalLink class="w-3 h-3 text-sys-blue" /></template>
+            {{ t('accounts.openNowBtn') }}
+          </UiButton>
+          <button
+            type="button"
+            data-testid="account-feedback-dismiss"
+            :title="t('accounts.dismissFeedbackTip')"
+            :aria-label="t('accounts.dismissFeedbackTip')"
+            class="w-5 h-5 rounded-md flex items-center justify-center opacity-75 hover:opacity-100 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            @click="clearProfileFeedback"
+          >
+            <X class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </UiInsetPanel>
 
       <div
         ref="orderListRef"
@@ -735,6 +971,7 @@ onBeforeUnmount(() => {
           data-testid="account-order-item"
           :data-profile-id="p.id"
           :data-dragging="draggingPos === pos ? 'true' : undefined"
+          :data-highlighted="highlightedProfileId === p.id ? 'true' : undefined"
           class="relative"
           :class="[
             draggingPos !== null && draggingPos !== pos
@@ -744,6 +981,7 @@ onBeforeUnmount(() => {
                 : flipLeadProfileId === p.id
                   ? 'z-20'
                   : '',
+            highlightedProfileId === p.id ? 'section-focus-flash' : '',
           ]"
           :style="getAccountItemMotionStyle(pos)"
         >
@@ -832,11 +1070,11 @@ onBeforeUnmount(() => {
                   <UiCompoundField>
                     <input
                       v-model="editProfileName"
+                      data-testid="account-edit-name-input"
                       type="text"
-                      maxlength="24"
+                      :maxlength="MAX_PROFILE_NAME_LEN"
                       class="flex-1 min-w-0 px-2 py-0.5 text-fs-12"
-                      @keydown.enter="commitEditProfile(p.id)"
-                      @keydown.esc="cancelEditProfile"
+                      @keydown="onEditNameKeyDown(p.id, $event)"
                     />
                     <UiButton size="xs" variant="primary" :title="t('common.save')" @click="commitEditProfile(p.id)">
                       <template #icon><Check class="w-3.5 h-3.5" /></template>
@@ -845,17 +1083,11 @@ onBeforeUnmount(() => {
                       <template #icon><X class="w-3.5 h-3.5" /></template>
                     </UiButton>
                   </UiCompoundField>
-                  <div class="flex items-center gap-1.5 pt-0.5">
-                    <button
-                      v-for="c in PROFILE_PRESET_COLORS"
-                      :key="c"
-                      type="button"
-                      class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
-                      :class="editProfileColor === c ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white' : 'border-black/20 hover:scale-105'"
-                      :style="{ backgroundColor: c }"
-                      @click="editProfileColor = c"
-                    />
-                  </div>
+                  <AccountColorPicker
+                    v-model="editProfileColor"
+                    compact
+                    class="pt-0.5"
+                  />
                 </template>
 
                 <template v-else>
@@ -1027,45 +1259,20 @@ onBeforeUnmount(() => {
           </UiInsetPanel>
         </div>
       </div>
-
-      <div class="hairline-t pt-3 flex flex-col gap-2.5">
-        <UiCompoundField>
-          <input
-            v-model="newProfileName"
-            type="text"
-            maxlength="24"
-            :placeholder="t('accounts.newNamePlaceholder')"
-            class="flex-1 min-w-0 px-2.5 py-1 text-fs-12"
-            @keydown.enter="handleCreateProfile"
-          />
-          <UiButton variant="primary" size="xs" class="shrink-0 whitespace-nowrap" @click="handleCreateProfile">
-            <template #icon><Plus class="w-3.5 h-3.5" /></template>
-            {{ t('accounts.createBtn') }}
-          </UiButton>
-        </UiCompoundField>
-
-        <div class="flex flex-wrap items-center gap-1.5 px-0.5">
-          <span class="text-fs-11 text-label-tertiary">{{ t('accounts.colorLabel') }}</span>
-          <button
-            v-for="c in PROFILE_PRESET_COLORS"
-            :key="c"
-            type="button"
-            class="w-4 h-4 rounded-full border transition-transform cursor-pointer"
-            :class="newProfileColor === c ? 'ring-2 ring-sky-500 ring-offset-1 scale-110 border-white' : 'border-black/20 hover:scale-105'"
-            :style="{ backgroundColor: c }"
-            @click="newProfileColor = c"
-          />
-        </div>
-      </div>
-
-      <UiInsetPanel
-        v-if="profileFeedback"
-        :tone="profileFeedback.type === 'err' ? 'rose' : 'sky'"
-        class="text-fs-12 animate-fade-soft"
-      >
-        {{ profileFeedback.text }}
-      </UiInsetPanel>
     </UiCard>
+
+    <AccountCreatorPanel
+      v-if="creatorOpen"
+      :initial-color="creatorInitialColor"
+      :existing-names="existingProfileNames"
+      :global-game-entry="store.appSettings.gameEntry"
+      :default-dock-side="store.dockState.profileWindowMode ?? 'none'"
+      :submitting="creatingProfile"
+      :error-message="creatorError"
+      @cancel="closeCreator"
+      @clear-error="creatorError = null"
+      @submit="handleCreatorSubmit"
+    />
   </div>
 </template>
 

@@ -9,12 +9,21 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
+  MAX_PROFILE_NAME_LEN,
+  PROFILE_PRESET_COLORS,
+  type CreateProfileInput,
+  type DockState,
   type ProfileActionResult,
   type ProfileInfo,
+  type RenameProfileInput,
   type ReorderProfilesInput,
 } from '@shared/types'
 import { useShellStore } from '@renderer/stores/shellStore'
 import AccountsTab from '@renderer/views/AccountsTab.vue'
+import {
+  getSwatchCheckInk,
+  pickNextUnusedProfileColor,
+} from '@renderer/views/accounts/profileColor'
 
 vi.mock('@renderer/i18n', () => ({
   useI18n: () => ({
@@ -890,5 +899,366 @@ describe('AccountsTab.vue', () => {
         value: prevMatchMedia,
       })
     }
+  })
+
+  it('opens creator as a floating modal dialog, auto-focuses name input, closes on Escape or backdrop click, surfaces creation errors inline, and respects IME composing', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.profiles = [makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true })]
+
+    const createProfile = vi.fn(
+      async (): Promise<ProfileActionResult> => ({ ok: false, error: '模拟创建失败' }),
+    )
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { createProfile },
+    })
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(false)
+
+    // Click header "+ 新建账号" button to open floating modal dialog
+    const openBtn = wrapper.find('[data-testid="account-open-creator-btn"]')
+    expect(openBtn.text()).toContain(translate('zh', 'accounts.openCreatorBtn'))
+    await openBtn.trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const backdrop = wrapper.find('[data-testid="account-creator-backdrop"]')
+    const dialog = wrapper.find('[data-testid="account-creator-panel"]')
+    expect(backdrop.exists()).toBe(true)
+    expect(dialog.exists()).toBe(true)
+    expect(dialog.attributes('role')).toBe('dialog')
+    expect(dialog.attributes('aria-modal')).toBe('true')
+
+    const nameInput = wrapper.find('[data-testid="creator-name-input"]')
+    expect(document.activeElement).toBe(nameInput.element)
+    expect(nameInput.attributes('maxlength')).toBe(String(MAX_PROFILE_NAME_LEN))
+
+    // IME composing Escape & Enter must neither close nor submit
+    await nameInput.setValue('小号')
+    const composingEsc = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+    })
+    Object.defineProperty(composingEsc, 'isComposing', { value: true })
+    window.dispatchEvent(composingEsc)
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(true)
+
+    const composingEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+    })
+    Object.defineProperty(composingEnter, 'isComposing', { value: true })
+    nameInput.element.dispatchEvent(composingEnter)
+    await nextTick()
+    expect(createProfile).not.toHaveBeenCalled()
+
+    // Failed submission surfaces error inside the modal without discarding input
+    await wrapper.find('[data-testid="creator-submit-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="creator-error-banner"]').text()).toContain('模拟创建失败')
+    expect((nameInput.element as HTMLInputElement).value).toBe('小号')
+
+    // Editing name clears the inline modal error
+    await nameInput.setValue('小号2')
+    await nextTick()
+    expect(wrapper.find('[data-testid="creator-error-banner"]').exists()).toBe(false)
+
+    // Clicking the backdrop closes the modal
+    await backdrop.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(false)
+
+    // Reopen and verify capture-phase Escape closes even when triggered on window
+    await openBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(true)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('auto-rotates to first unused preset color, supports custom hex color, and passes full payload or omits gameEntry when following global', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = { ...store.appSettings, gameEntry: 'web' }
+    store.dockState = { ...store.dockState, profileWindowMode: 'left', placements: {} }
+    store.profiles = [
+      makeProfile({ id: DEFAULT_PROFILE_ID, color: PROFILE_PRESET_COLORS[0]!, isPrimary: true }),
+      makeProfile({ id: 'profile_1', name: 'Alt1', color: PROFILE_PRESET_COLORS[1]! }),
+      makeProfile({ id: 'profile_2', name: 'Alt2', color: PROFILE_PRESET_COLORS[2]! }),
+    ]
+
+    const createdDockState: DockState = {
+      ...store.dockState,
+      placements: {
+        'profile:profile_new': {
+          windowKey: 'profile:profile_new',
+          kind: 'profileWindow',
+          dockSide: 'right',
+        },
+      },
+    }
+    const createProfile = vi.fn(async (input: CreateProfileInput): Promise<ProfileActionResult> => {
+      const next = makeProfile({
+        id: 'profile_new',
+        name: input.name,
+        color: input.color ?? DEFAULT_PROFILE_COLOR,
+        ...(input.gameEntry ? { gameEntry: input.gameEntry } : {}),
+      })
+      return {
+        ok: true,
+        profile: next,
+        profiles: [...store.profiles, next],
+        dockState: createdDockState,
+      }
+    })
+    const openProfile = vi.fn(async (): Promise<ProfileActionResult> => ({ ok: true }))
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { createProfile, openProfile },
+    })
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    await wrapper.find('[data-testid="account-open-creator-btn"]').trigger('click')
+    await nextTick()
+
+    // Auto-picked 4th preset color (index 3) since first 3 are occupied
+    expect(wrapper.find('[data-testid="account-color-hex"]').text().trim()).toBe(
+      PROFILE_PRESET_COLORS[3],
+    )
+    // Global entry hint appears when set to follow global
+    expect(wrapper.find('[data-testid="creator-global-entry-hint"]').text()).toContain(
+      translate('zh', 'accounts.entryBadgeWeb'),
+    )
+
+    // Custom hex color input updates label-row hex readout and embedded input preview dot
+    const customInput = wrapper.find('[data-testid="account-custom-color-input"]')
+    await customInput.setValue('#1234ab')
+    await customInput.trigger('input')
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-color-hex"]').text().trim()).toBe('#1234ab')
+    expect(wrapper.find('[data-testid="creator-preview-dot"]').attributes('style')).toContain(
+      'background-color: #1234ab',
+    )
+
+    // Select Steam entry and Right dock, enter name, submit with Enter
+    const entryBtns = wrapper.find('[data-testid="creator-entry-control"]').findAll('button')
+    await entryBtns[2]!.trigger('click') // Steam
+    const dockBtns = wrapper.find('[data-testid="creator-dock-control"]').findAll('button')
+    await dockBtns[2]!.trigger('click') // Right
+    await nextTick()
+
+    const nameInput = wrapper.find('[data-testid="creator-name-input"]')
+    expect(nameInput.attributes('placeholder')).toBe(translate('zh', 'accounts.namePlaceholderSteam'))
+    await nameInput.setValue('Steam副号')
+    await nameInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await nextTick()
+
+    expect(createProfile).toHaveBeenCalledWith({
+      name: 'Steam副号',
+      color: '#1234ab',
+      gameEntry: 'steam',
+      dockSide: 'right',
+    })
+    expect(store.dockState.placements['profile:profile_new']?.dockSide).toBe('right')
+    expect(wrapper.find('[data-testid="account-creator-panel"]').exists()).toBe(false)
+
+    // Newly created card is flashed and feedback banner offers 1-click "打开新窗口" + dismiss button
+    const createdCard = wrapper.find('[data-profile-id="profile_new"]')
+    expect(createdCard.attributes('data-highlighted')).toBe('true')
+    const openNowBtn = wrapper.find('[data-testid="account-feedback-open-btn"]')
+    expect(openNowBtn.exists()).toBe(true)
+    await openNowBtn.trigger('click')
+    await flushPromises()
+    expect(openProfile).toHaveBeenCalledWith('profile_new')
+    expect(wrapper.find('[data-testid="account-feedback-banner"]').exists()).toBe(false)
+
+    // Reopen creator and submit while keeping "跟随全局": gameEntry must be omitted (undefined)
+    await wrapper.find('[data-testid="account-open-creator-btn"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="creator-name-input"]').setValue('跟随全局号')
+    await wrapper.find('[data-testid="creator-submit-btn"]').trigger('click')
+    await flushPromises()
+    await nextTick()
+
+    const secondCallArg = createProfile.mock.calls[1]![0]
+    expect(secondCallArg).toEqual({
+      name: '跟随全局号',
+      color: PROFILE_PRESET_COLORS[3],
+      dockSide: 'left',
+    })
+    expect('gameEntry' in secondCallArg).toBe(false)
+
+    // Dismiss button removes the feedback banner
+    await wrapper.find('[data-testid="account-feedback-dismiss"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="account-feedback-banner"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('supports create-and-open flow, preserves created account on open failure, warns on duplicate names without blocking, and prevents double submit', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.profiles = [
+      makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true }),
+      makeProfile({ id: 'profile_existing', name: 'Steam', color: '#34d399' }),
+    ]
+
+    let resolveCreate!: (res: ProfileActionResult) => void
+    const createProfile = vi.fn(
+      () =>
+        new Promise<ProfileActionResult>((resolve) => {
+          resolveCreate = resolve
+        }),
+    )
+    const openProfile = vi.fn(
+      async (): Promise<ProfileActionResult> => ({ ok: false, error: '窗口启动受限' }),
+    )
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { createProfile, openProfile },
+    })
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    await wrapper.find('[data-testid="account-open-creator-btn"]').trigger('click')
+    await nextTick()
+
+    // Empty name disables both submit buttons
+    const submitBtn = wrapper.find('[data-testid="creator-submit-btn"]')
+    const createOpenBtn = wrapper.find('[data-testid="creator-create-open-btn"]')
+    expect((submitBtn.element as HTMLButtonElement).disabled).toBe(true)
+    expect((createOpenBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    // Duplicate name (case-insensitive) displays gentle hint without disabling submit
+    await wrapper.find('[data-testid="creator-name-input"]').setValue('steam')
+    await nextTick()
+    expect(wrapper.find('[data-testid="creator-duplicate-hint"]').exists()).toBe(true)
+    expect((createOpenBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    // Rapid double click triggers createProfile only once
+    await createOpenBtn.trigger('click')
+    await createOpenBtn.trigger('click')
+    await nextTick()
+    expect(createProfile).toHaveBeenCalledTimes(1)
+
+    const created = makeProfile({ id: 'profile_created_open', name: 'steam', color: '#fbbf24' })
+    resolveCreate({
+      ok: true,
+      profile: created,
+      profiles: [...store.profiles, created],
+    })
+    await flushPromises()
+    await nextTick()
+
+    expect(openProfile).toHaveBeenCalledWith('profile_created_open')
+    // Account remains persisted in store even though opening failed, and error banner is shown
+    expect(store.profiles.some((p) => p.id === 'profile_created_open')).toBe(true)
+    expect(wrapper.find('[data-testid="account-feedback-banner"]').text()).toContain('窗口启动受限')
+
+    wrapper.unmount()
+  })
+
+  it('uses shared AccountColorPicker and 32-char limit in inline profile editing', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.profiles = [
+      makeProfile({ id: DEFAULT_PROFILE_ID, isPrimary: true, isRunning: true }),
+      makeProfile({ id: 'profile_alt', name: '旧名', color: '#38bdf8' }),
+    ]
+
+    const renameProfile = vi.fn(async (input: RenameProfileInput): Promise<ProfileActionResult> => {
+      const updated = store.profiles.map((p) =>
+        p.id === input.id ? { ...p, name: input.name, color: input.color ?? p.color } : p,
+      )
+      return { ok: true, profiles: updated }
+    })
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: { renameProfile },
+    })
+
+    const wrapper = mount(AccountsTab, {
+      attachTo: document.body,
+      global: { plugins: [pinia] },
+    })
+    await nextTick()
+
+    await wrapper.findAll('[data-testid="account-edit-btn"]')[1]!.trigger('click')
+    await nextTick()
+
+    const editInput = wrapper.find('[data-testid="account-edit-name-input"]')
+    expect(editInput.attributes('maxlength')).toBe(String(MAX_PROFILE_NAME_LEN))
+    expect(wrapper.find('[data-testid="account-color-picker"]').exists()).toBe(true)
+
+    const longValidName = 'A'.repeat(MAX_PROFILE_NAME_LEN)
+    await editInput.setValue(longValidName)
+    const customColor = wrapper.find('[data-testid="account-custom-color-input"]')
+    await customColor.setValue('#7c3aed')
+    await customColor.trigger('input')
+    await editInput.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    await nextTick()
+
+    expect(renameProfile).toHaveBeenCalledWith({
+      id: 'profile_alt',
+      name: longValidName,
+      color: '#7c3aed',
+    })
+
+    wrapper.unmount()
+  })
+})
+
+describe('profileColor helpers', () => {
+  it('picks the first unused preset color and wraps safely once all presets are occupied', () => {
+    const firstThree = PROFILE_PRESET_COLORS.slice(0, 3).map((color) => ({ color }))
+    expect(pickNextUnusedProfileColor(firstThree)).toBe(PROFILE_PRESET_COLORS[3])
+
+    const allOccupied = PROFILE_PRESET_COLORS.map((color) => ({ color: color.toUpperCase() }))
+    expect(pickNextUnusedProfileColor(allOccupied)).toBe(PROFILE_PRESET_COLORS[0])
+
+    const allPlusOne = [...allOccupied, { color: '#112233' }]
+    expect(pickNextUnusedProfileColor(allPlusOne)).toBe(PROFILE_PRESET_COLORS[1])
+  })
+
+  it('computes high-contrast check ink for light and dark hex fills', () => {
+    expect(getSwatchCheckInk('#fbbf24')).toBe('#0f172a')
+    expect(getSwatchCheckInk('#38bdf8')).toBe('#0f172a')
+    expect(getSwatchCheckInk('#1e3a8a')).toBe('#ffffff')
+    expect(getSwatchCheckInk('#0f172a')).toBe('#ffffff')
   })
 })

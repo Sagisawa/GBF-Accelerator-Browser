@@ -645,6 +645,7 @@ export const DEFAULT_PROFILE_ID = 'default'
 export const DEFAULT_PROFILE_NAME = '主账号'
 export const DEFAULT_PROFILE_PARTITION = 'persist:gbf-game'
 export const DEFAULT_PROFILE_COLOR = '#38bdf8'
+export const MAX_PROFILE_NAME_LEN = 32
 
 export const PROFILE_PRESET_COLORS: readonly string[] = [
   '#38bdf8',
@@ -674,6 +675,7 @@ export interface CreateProfileInput {
   name: string
   color?: string
   gameEntry?: GameEntryId
+  dockSide?: WindowDockSide
 }
 
 export interface RenameProfileInput {
@@ -695,6 +697,7 @@ export interface ProfileActionResult {
   ok: boolean
   profile?: ProfileInfo
   profiles?: ProfileInfo[]
+  dockState?: DockState
   error?: string
 }
 

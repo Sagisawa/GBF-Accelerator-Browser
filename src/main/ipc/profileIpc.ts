@@ -108,7 +108,21 @@ export function registerProfileIpc(ctx: IpcContext): void {
   handleTypedIpc(
     ctx,
     IPC_CHANNELS.PROFILE_CREATE,
-    (_event, input) => ctx.profileManager.createProfile(input),
+    (event, input) => {
+      const res = ctx.profileManager.createProfile(input)
+      if (
+        res.ok &&
+        res.profile &&
+        (input?.dockSide === 'none' || input?.dockSide === 'left' || input?.dockSide === 'right')
+      ) {
+        const dockState = ctx.coordinator.setProfileDockMode(
+          { profileId: res.profile.id, dockSide: input.dockSide },
+          ctx.resolveShellRuntime(event.sender),
+        )
+        return dockState ? { ...res, dockState } : res
+      }
+      return res
+    },
     { unauthorizedReturn: unauthorizedProfileAction },
   )
   handleTypedIpc(

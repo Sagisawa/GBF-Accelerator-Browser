@@ -8,6 +8,7 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
+  MAX_PROFILE_NAME_LEN,
   PROFILE_PRESET_COLORS,
   sanitizeOptionalGameEntry,
   type AppLanguage,
@@ -28,7 +29,6 @@ import {
 
 const SAFE_PROFILE_ID_RE = /^[a-zA-Z0-9_-]+$/
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
-const MAX_PROFILE_NAME_LEN = 32
 
 interface PersistedProfileEntry {
   id: string

@@ -92,7 +92,10 @@ export const useShellStore = defineStore('shell', () => {
   flushPendingSseImpl = snapshotSync.flushPendingSse
   refreshAllSnapshotsImpl = snapshotSync.refreshAllSnapshots
 
-  const profileActions = createProfileActions({ profiles: shellState.profiles })
+  const profileActions = createProfileActions({
+    profiles: shellState.profiles,
+    dockState: shellState.dockState,
+  })
   const tarouActions = createTarouActions({
     tarouStatus: shellState.tarouStatus,
     layout: shellState.layout,

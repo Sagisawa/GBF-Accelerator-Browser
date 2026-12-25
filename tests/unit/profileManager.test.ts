@@ -26,6 +26,7 @@ import {
   DEFAULT_PROFILE_ID,
   DEFAULT_PROFILE_NAME,
   DEFAULT_PROFILE_PARTITION,
+  MAX_PROFILE_NAME_LEN,
 } from '../../src/shared/types'
 
 const tempDirs: string[] = []
@@ -257,6 +258,29 @@ describe('ProfileManager', () => {
       { partition: DEFAULT_PROFILE_PARTITION, includeExtensionData: false },
       { partition: sub.partition, includeExtensionData: true },
     ])
+  })
+
+  it('enforces shared MAX_PROFILE_NAME_LEN boundary on createProfile and renameProfile', () => {
+    const dir = makeTempDir()
+    const mgr = new ProfileManager({ userDataDir: dir })
+
+    const exactLimitName = 'a'.repeat(MAX_PROFILE_NAME_LEN)
+    const exactRes = mgr.createProfile({ name: exactLimitName })
+    expect(exactRes.ok).toBe(true)
+    expect(exactRes.profile?.name).toBe(exactLimitName)
+    expect(exactRes.profile?.name.length).toBe(MAX_PROFILE_NAME_LEN)
+
+    const overLimitName = `${'b'.repeat(MAX_PROFILE_NAME_LEN)}overflow`
+    const createdOver = mgr.createProfile({ name: `  ${overLimitName}  ` })
+    expect(createdOver.ok).toBe(true)
+    expect(createdOver.profile?.name).toBe('b'.repeat(MAX_PROFILE_NAME_LEN))
+
+    const renamedOver = mgr.renameProfile({
+      id: createdOver.profile!.id,
+      name: `${'c'.repeat(MAX_PROFILE_NAME_LEN)}extra`,
+    })
+    expect(renamedOver.ok).toBe(true)
+    expect(renamedOver.profile?.name).toBe('c'.repeat(MAX_PROFILE_NAME_LEN))
   })
 })
 

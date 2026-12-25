@@ -5,6 +5,7 @@ import type {
 } from '@shared/dataManagement'
 import type {
   CreateProfileInput,
+  DockState,
   ProfileActionResult,
   ProfileInfo,
   RenameProfileInput,
@@ -14,13 +15,14 @@ import type {
 
 export interface ProfileActionsContext {
   profiles: Ref<ProfileInfo[]>
+  dockState?: Ref<DockState>
 }
 
 /**
  * Multi-profile CRUD, ordering, switching, hibernation, and session clearing actions.
  */
 export function createProfileActions(ctx: ProfileActionsContext) {
-  const { profiles } = ctx
+  const { profiles, dockState } = ctx
 
   async function refreshProfiles(): Promise<ProfileInfo[]> {
     const next = await window.gbfShell.listProfiles()
@@ -33,10 +35,14 @@ export function createProfileActions(ctx: ProfileActionsContext) {
       name: String(input.name),
       ...(input.color !== undefined ? { color: String(input.color) } : {}),
       ...(input.gameEntry !== undefined ? { gameEntry: input.gameEntry } : {}),
+      ...(input.dockSide !== undefined ? { dockSide: input.dockSide } : {}),
     }
     const res = await window.gbfShell.createProfile(plainInput)
     if (res.profiles) {
       profiles.value = res.profiles
+    }
+    if (res.dockState && dockState) {
+      dockState.value = res.dockState
     }
     return res
   }
