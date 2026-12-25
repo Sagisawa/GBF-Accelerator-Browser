@@ -8182,4 +8182,70 @@ describe('Non-game viewport metrics guard', () => {
     expect(wc2.isAudioMuted()).toBe(true)
     expect(JSON.parse(fs.readFileSync(layoutPath, 'utf8')).isMuted).toBe(false)
   })
+
+  it('preserves restoredSnappedHold for full-width two-sided DWM border overhang (14-16 DIP)', () => {
+    const fullWidthSnapDir = makeTempDir('was-snapped-fullwidth-dwm-')
+    const fullWidthLayoutPath = path.join(fullWidthSnapDir, 'layout.json')
+    // Full-width top-half snap on a 1920x1080 workArea with 7 DIP DWM invisible border on both sides
+    fs.writeFileSync(
+      fullWidthLayoutPath,
+      JSON.stringify({
+        rightWidth: 400,
+        activeTab: 'tarou',
+        rightCollapsed: true,
+        detachedPanelMigrated: true,
+        greeTouchOffDefaultMigrated: true,
+        mobageBarVisible: false,
+        gbfSubmenuVisible: false,
+        windowBounds: {
+          x: -7,
+          y: 0,
+          width: 1934,
+          height: 547,
+          isMaximized: false,
+          wasSnapped: true,
+        },
+      }),
+      'utf8',
+    )
+
+    withMockedNativeArranged(
+      () => false,
+      () => {
+        const events: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+        const sink = Object.assign(
+          (input: { category: string; event: string; data?: Record<string, unknown> }) => {
+            events.push(input)
+          },
+          { isEnabled: () => true },
+        )
+        const wm = new WindowManager({
+          profileDataDir: fullWidthSnapDir,
+          preloadDir: fullWidthSnapDir,
+          rendererDir: fullWidthSnapDir,
+          diagnosticsSink: sink,
+        })
+        try {
+          const { mainWindow } = wm.createWindows()
+          const win = mainWindow as unknown as {
+            bounds: { x: number; y: number; width: number; height: number }
+          }
+          expect(events).toContainEqual(
+            expect.objectContaining({
+              category: 'viewport',
+              event: 'window-bounds-restored',
+              data: expect.objectContaining({
+                boundsClamped: true,
+                restoredSnappedHold: true,
+              }),
+            }),
+          )
+          wm.updateGameMetrics(snapTestGameMetrics)
+          expect(win.bounds.width).toBe(1920)
+        } finally {
+          wm.dispose()
+        }
+      },
+    )
+  })
 })

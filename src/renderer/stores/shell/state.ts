@@ -204,6 +204,7 @@ export function createShellStoreState() {
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
+  const dismissedCompatProxyUrl = ref<string | null>(null)
   const cacheFeedback = ref<CacheFeedback | null>(null)
   const downloads = ref<DownloadItemInfo[]>([])
   const quickSiteFavicons = ref<QuickSiteFaviconMap>({})
@@ -248,6 +249,7 @@ export function createShellStoreState() {
     customExtensionsStatus,
     isDraggingSplitter,
     statusMessage,
+    dismissedCompatProxyUrl,
     cacheFeedback,
     downloads,
     quickSiteFavicons,

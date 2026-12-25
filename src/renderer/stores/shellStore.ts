@@ -127,6 +127,7 @@ export const useShellStore = defineStore('shell', () => {
   const customExtensionsStatus = shellState.customExtensionsStatus
   const isDraggingSplitter = shellState.isDraggingSplitter
   const statusMessage = shellState.statusMessage
+  const dismissedCompatProxyUrl = shellState.dismissedCompatProxyUrl
   const cacheFeedback = shellState.cacheFeedback
   const downloads = shellState.downloads
   const tarouToast = shellState.tarouToast
@@ -2023,6 +2024,7 @@ export const useShellStore = defineStore('shell', () => {
     customExtensionsStatus,
     isDraggingSplitter,
     statusMessage,
+    dismissedCompatProxyUrl,
     cacheFeedback,
     downloads,
     tarouToast,

@@ -5,6 +5,12 @@ import vue from '@vitejs/plugin-vue'
 const VIRTUAL_PLATFORM_FONTS_ID = 'virtual:platform-fonts'
 const RESOLVED_VIRTUAL_PLATFORM_FONTS_ID = `\0${VIRTUAL_PLATFORM_FONTS_ID}`
 
+// Node 25+ exposes an experimental `globalThis.localStorage` getter that returns
+// `undefined` without `--localstorage-file`, shadowing happy-dom's `window.localStorage`.
+const workerExecArgv = process.allowedNodeEnvironmentFlags.has('--no-experimental-webstorage')
+  ? ['--no-experimental-webstorage']
+  : []
+
 function virtualPlatformFontsStubPlugin() {
   return {
     name: 'virtual-platform-fonts-test-stub',
@@ -29,6 +35,14 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/unit/**/*.test.ts'],
+    ...(workerExecArgv.length > 0
+      ? {
+          poolOptions: {
+            forks: { execArgv: workerExecArgv },
+            threads: { execArgv: workerExecArgv },
+          },
+        }
+      : {}),
     coverage: {
       provider: 'v8',
       reporter: ['text-summary', 'json-summary'],

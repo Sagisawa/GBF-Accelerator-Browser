@@ -810,4 +810,66 @@ describe('ProxyStrategyCard.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('retains dismissed compatibility banner across card unmount/remount and only matches loopback hosts', async () => {
+    const { pinia, store } = setupConnectedStore({
+      upstream_proxy: 'http://localhost:8099',
+      shimakaze_mode: false,
+    })
+
+    const firstMount = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+    expect(firstMount.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    const dismissBtn = firstMount.findAll('button').find((b) => b.text().includes('暂不开启'))
+    expect(dismissBtn).toBeDefined()
+    await dismissBtn!.trigger('click')
+    await flushPromises()
+    expect(firstMount.text()).not.toContain('建议开启兼容模式')
+    firstMount.unmount()
+
+    // Simulates switching away from AcceleratorTab and back within the same session
+    const secondMount = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+    expect(secondMount.text()).not.toContain('建议开启兼容模式')
+    secondMount.unmount()
+
+    // Changing upstream while unmounted clears stale dismissal on next mount
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://127.0.0.1:7897',
+      shimakaze_mode: false,
+    })
+    const thirdMount = mount(ProxyStrategyCard, {
+      global: { plugins: [pinia] },
+    })
+    expect(thirdMount.text()).not.toContain('建议开启兼容模式')
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://localhost:8099',
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(thirdMount.text()).toContain('建议开启兼容模式（岛风 GO (8099)）')
+
+    // IPv6 loopback on 8123 still triggers ACGPower compatibility suggestion
+    store.goConfig = createBaseConfig({
+      upstream_proxy: 'http://[::1]:8123',
+      shimakaze_mode: false,
+    })
+    await flushPromises()
+    expect(thirdMount.text()).toContain('建议开启兼容模式（ACGPower (8123)）')
+
+    // Non-loopback LAN/remote proxies on 8099/8123 must not suggest weakening TLS verification
+    for (const remoteUrl of ['http://192.168.1.10:8123', 'http://proxy.example.com:8099']) {
+      store.goConfig = createBaseConfig({
+        upstream_proxy: remoteUrl,
+        shimakaze_mode: false,
+      })
+      await flushPromises()
+      expect(thirdMount.text()).not.toContain('建议开启兼容模式')
+    }
+
+    thirdMount.unmount()
+  })
 })

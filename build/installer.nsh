@@ -5,6 +5,8 @@
 
 !ifndef BUILD_UNINSTALLER
   !ifdef allowToChangeInstallationDirectory
+    !include "nsDialogs.nsh"
+
     !macro customPageAfterChangeDir
       Var _GbfDirCheckDialog
       Var _GbfDirCheckBlocked
@@ -213,6 +215,9 @@
 
           nsDialogs::Create 1018
           Pop $_GbfDirCheckDialog
+          ${If} $_GbfDirCheckDialog == error
+            Quit
+          ${EndIf}
           System::Call 'user32::PostMessageW(p $HWNDPARENT, i 0x408, p -1, p 0)'
           nsDialogs::Show
       FunctionEnd

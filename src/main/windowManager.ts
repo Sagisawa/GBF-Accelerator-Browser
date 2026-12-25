@@ -143,9 +143,20 @@ const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
 const IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX = 8
 const IMMERSIVE_HOVER_TOP_INNER_PX = 4
 const MAIN_WINDOW_DRAG_THRESHOLD_PX = 4
-// Ignore Windows DWM invisible resize border overhang (<= 8 DIP) when checking
-// whether a restored snapped window was meaningfully clamped by a display change.
+// Ignore Windows DWM invisible resize border overhang (<= 8 DIP per edge; <= 16 DIP
+// across both edges for full-width/full-height snaps) when checking whether a restored
+// snapped window was meaningfully clamped by a display change.
 const RESTORED_SNAPPED_CLAMP_TOLERANCE_PX = 8
+const RESTORED_SNAPPED_SIZE_CLAMP_TOLERANCE_PX = RESTORED_SNAPPED_CLAMP_TOLERANCE_PX * 2
+
+function isRestoredSnapSignificantlyClamped(saved: Rectangle, restored: Rectangle): boolean {
+  return (
+    Math.abs(saved.x - restored.x) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
+    Math.abs(saved.y - restored.y) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
+    Math.abs(saved.width - restored.width) > RESTORED_SNAPPED_SIZE_CLAMP_TOLERANCE_PX ||
+    Math.abs(saved.height - restored.height) > RESTORED_SNAPPED_SIZE_CLAMP_TOLERANCE_PX
+  )
+}
 /**
  * Leading + trailing throttle for the main window's OS title. Countdown / marquee pages rewrite
  * `<title>` several times per second; the first update of a burst applies immediately.
@@ -2695,11 +2706,7 @@ export class WindowManager {
     const boundsSignificantlyClamped = Boolean(
       savedBounds &&
         restoredBounds &&
-        (Math.abs(savedBounds.x - restoredBounds.x) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
-          Math.abs(savedBounds.y - restoredBounds.y) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
-          Math.abs(savedBounds.width - restoredBounds.width) > RESTORED_SNAPPED_CLAMP_TOLERANCE_PX ||
-          Math.abs(savedBounds.height - restoredBounds.height) >
-            RESTORED_SNAPPED_CLAMP_TOLERANCE_PX),
+        isRestoredSnapSignificantlyClamped(savedBounds, restoredBounds),
     )
     const restoredSnappedHold =
       Boolean(savedBounds?.wasSnapped) &&

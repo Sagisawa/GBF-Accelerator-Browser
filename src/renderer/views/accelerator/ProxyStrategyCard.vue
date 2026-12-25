@@ -49,7 +49,6 @@ const comparingCandidates = ref(false)
 const candidateLatencyMap = ref<Record<string, CandidateLatencyEntry>>({})
 const refreshingSystemProxy = ref(false)
 const enablingCompatMode = ref(false)
-const dismissedCompatUrl = ref<string | null>(null)
 
 let upstreamRequestSeq = 0
 let compareRequestSeq = 0
@@ -57,6 +56,12 @@ let feedbackTimer: number | null = null
 let appliedIconTimer: number | null = null
 
 type CompatProxyKind = 'shimakaze' | 'acgpower'
+
+function isLoopbackProxyHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  if (lower === 'localhost' || lower === '::1' || lower === '[::1]') return true
+  return /^127(?:\.\d{1,3}){3}$/.test(lower)
+}
 
 function detectCompatProxyKind(rawUrl: string): CompatProxyKind | null {
   const trimmed = rawUrl.trim()
@@ -66,6 +71,7 @@ function detectCompatProxyKind(rawUrl: string): CompatProxyKind | null {
   try {
     const normalized = trimmed.includes('://') ? trimmed : `http://${trimmed}`
     const parsed = new URL(normalized)
+    if (!isLoopbackProxyHostname(parsed.hostname)) return null
     if (parsed.port === '8099') return 'shimakaze'
     if (parsed.port === '8123') return 'acgpower'
   } catch {
@@ -111,17 +117,18 @@ const showCompatSuggestion = computed(() => {
     verifyUpstreamTls.value &&
     !shimakazeMode.value &&
     target !== null &&
-    dismissedCompatUrl.value !== target.url
+    store.dismissedCompatProxyUrl !== target.url
   )
 })
 
 watch(
   () => activeCompatTarget.value?.url ?? null,
   (url) => {
-    if (!url || (dismissedCompatUrl.value && dismissedCompatUrl.value !== url)) {
-      dismissedCompatUrl.value = null
+    if (!url || (store.dismissedCompatProxyUrl && store.dismissedCompatProxyUrl !== url)) {
+      store.dismissedCompatProxyUrl = null
     }
   },
+  { immediate: true },
 )
 
 const systemProxyStatusText = computed(() => {
@@ -279,25 +286,25 @@ function setBooleanConfig(key: BooleanGoConfigKey, next: boolean): void {
   let dismissedUrl: string | null = null
   if (key === 'shimakaze_mode' && !next && activeCompatTarget.value) {
     dismissedUrl = activeCompatTarget.value.url
-    dismissedCompatUrl.value = dismissedUrl
+    store.dismissedCompatProxyUrl = dismissedUrl
   }
   void patchGoConfig({ [key]: next }).then((ok) => {
-    if (!ok && dismissedUrl && dismissedCompatUrl.value === dismissedUrl) {
-      dismissedCompatUrl.value = null
+    if (!ok && dismissedUrl && store.dismissedCompatProxyUrl === dismissedUrl) {
+      store.dismissedCompatProxyUrl = null
     }
   })
 }
 
 function dismissCompatSuggestion(): void {
   if (activeCompatTarget.value) {
-    dismissedCompatUrl.value = activeCompatTarget.value.url
+    store.dismissedCompatProxyUrl = activeCompatTarget.value.url
   }
 }
 
 async function enableCompatMode(): Promise<void> {
   if (!isConnected.value || enablingCompatMode.value) return
   enablingCompatMode.value = true
-  dismissedCompatUrl.value = null
+  store.dismissedCompatProxyUrl = null
   try {
     const ok = await patchGoConfig({ shimakaze_mode: true })
     if (ok) {
@@ -712,7 +719,7 @@ onBeforeUnmount(() => {
           <div class="font-semibold text-label-primary leading-snug">
             {{ t('accelerator.compatSuggestTitle', { target: activeCompatTarget.label }) }}
           </div>
-          <div class="text-fs-115 text-label-secondary leading-relaxed">
+          <div class="text-fs-12 text-label-secondary leading-relaxed">
             {{ t('accelerator.compatSuggestDesc', { target: activeCompatTarget.label }) }}
           </div>
         </div>
