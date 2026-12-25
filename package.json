@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "node scripts/e2e-smoke.mjs",
     "engine:sync": "node scripts/sync-engine.mjs",
     "engine:sync:release": "node scripts/sync-engine.mjs --source release",
     "docs:screenshots": "node scripts/capture-screenshots.mjs",
