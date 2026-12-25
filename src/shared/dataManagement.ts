@@ -1,6 +1,7 @@
 import type { BookmarkExportPayload } from './bookmarks'
 import type { FloatingBallState } from './floatingBall'
 import type { GestureConfig } from './gestures'
+import type { TopToolbarConfig } from './toolbar'
 import type {
   ActiveRightTab,
   AddressBarSearchEngine,
@@ -109,6 +110,7 @@ export interface BrowserConfigBundle {
     tarouToolbarButtonEnabled?: boolean
     userscriptsToolbarButtonEnabled?: boolean
     customExtensionsToolbarButtonEnabled?: boolean
+    topToolbar?: TopToolbarConfig
     overlayPersistentWhenUnfocused?: boolean
     windowAutoSnapEnabled?: boolean
     raidIdAutoPasteEnabled?: boolean

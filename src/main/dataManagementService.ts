@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { writeJsonAtomicSync } from './atomicFile'
 import { sanitizeFloatingBallState } from '@shared/floatingBall'
+import { cloneTopToolbarConfig, sanitizeTopToolbarConfig } from '@shared/toolbar'
 import { translate } from '@shared/i18n'
 import {
   ACCOUNTS_CONFIG_BUNDLE_FORMAT,
@@ -684,6 +685,7 @@ export class DataManagementService {
         tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
         userscriptsToolbarButtonEnabled: settings.userscriptsToolbarButtonEnabled,
         customExtensionsToolbarButtonEnabled: settings.customExtensionsToolbarButtonEnabled,
+        topToolbar: cloneTopToolbarConfig(settings.topToolbar),
         overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
         windowAutoSnapEnabled: settings.windowAutoSnapEnabled,
         raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
@@ -806,6 +808,24 @@ export class DataManagementService {
           : {}),
         ...(typeof s.customExtensionsToolbarButtonEnabled === 'boolean'
           ? { customExtensionsToolbarButtonEnabled: s.customExtensionsToolbarButtonEnabled }
+          : {}),
+        ...(s.topToolbar !== undefined
+          ? {
+              topToolbar: sanitizeTopToolbarConfig(s.topToolbar, {
+                tarouToolbarButtonEnabled:
+                  typeof s.tarouToolbarButtonEnabled === 'boolean'
+                    ? s.tarouToolbarButtonEnabled
+                    : undefined,
+                userscriptsToolbarButtonEnabled:
+                  typeof s.userscriptsToolbarButtonEnabled === 'boolean'
+                    ? s.userscriptsToolbarButtonEnabled
+                    : undefined,
+                customExtensionsToolbarButtonEnabled:
+                  typeof s.customExtensionsToolbarButtonEnabled === 'boolean'
+                    ? s.customExtensionsToolbarButtonEnabled
+                    : undefined,
+              }),
+            }
           : {}),
         ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
           ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }

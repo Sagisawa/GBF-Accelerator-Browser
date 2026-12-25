@@ -19,6 +19,7 @@ import {
   resolveQuickSiteFaviconKey,
   sanitizeExternalPageTitle,
 } from '@shared/addressBar'
+import type { CompanionToolbarPrefs } from '@shared/toolbar'
 import {
   clampGameZoomFactor,
   DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
@@ -221,6 +222,7 @@ export class CompanionWindowManager {
   private readonly getDefaultGreeFocusEmulation?: () => boolean
   private readonly getDefaultTopChromeTier?: () => TopChromeTier
   private readonly getDefaultTopChromeOrder?: () => TopChromeOrder
+  private readonly getCompanionToolbarPrefs?: () => CompanionToolbarPrefs
   private readonly getCompanionStartPage?: () => CompanionStartPageConfig
   private readonly getAddressBarVisible?: () => boolean
   private readonly getAddressBarSearchEngine?: () => AddressBarSearchEngine
@@ -283,6 +285,7 @@ export class CompanionWindowManager {
     this.getDefaultGreeFocusEmulation = options.getDefaultGreeFocusEmulation
     this.getDefaultTopChromeTier = options.getDefaultTopChromeTier
     this.getDefaultTopChromeOrder = options.getDefaultTopChromeOrder
+    this.getCompanionToolbarPrefs = options.getCompanionToolbarPrefs
     this.getCompanionStartPage = options.getCompanionStartPage
     this.getAddressBarVisible = options.getAddressBarVisible
     this.getAddressBarSearchEngine = options.getAddressBarSearchEngine
@@ -567,6 +570,12 @@ export class CompanionWindowManager {
   }
 
   syncAddressBarSettings(): void {
+    for (const entry of this.windows.values()) {
+      this.pushEntryTitlebarState(entry)
+    }
+  }
+
+  syncToolbarPrefs(): void {
     for (const entry of this.windows.values()) {
       this.pushEntryTitlebarState(entry)
     }
@@ -2798,6 +2807,9 @@ export class CompanionWindowManager {
         this.getAddressBarSearchEngine?.() ?? DEFAULT_ADDRESS_BAR_SEARCH_ENGINE,
       isCurrentUrlQuickSite: Boolean(findQuickSiteByUrl(quickSites, rawCurrentUrl)),
       gameEntry: this.getDefaultGameEntry(),
+      ...(this.getCompanionToolbarPrefs
+        ? { toolbarPrefs: this.getCompanionToolbarPrefs() }
+        : {}),
       ...(entry.windowKind === 'external'
         ? {
             canGoForward,

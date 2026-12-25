@@ -9,6 +9,7 @@ import {
   Pin,
   Plus,
   RefreshCw,
+  Volume2,
   VolumeX,
   X,
 } from 'lucide-vue-next'
@@ -30,6 +31,10 @@ import {
   type TopChromeTier,
 } from '@shared/types'
 import { useTopChromePullHandle } from './composables/useTopChromePullHandle'
+import {
+  computeCompanionFloatingBallMaxSlots,
+  estimateToolbarInnerWidth,
+} from './lib/toolbarLayout'
 import ToolbarAddressBar from './components/ui/ToolbarAddressBar.vue'
 import ToolbarFloatingBallStrip from './components/ui/ToolbarFloatingBallStrip.vue'
 import TopBookmarkStrip from './components/ui/TopBookmarkStrip.vue'
@@ -79,6 +84,65 @@ const rowAddressBarRef = ref<InstanceType<typeof ToolbarAddressBar> | null>(null
 
 const isMac = computed(() => state.value.platform === 'darwin')
 const isMacWindowed = computed(() => isMac.value && !state.value.isFullScreen)
+const companionInnerToolbarRef = ref<HTMLElement | null>(null)
+const companionViewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
+const companionMeasuredInnerWidth = ref(0)
+let companionResizeObserver: ResizeObserver | null = null
+
+const companionMuteVisibility = computed(
+  () => state.value.toolbarPrefs?.muteVisibility ?? 'when-active',
+)
+const companionAlwaysOnTopVisibility = computed(
+  () => state.value.toolbarPrefs?.alwaysOnTopVisibility ?? 'when-active',
+)
+const showCompanionMuteButton = computed(
+  () =>
+    companionMuteVisibility.value === 'always' ||
+    (companionMuteVisibility.value === 'when-active' && state.value.isMuted),
+)
+const showCompanionAlwaysOnTopButton = computed(
+  () =>
+    companionAlwaysOnTopVisibility.value === 'always' ||
+    (companionAlwaysOnTopVisibility.value === 'when-active' && Boolean(state.value.alwaysOnTop)),
+)
+const showCompanionMoreBlueDot = computed(
+  () =>
+    Boolean(state.value.hasDesktopPageBarActive) ||
+    (Boolean(state.value.isMuted) && companionMuteVisibility.value === 'hidden') ||
+    (Boolean(state.value.alwaysOnTop) && companionAlwaysOnTopVisibility.value === 'hidden'),
+)
+const companionToolbarBallCount = computed(() =>
+  state.value.windowKind !== 'external' && state.value.floatingBallState?.enabled
+    ? (state.value.floatingBallState.balls ?? []).filter(
+        (ball) => ball.enabled && ball.displayMode === 'toolbar',
+      ).length
+    : 0,
+)
+const companionFloatingBallMaxSlots = computed(() => {
+  const innerWidth =
+    companionMeasuredInnerWidth.value > 0
+      ? companionMeasuredInnerWidth.value
+      : estimateToolbarInnerWidth(companionViewportWidth.value, {
+          isMac: isMac.value,
+          isMacWindowed: isMacWindowed.value,
+        })
+  const rightButtonCount =
+    1 +
+    (showCompanionMuteButton.value ? 1 : 0) +
+    (showCompanionAlwaysOnTopButton.value ? 1 : 0)
+  return computeCompanionFloatingBallMaxSlots({
+    innerWidth,
+    viewportWidth: companionViewportWidth.value,
+    ballCount: companionToolbarBallCount.value,
+    rightButtonCount,
+  })
+})
+
+function onCompanionWindowResize(): void {
+  if (typeof window !== 'undefined') {
+    companionViewportWidth.value = window.innerWidth
+  }
+}
 const addressBarShortcutLabel = computed(() => getAddressBarShortcutLabel(state.value.platform))
 const alwaysOnTopShortcutLabel = computed(() => getAlwaysOnTopShortcutLabel(state.value.platform))
 const isExternalCurrentUrl = computed(() => isExternalBrowsingUrl(state.value.currentUrl))
@@ -177,6 +241,7 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
       next.windowKind === 'external'
         ? undefined
         : (next.floatingBallState ?? state.value.floatingBallState),
+    toolbarPrefs: next.toolbarPrefs ?? state.value.toolbarPrefs,
   }
   if (typeof document !== 'undefined') {
     document.documentElement.classList.toggle('dark', next.theme === 'dark')
@@ -312,7 +377,31 @@ let receivedPushState = false
 let receivedBookmarksFromPush = false
 let isUnmounted = false
 
+watch(
+  companionInnerToolbarRef,
+  (el) => {
+    companionResizeObserver?.disconnect()
+    companionResizeObserver = null
+    if (!el) {
+      companionMeasuredInnerWidth.value = 0
+      return
+    }
+    companionMeasuredInnerWidth.value = el.clientWidth
+    if (typeof ResizeObserver !== 'undefined') {
+      companionResizeObserver = new ResizeObserver(() => {
+        companionMeasuredInnerWidth.value = el.clientWidth
+      })
+      companionResizeObserver.observe(el)
+    }
+  },
+  { flush: 'post' },
+)
+
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    companionViewportWidth.value = window.innerWidth
+    window.addEventListener('resize', onCompanionWindowResize)
+  }
   unsubscribeState =
     window.companionTitlebar?.onState?.((next) => {
       receivedPushState = true
@@ -355,6 +444,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   isUnmounted = true
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onCompanionWindowResize)
+  }
+  companionResizeObserver?.disconnect()
+  companionResizeObserver = null
   unsubscribeState?.()
   unsubscribeState = null
   unsubscribeMaxBtn?.()
@@ -517,21 +611,42 @@ onBeforeUnmount(() => {
 
       <div class="flex items-center gap-0.5 shrink-0">
         <button
-          v-if="state.isMuted"
+          v-if="showCompanionMuteButton"
           type="button"
-          class="flex w-7 h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 transition-all cursor-pointer shrink-0"
-          :title="t('menus.companionWindow.unmute')"
-          :aria-label="t('menus.companionWindow.unmute')"
+          class="flex w-7 h-7 rounded-lg items-center justify-center transition-all cursor-pointer shrink-0"
+          :class="
+            state.isMuted
+              ? 'bg-sys-amberBg text-sys-amber border border-amber-500/20'
+              : `text-label-secondary hover:text-label-primary ${TOOLBAR_BTN_SURFACE_CLASS}`
+          "
+          :title="state.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute')"
+          :aria-label="state.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute')"
+          :aria-pressed="state.isMuted"
           @click="sendAction('toggleMute')"
         >
-          <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <VolumeX v-if="state.isMuted" class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <Volume2 v-else class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
         <button
-          v-if="state.alwaysOnTop"
+          v-if="showCompanionAlwaysOnTopButton"
           type="button"
-          class="flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 transition-all cursor-pointer shrink-0"
-          :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
-          :aria-label="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          class="flex w-7 h-7 rounded-lg items-center justify-center transition-all cursor-pointer shrink-0"
+          :class="
+            state.alwaysOnTop
+              ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+              : `text-label-secondary hover:text-sys-blue ${TOOLBAR_BTN_SURFACE_CLASS}`
+          "
+          :title="
+            state.alwaysOnTop
+              ? t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })
+              : t('toolbar.pinWindowTip', { shortcut: alwaysOnTopShortcutLabel })
+          "
+          :aria-label="
+            state.alwaysOnTop
+              ? t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })
+              : t('toolbar.pinWindowTip', { shortcut: alwaysOnTopShortcutLabel })
+          "
+          :aria-pressed="Boolean(state.alwaysOnTop)"
           @click="sendAction('toggleAlwaysOnTop')"
         >
           <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
@@ -545,6 +660,11 @@ onBeforeUnmount(() => {
           @click="openMoreMenu"
         >
           <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <span
+            v-if="showCompanionMoreBlueDot"
+            data-testid="companion-more-blue-dot"
+            class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
+          />
         </button>
       </div>
     </div>
@@ -567,14 +687,17 @@ onBeforeUnmount(() => {
         showAddressSlot || showBookmarkSlot ? '!border-b-0' : '',
       ]"
     >
-    <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-1 overflow-hidden">
+    <div
+      ref="companionInnerToolbarRef"
+      class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-1 overflow-hidden"
+    >
       <div
         class="flex items-center gap-0.5 min-w-0 flex-1"
         :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
       >
         <button
           type="button"
-          class="titlebar-no-drag w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+          class="titlebar-no-drag w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
           :class="TOOLBAR_BTN_SURFACE_CLASS"
           :title="t('menus.companionWindow.back')"
           :aria-label="t('menus.companionWindow.back')"
@@ -585,7 +708,7 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="titlebar-no-drag w-7 h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+          class="titlebar-no-drag w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
           :class="TOOLBAR_BTN_SURFACE_CLASS"
           :title="t('menus.companionWindow.reload')"
           :aria-label="t('menus.companionWindow.reload')"
@@ -599,6 +722,7 @@ onBeforeUnmount(() => {
           :state="state.floatingBallState"
           :language="state.language"
           compact
+          :max-slots="companionFloatingBallMaxSlots"
           button-size-class="w-6 h-6 min-[420px]:w-7 min-[420px]:h-7"
           @navigate="(ballId) => sendActionPayload({ action: 'floatingBallNavigate', ballId })"
           @save="(ballId) => sendActionPayload({ action: 'floatingBallSave', ballId })"
@@ -620,7 +744,7 @@ onBeforeUnmount(() => {
           "
         />
 
-        <div class="min-w-0 h-full flex items-center gap-1.5 ml-0.5 flex-1">
+        <div class="min-w-[44px] h-full flex items-center gap-1.5 ml-0.5 flex-1">
           <!-- Identity slot: account colour dot on GBF-family pages, the site icon on external
                pages. Kept outside `titlebar-no-drag` so the whole cluster stays draggable. -->
           <template v-if="isExternalCurrentUrl">
@@ -685,7 +809,7 @@ onBeforeUnmount(() => {
             <button
               type="button"
               data-testid="companion-address-trigger"
-              class="titlebar-no-drag flex min-[380px]:hidden w-7 h-7 rounded-lg items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
+              class="titlebar-no-drag flex min-[380px]:hidden w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
               :class="TOOLBAR_BTN_SURFACE_CLASS"
               :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
               :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
@@ -712,22 +836,43 @@ onBeforeUnmount(() => {
         :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
       >
         <button
-          v-if="state.isMuted"
+          v-if="showCompanionMuteButton"
           type="button"
-          class="titlebar-no-drag flex w-7 h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 transition-all duration-150 cursor-pointer shrink-0"
-          :title="t('menus.companionWindow.unmute')"
-          :aria-label="t('menus.companionWindow.unmute')"
+          class="titlebar-no-drag flex w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center transition-all duration-150 cursor-pointer shrink-0"
+          :class="
+            state.isMuted
+              ? 'bg-sys-amberBg text-sys-amber border border-amber-500/20'
+              : `text-label-secondary hover:text-label-primary ${TOOLBAR_BTN_SURFACE_CLASS}`
+          "
+          :title="state.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute')"
+          :aria-label="state.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute')"
+          :aria-pressed="state.isMuted"
           @click="sendAction('toggleMute')"
         >
-          <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <VolumeX v-if="state.isMuted" class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <Volume2 v-else class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
 
         <button
-          v-if="state.alwaysOnTop"
+          v-if="showCompanionAlwaysOnTopButton"
           type="button"
-          class="titlebar-no-drag flex w-7 h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 transition-all duration-150 cursor-pointer shrink-0"
-          :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
-          :aria-label="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
+          class="titlebar-no-drag flex w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center transition-all duration-150 cursor-pointer shrink-0"
+          :class="
+            state.alwaysOnTop
+              ? 'bg-sys-blueBg text-sys-blue border border-sky-500/20'
+              : `text-label-secondary hover:text-sys-blue ${TOOLBAR_BTN_SURFACE_CLASS}`
+          "
+          :title="
+            state.alwaysOnTop
+              ? t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })
+              : t('toolbar.pinWindowTip', { shortcut: alwaysOnTopShortcutLabel })
+          "
+          :aria-label="
+            state.alwaysOnTop
+              ? t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })
+              : t('toolbar.pinWindowTip', { shortcut: alwaysOnTopShortcutLabel })
+          "
+          :aria-pressed="Boolean(state.alwaysOnTop)"
           @click="sendAction('toggleAlwaysOnTop')"
         >
           <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
@@ -735,7 +880,8 @@ onBeforeUnmount(() => {
 
         <button
           type="button"
-          class="titlebar-no-drag relative w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+          data-testid="companion-more-btn"
+          class="titlebar-no-drag relative w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
           :class="TOOLBAR_BTN_SURFACE_CLASS"
           :title="t('toolbar.moreToolsTip')"
           :aria-label="t('toolbar.moreToolsTip')"
@@ -743,8 +889,9 @@ onBeforeUnmount(() => {
         >
           <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
           <span
-            v-if="state.hasDesktopPageBarActive"
-            class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
+            v-if="showCompanionMoreBlueDot"
+            data-testid="companion-more-blue-dot"
+            class="absolute top-0.5 right-0.5 min-[420px]:top-1 min-[420px]:right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
           />
         </button>
       </div>

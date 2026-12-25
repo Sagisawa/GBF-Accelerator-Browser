@@ -361,6 +361,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           ...appSettings,
           topChromeOrder,
         })),
+        setTopToolbar: vi.fn((topToolbar: unknown) => {
+          appSettings = { ...appSettings, topToolbar }
+          return appSettings
+        }),
         setWindowOpacity: vi.fn((windowOpacity: number) => {
           appSettings = { ...appSettings, windowOpacity }
           return appSettings
@@ -1094,6 +1098,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.NAV_COPY_CURRENT_URL, () => []],
       [IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, () => [100]],
       [IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, () => [100]],
+      [IPC_CHANNELS.TOOLBAR_POPUP_WINDOW_OPACITY_MENU, () => [100]],
+      [IPC_CHANNELS.APP_SET_TOP_TOOLBAR, () => [{ version: 1, items: [] }]],
       [IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, () => ['right']],
       [IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, () => ['right']],
       [IPC_CHANNELS.DOCK_SET_COMPANION_MODE, () => ['right']],
@@ -1832,6 +1838,66 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const resNoDock = handler(shellEvent, { name: 'Plain Alt' })
     expect(coordinator.setProfileDockMode).not.toHaveBeenCalled()
     expect(resNoDock).not.toHaveProperty('dockState')
+
+    bridge.dispose()
+  })
+
+  it('surfaces overflowed toolbar items at the top of More menu without duplicating native entries and includes customize entry', async () => {
+    const { bridge, runtime, shellEvent } = setupBridge()
+    const popupMore = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+
+    await popupMore(shellEvent, 120, {
+      overflowIds: ['home', 'companion', 'mute', 'profile'],
+      floatingBallsOverflowed: true,
+    })
+
+    const template = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+      submenu?: unknown[]
+    }>
+    const labels = template.map((item) => item.label).filter(Boolean)
+
+    // Overflowed non-native items appear at top
+    expect(labels[0]).toBe(translate('zh', 'toolbar.home'))
+    expect(labels[1]).toBe(translate('zh', 'toolbar.companion'))
+    expect(labels).toContain(translate('zh', 'tabs.floatingBall'))
+    // Mute is NOT duplicated (appears exactly once in its canonical menu slot)
+    expect(labels.filter((l) => l === translate('zh', 'menus.toolbar.mute'))).toHaveLength(1)
+    // Customize top toolbar entry appears at the bottom
+    expect(labels.at(-1)).toBe(translate('zh', 'menus.toolbar.customizeTopToolbar'))
+
+    // Even on wide windows (>= 520px), hiding `profile` from the top toolbar still surfaces Current Account in More menu
+    ;(runtime as unknown as { getMainWindow: () => { isDestroyed: () => boolean; getContentSize: () => [number, number] } }).getMainWindow = vi.fn(() => ({
+      isDestroyed: () => false,
+      getContentSize: () => [900, 700] as [number, number],
+    }))
+    await ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_TOOLBAR)!(shellEvent, {
+      version: 1,
+      items: [
+        { id: 'profile', zone: 'right', visibility: 'hidden' },
+        { id: 'reload', zone: 'left', visibility: 'hidden' },
+      ],
+    })
+    // Confirm wide window with hidden profile & reload gets both account submenu and 1-click Reload fallback (without duplicating)
+    await popupMore(shellEvent, 120, { overflowIds: ['reload'] })
+    const wideTemplate = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+    }>
+    expect(
+      wideTemplate.some((item) => item.label?.startsWith('当前账号：')),
+    ).toBe(true)
+    expect(
+      wideTemplate.filter((item) => item.label === translate('zh', 'toolbar.reload')),
+    ).toHaveLength(1)
+
+    // Also surfaces Reload when hidden even without overflowIds
+    await popupMore(shellEvent, 120)
+    const wideNoOverflowTemplate = runtime.windowManager.popupToolbarMenu.mock.calls.at(-1)?.[0] as Array<{
+      label?: string
+    }>
+    expect(
+      wideNoOverflowTemplate.filter((item) => item.label === translate('zh', 'toolbar.reload')),
+    ).toHaveLength(1)
 
     bridge.dispose()
   })

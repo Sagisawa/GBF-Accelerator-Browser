@@ -979,6 +979,9 @@ async function bootstrap(): Promise<void> {
           )
           runtime.companionWindows.syncTopChromeSettings({ animate: true })
         }
+        if (changes.companionToolbarPrefs) {
+          runtime.companionWindows.syncToolbarPrefs()
+        }
       }
       if (changes.theme) {
         applyMacDockIcon(settings.theme)

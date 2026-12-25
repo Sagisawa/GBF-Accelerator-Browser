@@ -9,7 +9,9 @@ import {
   Monitor,
   Pin,
   Plus,
+  SlidersHorizontal,
 } from 'lucide-vue-next'
+import { sanitizeTopToolbarConfig } from '@shared/toolbar'
 import {
   clampGameZoomFactor,
   clampImmersiveDragAreaHeightPx,
@@ -70,8 +72,19 @@ const props = defineProps<{
   expandCompanionTrigger?: number
 }>()
 
+const emit = defineEmits<{
+  'open-top-toolbar-editor': []
+}>()
+
 const store = useShellStore()
 const { t } = useI18n()
+
+const activeTopToolbarCount = computed(
+  () =>
+    sanitizeTopToolbarConfig(store.appSettings.topToolbar).items.filter(
+      (item) => item.visibility !== 'hidden',
+    ).length,
+)
 
 const immersiveDetailsExpanded = ref(false)
 const companionDetailsExpanded = ref(false)
@@ -664,6 +677,36 @@ function applyBossKeyPreset(acc: string): void {
               </div>
             </div>
           </div>
+        </div>
+
+        <div
+          data-settings-section="topToolbar"
+          data-testid="top-toolbar-curation-row"
+          class="py-2.5 hairline-b -mx-1.5 px-1.5 flex items-center justify-between gap-3 scroll-mt-2"
+        >
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="text-fs-13 font-medium text-label-primary">
+                {{ t('settings.window.topToolbarTitle') }}
+              </span>
+              <UiBadge variant="neutral">
+                {{ t('settings.window.topToolbarCountBadge', { count: activeTopToolbarCount }) }}
+              </UiBadge>
+            </div>
+            <p class="text-fs-11 text-label-tertiary leading-snug mt-0.5">
+              {{ t('settings.window.topToolbarSummaryHint') }}
+            </p>
+          </div>
+          <UiButton
+            size="xs"
+            variant="desktop"
+            class="shrink-0"
+            data-testid="top-toolbar-open-editor-btn"
+            @click="emit('open-top-toolbar-editor')"
+          >
+            <template #icon><SlidersHorizontal class="w-3.5 h-3.5 text-sys-blue" /></template>
+            {{ t('settings.window.topToolbarEditBtn') }}
+          </UiButton>
         </div>
 
         <div

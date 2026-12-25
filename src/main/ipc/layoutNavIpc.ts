@@ -2,6 +2,7 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
+import { formatFloatingBallUrlLabel } from '@shared/floatingBall'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   getAddressBarShortcutLabel,
@@ -9,6 +10,7 @@ import {
   getImmersiveModeShortcutLabel,
   getResetWindowOpacityShortcutLabel,
 } from '@shared/platform'
+import { getToolbarItemVisibility, resolveToolbarItemId, type ToolbarItemId } from '@shared/toolbar'
 import {
   DEFAULT_GAME_ENTRY,
   DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
@@ -97,6 +99,98 @@ function buildMainQuickSitesMenuItems(
     },
     onManageQuickSites: () => runtime.windowManager.openQuickSitesSettings?.(),
   })
+}
+
+function buildWindowOpacityMenuItems(
+  ctx: IpcContext,
+  runtime: ProfileRuntime,
+): { label: string; submenu: MenuItemConstructorOptions[] } {
+  const settings = ctx.appSettingsManager?.getSettings?.()
+  const currentOpacity = settings?.windowOpacity ?? 1
+  const onlyWhenUnfocused = Boolean(settings?.windowOpacityOnlyWhenUnfocused)
+  const opacityPercent = Math.round(currentOpacity * 100)
+  return {
+    label:
+      opacityPercent < 100
+        ? ctx.t('menus.toolbar.windowOpacityMenuActive', { percent: opacityPercent })
+        : ctx.t('menus.toolbar.windowOpacityMenu'),
+    submenu: [
+      ...[...WINDOW_OPACITY_PRESETS].reverse().map((preset) => {
+        const pct = Math.round(preset * 100)
+        return {
+          label:
+            pct === 100
+              ? ctx.t('menus.toolbar.windowOpacityOpaque', {
+                  shortcut: getResetWindowOpacityShortcutLabel(process.platform),
+                })
+              : `${pct}%`,
+          type: 'radio' as const,
+          checked: Math.abs(currentOpacity - preset) <= 0.001,
+          click: () => {
+            applyUserWindowOpacityChange({
+              t: ctx.t,
+              runtime,
+              getSettings: () => ctx.appSettingsManager?.getSettings?.(),
+              mutate: () => ctx.appSettingsManager?.setWindowOpacity?.(preset),
+            })
+          },
+        }
+      }),
+      { type: 'separator' as const },
+      {
+        label: ctx.t('menus.toolbar.windowOpacityOnlyWhenUnfocused'),
+        type: 'checkbox' as const,
+        checked: onlyWhenUnfocused,
+        click: () => {
+          applyUserWindowOpacityChange({
+            t: ctx.t,
+            runtime,
+            getSettings: () => ctx.appSettingsManager?.getSettings?.(),
+            mutate: () =>
+              ctx.appSettingsManager?.setWindowOpacityOnlyWhenUnfocused?.(!onlyWhenUnfocused),
+          })
+        },
+      },
+    ],
+  }
+}
+
+function buildOverflowFloatingBallsSubmenu(
+  ctx: IpcContext,
+  runtime: ProfileRuntime,
+): MenuItemConstructorOptions[] {
+  const state = runtime.floatingBallManager?.getState?.()
+  const balls = (state?.balls ?? []).filter(
+    (ball) => ball.enabled && ball.displayMode === 'toolbar',
+  )
+  const items: MenuItemConstructorOptions[] = balls.map((ball) => {
+    const targetLabel = ball.savedUrl ? formatFloatingBallUrlLabel(ball.savedUrl) : ''
+    const displayName = (ball.name || ball.id).replace(/&/g, '&&')
+    const label = targetLabel
+      ? `${displayName} · ${targetLabel.replace(/&/g, '&&')}`
+      : displayName
+    return {
+      label,
+      click: () => {
+        if (ball.savedUrl) {
+          runtime.floatingBallManager.navigateSaved(ball.id)
+        } else {
+          runtime.floatingBallManager.saveCurrentUrl(ball.id)
+        }
+        runtime.windowManager.focusGameView?.()
+      },
+    }
+  })
+  if (items.length > 0) {
+    items.push({ type: 'separator' })
+  }
+  items.push({
+    label: ctx.t('menus.floatingBall.manageSettings'),
+    click: () => {
+      runtime.windowManager.openFloatingBallSettings?.()
+    },
+  })
+  return items
 }
 
 export function registerLayoutNavIpc(ctx: IpcContext): void {
@@ -335,17 +429,133 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.windowManager.setAddressBarFocused(Boolean(focused))
   })
 
-  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_WINDOW_OPACITY_MENU, (event, anchorX) => {
+    const runtime = requireShellRuntime(event.sender)
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    const opacityMenu = buildWindowOpacityMenuItems(ctx, runtime)
+    runtime.windowManager.popupToolbarMenu(opacityMenu.submenu, anchorX, undefined, targetWin)
+  })
+
+  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX, options) => {
     const runtime = requireShellRuntime(event.sender)
     const layout = runtime.windowManager.getLayoutState()
     const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
     const template: MenuItemConstructorOptions[] = []
+
+    const rawOverflowIds = Array.isArray(options?.overflowIds) ? options.overflowIds : []
+    const overflowSet = new Set<ToolbarItemId>()
+    const overflowList: ToolbarItemId[] = []
+    for (const rawId of rawOverflowIds) {
+      const id = resolveToolbarItemId(rawId)
+      if (!id || overflowSet.has(id)) continue
+      overflowSet.add(id)
+      overflowList.push(id)
+    }
+
+    // Surface narrow-window overflowed toolbar buttons at the top of the More menu so
+    // nothing is ever unreachable when the toolbar shrinks to protect the drag spacer.
+    // Items that already have dedicated entries below (mute, alwaysOnTop, profile, etc.)
+    // are NOT duplicated here; they remain in their canonical slots below.
+    const overflowTopItems: MenuItemConstructorOptions[] = []
+    for (const id of overflowList) {
+      if (id === 'back') {
+        overflowTopItems.push({
+          label: ctx.t('toolbar.back'),
+          click: () => runtime.windowManager.goBack(),
+        })
+      } else if (id === 'reload') {
+        overflowTopItems.push({
+          label: ctx.t('toolbar.reload'),
+          click: () => runtime.windowManager.reload(),
+        })
+      } else if (id === 'home') {
+        overflowTopItems.push({
+          label: ctx.t('toolbar.home'),
+          click: () =>
+            runtime.windowManager.navigate(getGameEntryUrl(layout.gameEntry, '#mypage')),
+        })
+      } else if (id === 'companion') {
+        overflowTopItems.push({
+          label: ctx.t('toolbar.companion'),
+          click: () => runtime.companionWindows?.open?.(),
+        })
+      } else if (id === 'primaryExtensionPanel') {
+        if (runtime.tarouHost?.getStatus?.().loaded) {
+          overflowTopItems.push({
+            label: ctx.t('tabs.openWindowPanel'),
+            click: () => {
+              const gameTabId = runtime.windowManager.getGameTabInfo().id
+              const viewPath = runtime.extensionBridge?.resolveQuickViewPath?.(
+                'WindowPanel',
+                gameTabId,
+              )
+              if (viewPath) {
+                runtime.extensionBridge?.openExtensionPopup?.(viewPath)
+              }
+            },
+          })
+        }
+      } else if (id === 'userscripts') {
+        if (typeof ctx.buildToolbarUserscriptsMenuTemplate === 'function') {
+          overflowTopItems.push({
+            label: ctx.t('toolbar.userscriptsMenuLabel'),
+            submenu: ctx.buildToolbarUserscriptsMenuTemplate(runtime),
+          })
+        }
+      } else if (id === 'customExtensions') {
+        if (typeof ctx.buildToolbarCustomExtensionsMenuTemplate === 'function') {
+          overflowTopItems.push({
+            label: ctx.t('toolbar.customExtensionsMenuLabel'),
+            submenu: ctx.buildToolbarCustomExtensionsMenuTemplate(runtime),
+          })
+        }
+      } else if (id === 'devtools') {
+        overflowTopItems.push({
+          label: ctx.t('toolbar.devtools'),
+          type: 'checkbox',
+          checked: Boolean(layout.isDevToolsOpen),
+          click: () => {
+            runtime.windowManager.toggleDevTools()
+          },
+        })
+      }
+    }
+    const topToolbarConfig = ctx.appSettingsManager?.getSettings?.()?.topToolbar
+    // If the user explicitly hid Reload from the top toolbar, keep a 1-click Reload entry in `...`
+    // (avoiding duplicates if it already overflowed due to narrow width).
+    if (
+      !overflowSet.has('reload') &&
+      getToolbarItemVisibility(topToolbarConfig, 'reload') === 'hidden'
+    ) {
+      overflowTopItems.push({
+        label: ctx.t('toolbar.reload'),
+        click: () => runtime.windowManager.reload(),
+      })
+    }
+    if (options?.floatingBallsOverflowed) {
+      overflowTopItems.push({
+        label: ctx.t('tabs.floatingBall'),
+        submenu: buildOverflowFloatingBallsSubmenu(ctx, runtime),
+      })
+    }
+    if (overflowTopItems.length > 0) {
+      template.push(...overflowTopItems, { type: 'separator' })
+    }
+
     const profileName =
       !layout.profileName ||
       (layout.profileId === 'default' && layout.profileName === DEFAULT_PROFILE_NAME)
         ? ctx.t('common.defaultAccount')
         : layout.profileName
-    if (contentWidth > 0 && contentWidth < 520) {
+    const profileToolbarVis = getToolbarItemVisibility(topToolbarConfig, 'profile')
+    const isProfileHiddenFromToolbar =
+      profileToolbarVis === 'hidden' ||
+      (profileToolbarVis === 'multi-only' && (ctx.profileManager?.listProfiles?.().length ?? 1) <= 1)
+    if (
+      (contentWidth > 0 && contentWidth < 520) ||
+      overflowSet.has('profile') ||
+      isProfileHiddenFromToolbar
+    ) {
       template.push(
         {
           label: ctx.t('menus.toolbar.currentAccount', { name: profileName }),
@@ -414,56 +624,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           runtime.windowManager.toggleAlwaysOnTop()
         },
       },
-      (() => {
-        const settings = ctx.appSettingsManager?.getSettings?.()
-        const currentOpacity = settings?.windowOpacity ?? 1
-        const onlyWhenUnfocused = Boolean(settings?.windowOpacityOnlyWhenUnfocused)
-        const opacityPercent = Math.round(currentOpacity * 100)
-        return {
-          label:
-            opacityPercent < 100
-              ? ctx.t('menus.toolbar.windowOpacityMenuActive', { percent: opacityPercent })
-              : ctx.t('menus.toolbar.windowOpacityMenu'),
-          submenu: [
-            ...[...WINDOW_OPACITY_PRESETS].reverse().map((preset) => {
-              const pct = Math.round(preset * 100)
-              return {
-                label:
-                  pct === 100
-                    ? ctx.t('menus.toolbar.windowOpacityOpaque', {
-                        shortcut: getResetWindowOpacityShortcutLabel(process.platform),
-                      })
-                    : `${pct}%`,
-                type: 'radio' as const,
-                checked: Math.abs(currentOpacity - preset) <= 0.001,
-                click: () => {
-                  applyUserWindowOpacityChange({
-                    t: ctx.t,
-                    runtime,
-                    getSettings: () => ctx.appSettingsManager?.getSettings?.(),
-                    mutate: () => ctx.appSettingsManager?.setWindowOpacity?.(preset),
-                  })
-                },
-              }
-            }),
-            { type: 'separator' as const },
-            {
-              label: ctx.t('menus.toolbar.windowOpacityOnlyWhenUnfocused'),
-              type: 'checkbox' as const,
-              checked: onlyWhenUnfocused,
-              click: () => {
-                applyUserWindowOpacityChange({
-                  t: ctx.t,
-                  runtime,
-                  getSettings: () => ctx.appSettingsManager?.getSettings?.(),
-                  mutate: () =>
-                    ctx.appSettingsManager?.setWindowOpacityOnlyWhenUnfocused?.(!onlyWhenUnfocused),
-                })
-              },
-            },
-          ],
-        }
-      })(),
+      buildWindowOpacityMenuItems(ctx, runtime),
       {
         label: ctx.t('menus.toolbar.immersiveMode', {
           shortcut: getImmersiveModeShortcutLabel(process.platform),
@@ -563,6 +724,15 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         },
       )
     }
+    template.push(
+      { type: 'separator' },
+      {
+        label: ctx.t('menus.toolbar.customizeTopToolbar'),
+        click: () => {
+          runtime.windowManager.openTopToolbarSettings?.()
+        },
+      },
+    )
     runtime.windowManager.popupToolbarMenu(template, anchorX)
   })
 
@@ -774,12 +944,18 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     runtime.windowManager.popupToolbarMenu(template, anchorX, undefined, targetWin)
   })
 
-  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, (event, anchorX) => {
+  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, (event, anchorX, rawAnchorY) => {
     const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
     const template = buildMainQuickSitesMenuItems(ctx, runtime)
     const hasAnchorX = typeof anchorX === 'number' && Number.isFinite(anchorX)
-    const anchorY = hasAnchorX ? runtime.windowManager.getTopAddressBarBottomY?.() : undefined
+    const explicitAnchorY =
+      typeof rawAnchorY === 'number' && Number.isFinite(rawAnchorY) && rawAnchorY >= 0 && rawAnchorY <= 200
+        ? Math.round(rawAnchorY)
+        : undefined
+    const anchorY = hasAnchorX
+      ? (explicitAnchorY ?? runtime.windowManager.getTopAddressBarBottomY?.())
+      : undefined
     runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
   })
 

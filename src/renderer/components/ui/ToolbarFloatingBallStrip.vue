@@ -23,11 +23,14 @@ const props = withDefaults(
     language: AppLanguage
     compact?: boolean
     buttonSizeClass?: string
+    /** Optional exact button-slot cap from the parent toolbar layout budget (`0` hides the strip). */
+    maxSlots?: number
   }>(),
   {
     state: null,
     compact: false,
     buttonSizeClass: 'w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7',
+    maxSlots: undefined,
   },
 )
 
@@ -57,7 +60,7 @@ let suppressNextClickBallId: string | null = null
 let suppressClickResetTimer: number | null = null
 
 const isVisible = computed(
-  () => Boolean(props.state?.enabled) && activeBalls.value.length > 0,
+  () => Boolean(props.state?.enabled) && activeBalls.value.length > 0 && slotBudget.value > 0,
 )
 
 const activeBalls = computed<FloatingBallItem[]>(() =>
@@ -65,6 +68,9 @@ const activeBalls = computed<FloatingBallItem[]>(() =>
 )
 
 const slotBudget = computed(() => {
+  if (typeof props.maxSlots === 'number' && Number.isFinite(props.maxSlots)) {
+    return Math.max(0, Math.floor(props.maxSlots))
+  }
   const width = viewportWidth.value
   if (props.compact) {
     if (width < 440) return 2
@@ -80,15 +86,18 @@ const slotBudget = computed(() => {
 const directBalls = computed(() => {
   const list = activeBalls.value
   const budget = slotBudget.value
+  if (budget <= 0) return []
   if (list.length <= budget) return list
-  return list.slice(0, Math.max(1, budget - 1))
+  if (budget === 1) return []
+  return list.slice(0, budget - 1)
 })
 
 const overflowBalls = computed(() => {
   const list = activeBalls.value
   const budget = slotBudget.value
-  if (list.length <= budget) return []
-  return list.slice(Math.max(1, budget - 1))
+  if (budget <= 0 || list.length <= budget) return []
+  if (budget === 1) return list
+  return list.slice(budget - 1)
 })
 
 function t(key: string, params?: Record<string, string | number>): string {

@@ -3,6 +3,15 @@ import path from 'node:path'
 import { globalShortcut } from 'electron'
 import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar'
 import {
+  applyLegacyToolbarFlagsToConfig,
+  areTopToolbarConfigsEqual,
+  cloneTopToolbarConfig,
+  createDefaultTopToolbarConfig,
+  extractLegacyToolbarFlags,
+  sanitizeTopToolbarConfig,
+  type TopToolbarConfig,
+} from '@shared/toolbar'
+import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
   clampPanelFontScale,
@@ -93,6 +102,7 @@ interface PersistedAppSettings {
   addressBarQuickSites?: QuickSiteItem[]
   topChromeTier?: TopChromeTier
   topChromeOrder?: TopChromeOrder
+  topToolbar?: TopToolbarConfig
 }
 
 export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
@@ -194,9 +204,28 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       addressBarQuickSites: [],
       topChromeTier: DEFAULT_TOP_CHROME_TIER,
       topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
+      topToolbar: createDefaultTopToolbarConfig(),
     }
   }
   const obj = raw as Record<string, unknown>
+  const legacyTarouToolbar =
+    typeof obj.tarouToolbarButtonEnabled === 'boolean'
+      ? obj.tarouToolbarButtonEnabled
+      : DEFAULT_APP_SETTINGS.tarouToolbarButtonEnabled
+  const legacyUserscriptsToolbar =
+    typeof obj.userscriptsToolbarButtonEnabled === 'boolean'
+      ? obj.userscriptsToolbarButtonEnabled
+      : DEFAULT_APP_SETTINGS.userscriptsToolbarButtonEnabled
+  const legacyCustomExtToolbar =
+    typeof obj.customExtensionsToolbarButtonEnabled === 'boolean'
+      ? obj.customExtensionsToolbarButtonEnabled
+      : DEFAULT_APP_SETTINGS.customExtensionsToolbarButtonEnabled
+  const topToolbar = sanitizeTopToolbarConfig(obj.topToolbar, {
+    tarouToolbarButtonEnabled: legacyTarouToolbar,
+    userscriptsToolbarButtonEnabled: legacyUserscriptsToolbar,
+    customExtensionsToolbarButtonEnabled: legacyCustomExtToolbar,
+  })
+  const syncedLegacyFlags = extractLegacyToolbarFlags(topToolbar)
   return {
     onboardingCompleted:
       typeof obj.onboardingCompleted === 'boolean'
@@ -221,18 +250,9 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
     homePage: sanitizeHomePage(obj.homePage),
     companionStartPage: sanitizeCompanionStartPage(obj.companionStartPage),
-    tarouToolbarButtonEnabled:
-      typeof obj.tarouToolbarButtonEnabled === 'boolean'
-        ? obj.tarouToolbarButtonEnabled
-        : DEFAULT_APP_SETTINGS.tarouToolbarButtonEnabled,
-    userscriptsToolbarButtonEnabled:
-      typeof obj.userscriptsToolbarButtonEnabled === 'boolean'
-        ? obj.userscriptsToolbarButtonEnabled
-        : DEFAULT_APP_SETTINGS.userscriptsToolbarButtonEnabled,
-    customExtensionsToolbarButtonEnabled:
-      typeof obj.customExtensionsToolbarButtonEnabled === 'boolean'
-        ? obj.customExtensionsToolbarButtonEnabled
-        : DEFAULT_APP_SETTINGS.customExtensionsToolbarButtonEnabled,
+    tarouToolbarButtonEnabled: syncedLegacyFlags.tarouToolbarButtonEnabled,
+    userscriptsToolbarButtonEnabled: syncedLegacyFlags.userscriptsToolbarButtonEnabled,
+    customExtensionsToolbarButtonEnabled: syncedLegacyFlags.customExtensionsToolbarButtonEnabled,
     overlayPersistentWhenUnfocused:
       typeof obj.overlayPersistentWhenUnfocused === 'boolean'
         ? obj.overlayPersistentWhenUnfocused
@@ -276,6 +296,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     addressBarQuickSites: sanitizeAddressBarQuickSites(obj.addressBarQuickSites),
     topChromeTier: sanitizeTopChromeTier(obj.topChromeTier),
     topChromeOrder: sanitizeTopChromeOrder(obj.topChromeOrder),
+    topToolbar,
   }
 }
 
@@ -346,6 +367,7 @@ export class AppSettingsManager {
       addressBarQuickSites: [],
       topChromeTier: DEFAULT_TOP_CHROME_TIER,
       topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
+      topToolbar: createDefaultTopToolbarConfig(),
     }
     if (migrated.onboardingCompleted) {
       this.persist(migrated)
@@ -390,6 +412,7 @@ export class AppSettingsManager {
       addressBarQuickSites: target.addressBarQuickSites.map((item) => ({ ...item })),
       topChromeTier: target.topChromeTier,
       topChromeOrder: target.topChromeOrder,
+      topToolbar: cloneTopToolbarConfig(target.topToolbar),
     }), force ? { force: true } : undefined)
   }
 
@@ -436,6 +459,7 @@ export class AppSettingsManager {
       addressBarQuickSites: this.settings.addressBarQuickSites.map((item) => ({ ...item })),
       topChromeTier: this.settings.topChromeTier,
       topChromeOrder: this.settings.topChromeOrder,
+      topToolbar: cloneTopToolbarConfig(this.settings.topToolbar),
     }
   }
 
@@ -598,12 +622,19 @@ export class AppSettingsManager {
 
   setTarouToolbarButtonEnabled(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
-    if (this.settings.tarouToolbarButtonEnabled === next) {
+    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
+      tarouToolbarButtonEnabled: next,
+    })
+    if (
+      this.settings.tarouToolbarButtonEnabled === next &&
+      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
+    ) {
       return this.getSettings()
     }
     this.settings = {
       ...this.settings,
       tarouToolbarButtonEnabled: next,
+      topToolbar: nextToolbar,
     }
     this.persist()
     this.emitChanged()
@@ -612,12 +643,19 @@ export class AppSettingsManager {
 
   setUserscriptsToolbarButtonEnabled(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
-    if (this.settings.userscriptsToolbarButtonEnabled === next) {
+    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
+      userscriptsToolbarButtonEnabled: next,
+    })
+    if (
+      this.settings.userscriptsToolbarButtonEnabled === next &&
+      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
+    ) {
       return this.getSettings()
     }
     this.settings = {
       ...this.settings,
       userscriptsToolbarButtonEnabled: next,
+      topToolbar: nextToolbar,
     }
     this.persist()
     this.emitChanged()
@@ -626,12 +664,44 @@ export class AppSettingsManager {
 
   setCustomExtensionsToolbarButtonEnabled(enabled: boolean): AppSettings {
     const next = Boolean(enabled)
-    if (this.settings.customExtensionsToolbarButtonEnabled === next) {
+    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
+      customExtensionsToolbarButtonEnabled: next,
+    })
+    if (
+      this.settings.customExtensionsToolbarButtonEnabled === next &&
+      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
+    ) {
       return this.getSettings()
     }
     this.settings = {
       ...this.settings,
       customExtensionsToolbarButtonEnabled: next,
+      topToolbar: nextToolbar,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setTopToolbar(config: TopToolbarConfig): AppSettings {
+    const nextToolbar = sanitizeTopToolbarConfig(config)
+    const syncedFlags = extractLegacyToolbarFlags(nextToolbar)
+    if (
+      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar) &&
+      this.settings.tarouToolbarButtonEnabled === syncedFlags.tarouToolbarButtonEnabled &&
+      this.settings.userscriptsToolbarButtonEnabled ===
+        syncedFlags.userscriptsToolbarButtonEnabled &&
+      this.settings.customExtensionsToolbarButtonEnabled ===
+        syncedFlags.customExtensionsToolbarButtonEnabled
+    ) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      topToolbar: nextToolbar,
+      tarouToolbarButtonEnabled: syncedFlags.tarouToolbarButtonEnabled,
+      userscriptsToolbarButtonEnabled: syncedFlags.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled: syncedFlags.customExtensionsToolbarButtonEnabled,
     }
     this.persist()
     this.emitChanged()
@@ -1015,6 +1085,7 @@ export class AppSettingsManager {
     addressBarQuickSites?: QuickSiteItem[]
     topChromeTier?: TopChromeTier
     topChromeOrder?: TopChromeOrder
+    topToolbar?: TopToolbarConfig
     companionStartPage?: CompanionStartPageConfig
     homePage?: HomePageConfig
   }): AppSettings {
@@ -1022,6 +1093,24 @@ export class AppSettingsManager {
       typeof input.onboardingCompleted === 'boolean'
         ? input.onboardingCompleted
         : this.settings.onboardingCompleted
+    const nextTopToolbar =
+      input.topToolbar !== undefined
+        ? sanitizeTopToolbarConfig(input.topToolbar)
+        : applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
+            tarouToolbarButtonEnabled:
+              typeof input.tarouToolbarButtonEnabled === 'boolean'
+                ? input.tarouToolbarButtonEnabled
+                : undefined,
+            userscriptsToolbarButtonEnabled:
+              typeof input.userscriptsToolbarButtonEnabled === 'boolean'
+                ? input.userscriptsToolbarButtonEnabled
+                : undefined,
+            customExtensionsToolbarButtonEnabled:
+              typeof input.customExtensionsToolbarButtonEnabled === 'boolean'
+                ? input.customExtensionsToolbarButtonEnabled
+                : undefined,
+          })
+    const syncedLegacyFlags = extractLegacyToolbarFlags(nextTopToolbar)
     this.settings = {
       ...this.settings,
       onboardingCompleted: nextOnboarding,
@@ -1041,18 +1130,9 @@ export class AppSettingsManager {
         typeof input.autoCheckUpdates === 'boolean'
           ? input.autoCheckUpdates
           : this.settings.autoCheckUpdates,
-      tarouToolbarButtonEnabled:
-        typeof input.tarouToolbarButtonEnabled === 'boolean'
-          ? input.tarouToolbarButtonEnabled
-          : this.settings.tarouToolbarButtonEnabled,
-      userscriptsToolbarButtonEnabled:
-        typeof input.userscriptsToolbarButtonEnabled === 'boolean'
-          ? input.userscriptsToolbarButtonEnabled
-          : this.settings.userscriptsToolbarButtonEnabled,
-      customExtensionsToolbarButtonEnabled:
-        typeof input.customExtensionsToolbarButtonEnabled === 'boolean'
-          ? input.customExtensionsToolbarButtonEnabled
-          : this.settings.customExtensionsToolbarButtonEnabled,
+      tarouToolbarButtonEnabled: syncedLegacyFlags.tarouToolbarButtonEnabled,
+      userscriptsToolbarButtonEnabled: syncedLegacyFlags.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled: syncedLegacyFlags.customExtensionsToolbarButtonEnabled,
       overlayPersistentWhenUnfocused:
         typeof input.overlayPersistentWhenUnfocused === 'boolean'
           ? input.overlayPersistentWhenUnfocused
@@ -1134,6 +1214,7 @@ export class AppSettingsManager {
         input.topChromeOrder !== undefined
           ? sanitizeTopChromeOrder(input.topChromeOrder)
           : this.settings.topChromeOrder,
+      topToolbar: nextTopToolbar,
       companionStartPage:
         input.companionStartPage !== undefined
           ? sanitizeCompanionStartPage(input.companionStartPage)
@@ -1173,6 +1254,7 @@ export class AppSettingsManager {
       addressBarQuickSites: [],
       topChromeTier: DEFAULT_TOP_CHROME_TIER,
       topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
+      topToolbar: createDefaultTopToolbarConfig(),
     }
     return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, true)
   }

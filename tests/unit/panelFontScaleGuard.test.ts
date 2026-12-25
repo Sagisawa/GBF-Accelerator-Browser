@@ -16,6 +16,7 @@ const NON_PANEL_CHROME_VUE_FILES = new Set<string>([
   'src/renderer/components/ui/DownloadPill.vue',
   'src/renderer/components/ui/ToolbarAddressBar.vue',
   'src/renderer/components/ui/ToolbarFloatingBallStrip.vue',
+  'src/renderer/components/ui/ToolbarItemButton.vue',
   'src/renderer/components/ui/TopBookmarkStrip.vue',
   'src/renderer/components/ui/WindowCaptionButtons.vue',
   'src/renderer/views/TopAddressBar.vue',

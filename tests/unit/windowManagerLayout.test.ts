@@ -8370,4 +8370,55 @@ describe('Non-game viewport metrics guard', () => {
       },
     )
   })
+
+  it('exposes effective mainToolbarPreviewWidth in LayoutState (pre-expand width when inline panel temporarily expands, and live width on resized)', () => {
+    const dir = makeTempDir('toolbar-preview-width-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    wm.setToolPanelAttachmentMode('inline')
+    try {
+      const { mainWindow } = wm.createWindows()
+      const win = mainWindow as unknown as {
+        bounds: { x: number; y: number; width: number; height: number }
+        setBounds: (b: { x: number; y: number; width: number; height: number }) => void
+        emit: (e: string, ...args: unknown[]) => void
+      }
+
+      // Start collapsed at a custom zoomed width (432px)
+      wm.applyLayoutPreferences({ rightCollapsed: true, rightWidth: 420 })
+      wm.updateGameMetrics({
+        hasGameColumn: true,
+        hasMobageBar: true,
+        leftOffsetPx: 64,
+        gameWidthPx: 432,
+        hasSubmenu: false,
+        submenuOpen: false,
+        submenuWidthPx: 0,
+        hasModalOverlay: false,
+        zoom: 1,
+        scrollX: 0,
+      })
+      win.setBounds({ x: 100, y: 100, width: 432, height: 800 })
+      win.emit('resized')
+      expect(wm.getLayoutState().mainToolbarPreviewWidth).toBe(432)
+
+      // Expanding inline panel temporarily widens the main window, yet mainToolbarPreviewWidth
+      // keeps reporting the pre-expand 432px width that will be restored on collapse
+      wm.toggleRightCollapse()
+      expect(wm.getLayoutState().rightCollapsed).toBe(false)
+      expect(win.bounds.width).toBeGreaterThan(700)
+      expect(wm.getLayoutState().mainToolbarPreviewWidth).toBe(432)
+
+      // Switching to detached mode reports the live main window width directly (e.g. a 512px split slot)
+      wm.setToolPanelAttachmentMode('detached')
+      win.setBounds({ x: 0, y: 0, width: 512, height: 800 })
+      win.emit('resized')
+      expect(wm.getLayoutState().mainToolbarPreviewWidth).toBe(512)
+    } finally {
+      wm.dispose()
+    }
+  })
 })

@@ -31,6 +31,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_COMPANION_MENU: 'toolbar:popupCompanionMenu',
   TOOLBAR_POPUP_QUICK_SITES_MENU: 'toolbar:popupQuickSitesMenu',
   TOOLBAR_POPUP_BOOKMARK_MENU: 'toolbar:popupBookmarkMenu',
+  TOOLBAR_POPUP_WINDOW_OPACITY_MENU: 'toolbar:popupWindowOpacityMenu',
   TOOLBAR_OPEN_TAB_OVERFLOW: 'toolbar:openTabOverflow',
   TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE: 'toolbar:setTabOverflowAvailable',
   TAB_OVERFLOW_RENDER: 'tabOverflow:render',
@@ -115,6 +116,7 @@ export const IPC_CHANNELS = {
   APP_SET_ADDRESS_BAR_QUICK_SITES: 'app:setAddressBarQuickSites',
   APP_SET_TOP_CHROME_TIER: 'app:setTopChromeTier',
   APP_SET_TOP_CHROME_ORDER: 'app:setTopChromeOrder',
+  APP_SET_TOP_TOOLBAR: 'app:setTopToolbar',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
   // Quick-site favicons (origin-keyed cache shared by the native menus and the settings list)

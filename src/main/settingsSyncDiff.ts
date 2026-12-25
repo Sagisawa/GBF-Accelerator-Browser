@@ -1,3 +1,7 @@
+import {
+  areCompanionToolbarPrefsEqual,
+  extractCompanionToolbarPrefs,
+} from '@shared/toolbar'
 import type { AppSettings, HomePageConfig, QuickSiteItem } from '@shared/types'
 
 /**
@@ -40,6 +44,8 @@ export interface AppSettingsChangeSet {
   addressBarQuickSites: boolean
   /** Top chrome pull-down expansion tier changed. */
   topChromeLayout: boolean
+  /** Companion-synced toolbar preferences (mute / pin visibility) changed. */
+  companionToolbarPrefs: boolean
 }
 
 function equalHomePage(a: HomePageConfig, b: HomePageConfig): boolean {
@@ -85,6 +91,7 @@ function allChanges(next: AppSettings): AppSettingsChangeSet {
     addressBar: true,
     addressBarQuickSites: true,
     topChromeLayout: true,
+    companionToolbarPrefs: true,
   }
 }
 
@@ -137,6 +144,10 @@ export function diffAppSettingsChanges(
     ),
     topChromeLayout:
       prev.topChromeTier !== next.topChromeTier || prev.topChromeOrder !== next.topChromeOrder,
+    companionToolbarPrefs: !areCompanionToolbarPrefsEqual(
+      extractCompanionToolbarPrefs(prev.topToolbar),
+      extractCompanionToolbarPrefs(next.topToolbar),
+    ),
   }
 }
 

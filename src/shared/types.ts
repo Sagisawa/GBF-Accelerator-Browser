@@ -2,6 +2,12 @@ import type { BookmarkItem } from './bookmarks'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
 import type { FloatingBallState } from './floatingBall'
+import {
+  DEFAULT_TOP_TOOLBAR_CONFIG,
+  type CompanionToolbarPrefs,
+  type ToolbarItemId,
+  type TopToolbarConfig,
+} from './toolbar'
 
 export type AddressBarSearchEngine = 'google' | 'bing' | 'none'
 
@@ -95,7 +101,13 @@ export type ExperimentalSectionId =
   | 'immersive'
   | 'companion'
   | 'quickSites'
+  | 'topToolbar'
   | 'update'
+
+export interface ToolbarMoreMenuOptions {
+  overflowIds?: ToolbarItemId[]
+  floatingBallsOverflowed?: boolean
+}
 
 export interface TopToastActionPayload {
   id: string
@@ -588,6 +600,12 @@ export interface LayoutState {
   topChromeOrder?: TopChromeOrder
   scrollXAnomaly?: boolean
   gameHoleWidth?: number | null
+  /**
+   * Effective main-window content width (DIP px) for TopToolbar live preview.
+   * Reflects the pre-expand width when an inline tool panel temporarily expanded the window,
+   * otherwise the current main-window content width (covering zoom, sidebars, and snap slots).
+   */
+  mainToolbarPreviewWidth?: number
   isDragging?: boolean
   gameEntry: GameEntryId
   profileId: string
@@ -799,6 +817,8 @@ export interface AppSettings {
   topChromeTier: TopChromeTier
   /** Order of the two expandable top chrome rows beneath the compact titlebar. */
   topChromeOrder: TopChromeOrder
+  /** Customizable main top toolbar layout (left/right zone ordering and item visibility modes). */
+  topToolbar: TopToolbarConfig
 }
 
 export const DEFAULT_BOSS_KEY_CONFIG: BossKeyConfig = {
@@ -847,6 +867,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   addressBarQuickSites: [],
   topChromeTier: DEFAULT_TOP_CHROME_TIER,
   topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
+  topToolbar: DEFAULT_TOP_TOOLBAR_CONFIG,
 }
 
 export type UpdatePhase =
@@ -1079,6 +1100,7 @@ export interface CompanionTitlebarState {
   bookmarkTopBarOrder?: string[]
   bookmarkFavicons?: QuickSiteFaviconMap
   floatingBallState?: FloatingBallState
+  toolbarPrefs?: CompanionToolbarPrefs
 }
 
 export interface CompanionTitlebarMaxButtonState {

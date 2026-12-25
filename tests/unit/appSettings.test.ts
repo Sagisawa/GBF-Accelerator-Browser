@@ -18,6 +18,7 @@ import {
   sanitizeBossKeyConfig,
   type GlobalShortcutAdapter,
 } from '../../src/main/appSettingsManager'
+import { DEFAULT_TOP_TOOLBAR_CONFIG } from '@shared/toolbar'
 import {
   clampPanelFontScale,
   DEFAULT_APP_SETTINGS,
@@ -226,6 +227,7 @@ describe('AppSettingsManager', () => {
       addressBarQuickSites: [],
       topChromeTier: 0,
       topChromeOrder: 'address-first',
+      topToolbar: DEFAULT_TOP_TOOLBAR_CONFIG,
     })
 
     expect(
@@ -283,6 +285,7 @@ describe('AppSettingsManager', () => {
       addressBarQuickSites: [],
       topChromeTier: 0,
       topChromeOrder: 'address-first',
+      topToolbar: DEFAULT_TOP_TOOLBAR_CONFIG,
     })
   })
 

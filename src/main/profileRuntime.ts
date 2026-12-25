@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
+import { extractCompanionToolbarPrefs } from '@shared/toolbar'
 import {
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
@@ -354,6 +355,8 @@ export class ProfileRuntime {
       getDefaultGreeFocusEmulation: () => this.windowManager.getLayoutState().greeFocusEmulation,
       getDefaultTopChromeTier: () => this.appSettingsManager.getSettings().topChromeTier,
       getDefaultTopChromeOrder: () => this.appSettingsManager.getSettings().topChromeOrder,
+      getCompanionToolbarPrefs: () =>
+        extractCompanionToolbarPrefs(this.appSettingsManager.getSettings().topToolbar),
       getCompanionStartPage: () => this.appSettingsManager.getSettings().companionStartPage,
       getAddressBarVisible: () => this.appSettingsManager.getSettings().addressBarVisible,
       getAddressBarSearchEngine: () =>

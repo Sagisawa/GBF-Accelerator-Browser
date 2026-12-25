@@ -38,6 +38,7 @@ import type {
   TarouMenuActionId,
   TarouViewTarget,
   ToolPanelAttachmentMode,
+  ToolbarMoreMenuOptions,
   TopChromeMotionPayload,
   TopChromeOrder,
   TopChromeTier,
@@ -45,6 +46,7 @@ import type {
   UpdateStatusState,
   WindowDockSide,
 } from '@shared/types'
+import type { TopToolbarConfig } from '@shared/toolbar'
 import type { GestureConfig } from '@shared/gestures'
 import type {
   BookmarkConfig,
@@ -158,6 +160,7 @@ export interface GbfShellApi {
   setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings>
   setTopChromeTier(tier: TopChromeTier): Promise<AppSettings>
   setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings>
+  setTopToolbar(config: TopToolbarConfig): Promise<AppSettings>
   updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
   setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
   setDebugMode(enabled: boolean): Promise<AppSettings>
@@ -218,12 +221,13 @@ export interface GbfShellApi {
   toggleMute(): Promise<LayoutState>
   toggleDevTools(): Promise<LayoutState>
   copyCurrentUrl(): Promise<string>
-  popupToolbarMoreMenu(anchorX?: number): Promise<void>
+  popupToolbarMoreMenu(anchorX?: number, options?: ToolbarMoreMenuOptions): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
   popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
   popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
   popupToolbarCompanionMenu(anchorX?: number): Promise<void>
-  popupQuickSitesMenu(anchorX?: number): Promise<void>
+  popupQuickSitesMenu(anchorX?: number, anchorY?: number): Promise<void>
+  popupToolbarWindowOpacityMenu(anchorX?: number): Promise<void>
   popupTopBookmarkMenu(payload?: {
     mode?: 'all' | 'folder' | 'context'
     anchorX?: number
@@ -447,6 +451,7 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER, tier),
   setTopChromeOrder: (order) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER, order),
+  setTopToolbar: (config) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_TOOLBAR, config),
   updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   setAutoCheckUpdates: (enabled) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
@@ -524,8 +529,8 @@ const api: GbfShellApi = {
   toggleMute: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_MUTE),
   toggleDevTools: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS),
   copyCurrentUrl: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_COPY_CURRENT_URL),
-  popupToolbarMoreMenu: (anchorX) =>
-    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX),
+  popupToolbarMoreMenu: (anchorX, options) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX, options),
   popupToolbarProfileMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
   popupToolbarUserscriptsMenu: (anchorX) =>
@@ -534,8 +539,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU, anchorX),
   popupToolbarCompanionMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU, anchorX),
-  popupQuickSitesMenu: (anchorX) =>
-    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, anchorX),
+  popupQuickSitesMenu: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, anchorX, anchorY),
+  popupToolbarWindowOpacityMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_WINDOW_OPACITY_MENU, anchorX),
   popupTopBookmarkMenu: (payload) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU, payload),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),

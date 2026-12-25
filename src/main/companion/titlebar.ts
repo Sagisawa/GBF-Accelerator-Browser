@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron'
 import type { BookmarkItem } from '@shared/bookmarks'
 import type { FloatingBallState } from '@shared/floatingBall'
+import type { CompanionToolbarPrefs } from '@shared/toolbar'
 import type {
   AddressBarSearchEngine,
   AppLanguage,
@@ -46,6 +47,7 @@ export interface CompanionTitlebarStateInput {
   bookmarkTopBarOrder?: string[]
   bookmarkFavicons?: QuickSiteFaviconMap
   floatingBallState?: FloatingBallState
+  toolbarPrefs?: CompanionToolbarPrefs
 }
 
 /** Pure projection of live companion-window state into the titlebar renderer payload. */
@@ -94,6 +96,7 @@ export function buildCompanionTitlebarState(
     ...(input.floatingBallState !== undefined
       ? { floatingBallState: input.floatingBallState }
       : {}),
+    ...(input.toolbarPrefs !== undefined ? { toolbarPrefs: input.toolbarPrefs } : {}),
   }
 }
 

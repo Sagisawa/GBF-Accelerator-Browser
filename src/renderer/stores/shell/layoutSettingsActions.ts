@@ -1,5 +1,6 @@
 import type { Ref } from 'vue'
 import type { GestureConfig } from '@shared/gestures'
+import type { TopToolbarConfig } from '@shared/toolbar'
 import type {
   ClearAllDataInput,
   ClearAllDataResult,
@@ -29,6 +30,7 @@ import type {
   QuickSiteItem,
   SetProfileDockModeInput,
   ToolPanelAttachmentMode,
+  ToolbarMoreMenuOptions,
   TopChromeOrder,
   TopChromeTier,
   TrackpadSwipeBackDirection,
@@ -236,8 +238,26 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     await window.gbfShell?.popupToolbarProfileMenu?.(anchorX)
   }
 
-  async function popupToolbarMoreMenu(anchorX?: number): Promise<void> {
+  async function popupToolbarMoreMenu(
+    anchorX?: number,
+    options?: ToolbarMoreMenuOptions,
+  ): Promise<void> {
+    if (options && (options.overflowIds?.length || options.floatingBallsOverflowed)) {
+      await window.gbfShell?.popupToolbarMoreMenu?.(anchorX, {
+        ...(options.overflowIds?.length ? { overflowIds: [...options.overflowIds] } : {}),
+        ...(options.floatingBallsOverflowed ? { floatingBallsOverflowed: true } : {}),
+      })
+      return
+    }
     await window.gbfShell?.popupToolbarMoreMenu?.(anchorX)
+  }
+
+  async function popupToolbarWindowOpacityMenu(anchorX?: number): Promise<void> {
+    await window.gbfShell?.popupToolbarWindowOpacityMenu?.(anchorX)
+  }
+
+  async function copyCurrentUrl(): Promise<string> {
+    return (await window.gbfShell?.copyCurrentUrl?.()) ?? ''
   }
 
   async function popupToolbarUserscriptsMenu(anchorX?: number): Promise<void> {
@@ -510,7 +530,11 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     return next
   }
 
-  async function popupQuickSitesMenu(anchorX?: number): Promise<void> {
+  async function popupQuickSitesMenu(anchorX?: number, anchorY?: number): Promise<void> {
+    if (anchorY !== undefined) {
+      await window.gbfShell.popupQuickSitesMenu?.(anchorX, anchorY)
+      return
+    }
     await window.gbfShell.popupQuickSitesMenu?.(anchorX)
   }
 
@@ -522,6 +546,20 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
 
   async function setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings> {
     const next = await window.gbfShell.setTopChromeOrder(order)
+    appSettings.value = next
+    return next
+  }
+
+  async function setTopToolbar(config: TopToolbarConfig): Promise<AppSettings> {
+    const plainConfig: TopToolbarConfig = {
+      version: 1,
+      items: config.items.map((item) => ({
+        id: item.id,
+        zone: item.zone,
+        visibility: item.visibility,
+      })),
+    }
+    const next = await window.gbfShell.setTopToolbar(plainConfig)
     appSettings.value = next
     return next
   }
@@ -824,6 +862,8 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     popupToolbarCompanionMenu,
     popupToolbarProfileMenu,
     popupToolbarMoreMenu,
+    popupToolbarWindowOpacityMenu,
+    copyCurrentUrl,
     popupToolbarUserscriptsMenu,
     popupToolbarCustomExtensionsMenu,
     popupDownloadsMenu,
@@ -863,6 +903,7 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     popupQuickSitesMenu,
     setTopChromeTier,
     setTopChromeOrder,
+    setTopToolbar,
     setToolPanelAttachment,
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,

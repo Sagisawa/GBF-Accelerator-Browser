@@ -348,6 +348,8 @@ export class WindowManager {
   private inlineToolPanelHoverActive = false
   private lastMacTrafficLightsVisible: boolean | null = null
   private lastEffectiveRightWidth = 0
+  private lastEmittedToolbarPreviewWidth: number | undefined = undefined
+  private toolbarPreviewWidthSyncTimer: NodeJS.Timeout | null = null
 
   /** @internal Exposed for unit tests verifying poll-timer fallback behavior. */
   get immersiveHoverTimer(): NodeJS.Timeout | null {
@@ -429,6 +431,7 @@ export class WindowManager {
     },
     onNativeSizeMoveEnd: () => {
       this.immersiveHoverCtrl.evaluateIfEventDriven()
+      this.emitToolbarPreviewWidthIfChanged()
     },
     saveLayout: () => this.savePersistedLayout(),
     updateViewBounds: () => this.updateViewBounds(),
@@ -1553,6 +1556,11 @@ export class WindowManager {
     this.openBookmarkManager('top-bar')
   }
 
+  openTopToolbarSettings(): void {
+    this.emitToolbarPreviewWidthIfChanged()
+    this.openExperimentalSection('topToolbar')
+  }
+
   openExperimentalSection(section: ExperimentalSectionId): void {
     this.setActiveTab('experimental')
     this.focusToolPanelWindow()
@@ -1754,6 +1762,7 @@ export class WindowManager {
   }
 
   getLayoutState(): LayoutState {
+    const mainToolbarPreviewWidth = this.boundsCtrl.getEffectiveToolbarPreviewWidth(this.mainWindow)
     return {
       rightWidth: this.rightWidth,
       activeTab: this.activeTab,
@@ -1777,6 +1786,7 @@ export class WindowManager {
       topChromeOrder: this.topChromeOrder,
       scrollXAnomaly: this.isScrollXAnomaly(),
       gameHoleWidth: this.getGameHoleWidth(),
+      ...(mainToolbarPreviewWidth !== undefined ? { mainToolbarPreviewWidth } : {}),
       isDragging: this.isDragging,
       gameEntry: this.gameEntry,
       profileId: this.profile.id,
@@ -1885,6 +1895,7 @@ export class WindowManager {
 
   private emitLayoutState(): void {
     const state = this.getLayoutState()
+    this.lastEmittedToolbarPreviewWidth = state.mainToolbarPreviewWidth
     const shellWc = this.getShellWebContents()
     if (shellWc) {
       shellWc.send(IPC_CHANNELS.GAME_STATE_CHANGED, state)
@@ -2204,7 +2215,41 @@ export class WindowManager {
     }
   }
 
+  private emitToolbarPreviewWidthIfChanged(): void {
+    if (this.toolbarPreviewWidthSyncTimer) {
+      clearTimeout(this.toolbarPreviewWidthSyncTimer)
+      this.toolbarPreviewWidthSyncTimer = null
+    }
+    if (
+      this.isClosing ||
+      this.isDisposed ||
+      this.isDragging ||
+      this.boundsCtrl.isNativeSizeMoveInProgress()
+    ) {
+      return
+    }
+    const nextWidth = this.boundsCtrl.getEffectiveToolbarPreviewWidth(this.mainWindow)
+    if (nextWidth === undefined || nextWidth === this.lastEmittedToolbarPreviewWidth) return
+    this.emitLayoutState()
+  }
+
+  private scheduleToolbarPreviewWidthSync(): void {
+    if (this.isClosing || this.isDisposed) return
+    if (this.toolbarPreviewWidthSyncTimer) {
+      clearTimeout(this.toolbarPreviewWidthSyncTimer)
+    }
+    this.toolbarPreviewWidthSyncTimer = setTimeout(() => {
+      this.toolbarPreviewWidthSyncTimer = null
+      this.emitToolbarPreviewWidthIfChanged()
+    }, 250)
+    this.toolbarPreviewWidthSyncTimer.unref?.()
+  }
+
   private clearPendingLifecycleTasks(): void {
+    if (this.toolbarPreviewWidthSyncTimer) {
+      clearTimeout(this.toolbarPreviewWidthSyncTimer)
+      this.toolbarPreviewWidthSyncTimer = null
+    }
     this.immersiveHoverCtrl.stop()
     this.clearMainWindowTitleSyncTimer()
     this.boundsCtrl.clearPendingLifecycleTasks()
@@ -2259,6 +2304,7 @@ export class WindowManager {
     this.primarySidePanelUrl = null
     this.sidePanelSession = null
     this.draggingPreviewRightWidth = null
+    this.lastEmittedToolbarPreviewWidth = undefined
     this.gameViewCtrl.resetMacClipper(this.mainWindow)
     this.minimizeKeepAlive.dispose()
     this.gameViewCtrl.dispose()
@@ -2486,6 +2532,10 @@ export class WindowManager {
 
     mainWindow.on('resize', () => {
       this.stopTopChromeMotion()
+      this.scheduleToolbarPreviewWidthSync()
+    })
+    mainWindow.on('resized', () => {
+      this.emitToolbarPreviewWidthIfChanged()
     })
     this.boundsCtrl.attachToWindow(mainWindow, this.boundsHost)
     this.attachDisplayMetricsListeners()

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_TOP_TOOLBAR_CONFIG, setToolbarItemConfig } from '@shared/toolbar'
 import { DEFAULT_APP_SETTINGS, type AppSettings } from '@shared/types'
 import {
   diffAppSettingsChanges,
@@ -33,6 +34,7 @@ describe('diffAppSettingsChanges', () => {
       [
         'addressBar',
         'addressBarQuickSites',
+        'companionToolbarPrefs',
         'extensionDesktopNotification',
         'gameEntry',
         'homePage',
@@ -315,5 +317,29 @@ describe('diffAppSettingsChanges', () => {
         ),
       ),
     ).toEqual(['windowOpacity'])
+  })
+
+  it('flags companionToolbarPrefs only when mute or alwaysOnTop visibility changes in topToolbar', () => {
+    const prev = makeSettings({ topToolbar: DEFAULT_TOP_TOOLBAR_CONFIG })
+
+    const mutePinned = diffAppSettingsChanges(
+      prev,
+      makeSettings({
+        topToolbar: setToolbarItemConfig(DEFAULT_TOP_TOOLBAR_CONFIG, 'mute', {
+          visibility: 'always',
+        }),
+      }),
+    )
+    expect(changedGroups(mutePinned)).toEqual(['companionToolbarPrefs'])
+
+    const homeHidden = diffAppSettingsChanges(
+      prev,
+      makeSettings({
+        topToolbar: setToolbarItemConfig(DEFAULT_TOP_TOOLBAR_CONFIG, 'home', {
+          visibility: 'hidden',
+        }),
+      }),
+    )
+    expect(changedGroups(homeHidden)).toEqual([])
   })
 })

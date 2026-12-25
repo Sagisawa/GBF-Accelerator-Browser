@@ -240,6 +240,50 @@ export class WindowBoundsController {
     this.inlineExpandRestoreSnapshot = null
   }
 
+  isNativeSizeMoveInProgress(): boolean {
+    return this.isNativeSizeMoveActive
+  }
+
+  /**
+   * Returns the effective main-window content width (DIP px) for TopToolbar live previewing:
+   * - If an inline tool panel temporarily expanded the window and the snapshot still matches
+   *   the current bounds, returns the pre-expand content width that will be restored on collapse
+   *   (preserving zoom, Mobage bar, #submenu, and narrow snap slots).
+   * - Otherwise (detached panel, wide snap/maximized where inline expand did not grow the window,
+   *   or permanently expanded inline panel), returns `mainWindow.getContentSize()[0]`.
+   */
+  getEffectiveToolbarPreviewWidth(mainWindow: BaseWindow | null): number | undefined {
+    if (!mainWindow || mainWindow.isDestroyed()) return undefined
+    if (typeof mainWindow.getContentSize !== 'function') return undefined
+    const contentW = Math.round(mainWindow.getContentSize()[0] ?? 0)
+    if (!Number.isFinite(contentW) || contentW <= 0) return undefined
+
+    const snapshot = this.inlineExpandRestoreSnapshot
+    if (
+      snapshot &&
+      !mainWindow.isMaximized?.() &&
+      !mainWindow.isFullScreen?.() &&
+      !mainWindow.isMinimized?.() &&
+      typeof mainWindow.getBounds === 'function'
+    ) {
+      const currentBounds = mainWindow.getBounds()
+      if (
+        !WindowBoundsController.boundsDiffer(
+          currentBounds,
+          snapshot.expandedBounds,
+          INLINE_RESTORE_DRIFT_TOLERANCE_PX,
+        )
+      ) {
+        const frameExtraW = Math.max(0, currentBounds.width - contentW)
+        const preExpandContentW = Math.round(snapshot.preExpandBounds.width - frameExtraW)
+        if (Number.isFinite(preExpandContentW) && preExpandContentW > 0) {
+          return preExpandContentW
+        }
+      }
+    }
+    return contentW
+  }
+
   resetForNewWindow(): void {
     this.lastAppliedMinimumSize = null
     this.lastAppliedDirectResizeMinContentWidth = null

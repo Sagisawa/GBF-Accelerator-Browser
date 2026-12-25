@@ -1,4 +1,5 @@
 import type { BaseWindow, BrowserWindow, NativeImage, Rectangle, View, WebContentsView } from 'electron'
+import type { CompanionToolbarPrefs } from '@shared/toolbar'
 import type {
   AppLanguage,
   AppTheme,
@@ -72,6 +73,7 @@ export interface CompanionWindowManagerOptions {
   getDefaultGreeFocusEmulation?: () => boolean
   getDefaultTopChromeTier?: () => TopChromeTier
   getDefaultTopChromeOrder?: () => TopChromeOrder
+  getCompanionToolbarPrefs?: () => CompanionToolbarPrefs
   getCompanionStartPage?: () => CompanionStartPageConfig
   getAddressBarVisible?: () => boolean
   getAddressBarSearchEngine?: () => AddressBarSearchEngine

@@ -2,34 +2,40 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
-  ArrowLeft,
-  ChevronDown,
-  Columns2,
   Download,
   Ellipsis,
-  FileCode2,
   Globe,
-  Home,
-  Pin,
-  Puzzle,
-  RefreshCw,
-  VolumeX,
 } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
-import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
+import {
+  getAddressBarShortcutLabel,
+  getAlwaysOnTopShortcutLabel,
+  getImmersiveModeShortcutLabel,
+} from '@shared/platform'
+import {
+  getToolbarItemVisibility,
+  sanitizeTopToolbarConfig,
+} from '@shared/toolbar'
 import {
   DEFAULT_PROFILE_NAME,
   getGameEntryUrl,
   isMobileGameEntry,
   isTopChromeAddressRowVisible,
+  sanitizeTopChromeTier,
 } from '@shared/types'
 import { useI18n } from '../i18n'
+import { getNextCycledTopChromeTier } from '../lib/topChromeDrag'
+import {
+  computeTopToolbarLayout,
+  estimateToolbarInnerWidth,
+  resolveActiveToolbarItems,
+} from '../lib/toolbarLayout'
 import { useShellStore } from '../stores/shellStore'
 import DownloadPill from '../components/ui/DownloadPill.vue'
 import ExtensionIcon from '../components/ui/ExtensionIcon.vue'
-import TarouDogIcon from '../components/ui/TarouDogIcon.vue'
 import ToolbarAddressBar from '../components/ui/ToolbarAddressBar.vue'
 import ToolbarFloatingBallStrip from '../components/ui/ToolbarFloatingBallStrip.vue'
+import ToolbarItemButton from '../components/ui/ToolbarItemButton.vue'
 import WindowCaptionButtons from '../components/ui/WindowCaptionButtons.vue'
 
 const store = useShellStore()
@@ -74,6 +80,25 @@ const displayProfileName = computed(() => {
   return raw
 })
 
+const innerToolbarRef = ref<HTMLElement | null>(null)
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1024)
+const measuredInnerWidth = ref(0)
+let innerResizeObserver: ResizeObserver | null = null
+
+const effectiveInnerWidth = computed(() => {
+  if (measuredInnerWidth.value > 0) return measuredInnerWidth.value
+  return estimateToolbarInnerWidth(viewportWidth.value, {
+    isMac: isMac.value,
+    isMacWindowed: isMacWindowed.value,
+  })
+})
+
+function onWindowResize(): void {
+  if (typeof window !== 'undefined') {
+    viewportWidth.value = window.innerWidth
+  }
+}
+
 function goBack(): void {
   store.goBackGame()
 }
@@ -102,6 +127,44 @@ function toggleAlwaysOnTop(): void {
 
 function toggleMute(): void {
   void store.toggleMute()
+}
+
+function toggleImmersiveMode(): void {
+  void store.toggleImmersiveMode()
+}
+
+function toggleDevTools(): void {
+  void store.toggleDevTools()
+}
+
+function cycleTopChromeTier(): void {
+  const current = sanitizeTopChromeTier(store.layout.topChromeTier ?? store.appSettings.topChromeTier)
+  const next = getNextCycledTopChromeTier(current)
+  void store.setTopChromeTier(next)
+}
+
+const copiedUrlRecently = ref(false)
+let copiedUrlTimer: number | null = null
+
+async function handleCopyCurrentUrl(): Promise<void> {
+  const copied = await store.copyCurrentUrl()
+  if (!copied) return
+  copiedUrlRecently.value = true
+  if (typeof window !== 'undefined') {
+    if (copiedUrlTimer !== null) {
+      window.clearTimeout(copiedUrlTimer)
+    }
+    copiedUrlTimer = window.setTimeout(() => {
+      copiedUrlRecently.value = false
+      copiedUrlTimer = null
+    }, 1200)
+  }
+}
+
+function openWindowOpacityMenu(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void store.popupToolbarWindowOpacityMenu(anchorX)
 }
 
 function toggleRightCollapse(): void {
@@ -134,6 +197,9 @@ const addressBarShortcutLabel = computed(() =>
 const alwaysOnTopShortcutLabel = computed(() =>
   getAlwaysOnTopShortcutLabel(store.appMeta.platform),
 )
+const immersiveShortcutLabel = computed(() =>
+  getImmersiveModeShortcutLabel(store.appMeta.platform),
+)
 
 function openAddressBar(options?: { forceOverlay?: boolean }): void {
   if (hasDedicatedAddressBarRow.value) {
@@ -143,7 +209,12 @@ function openAddressBar(options?: { forceOverlay?: boolean }): void {
   }
   const narrowWindow =
     typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 620
-  if (!store.appSettings.addressBarVisible || options?.forceOverlay || narrowWindow) {
+  if (
+    !store.appSettings.addressBarVisible ||
+    !toolbarLayout.value.showInlineAddressBar ||
+    options?.forceOverlay ||
+    narrowWindow
+  ) {
     addressBarExpanded.value = true
     void nextTick(() => {
       overlayAddressBarRef.value?.focusAndSelect()
@@ -188,8 +259,10 @@ function handleAddressFocusChange(focused: boolean): void {
 
 function openQuickSitesFromEvent(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
-  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
-  void store.popupQuickSitesMenu(anchorX)
+  const rect = el?.getBoundingClientRect()
+  const anchorX = rect ? Math.round(rect.left) : undefined
+  const anchorY = rect ? Math.round(rect.bottom) : undefined
+  void store.popupQuickSitesMenu(anchorX, anchorY)
 }
 
 function handleOverlayOpenQuickSites(anchorX: number): void {
@@ -199,6 +272,20 @@ function handleOverlayOpenQuickSites(anchorX: number): void {
 }
 
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    viewportWidth.value = window.innerWidth
+    window.addEventListener('resize', onWindowResize)
+  }
+  const el = innerToolbarRef.value
+  if (el) {
+    measuredInnerWidth.value = el.clientWidth
+    if (typeof ResizeObserver !== 'undefined') {
+      innerResizeObserver = new ResizeObserver(() => {
+        measuredInnerWidth.value = el.clientWidth
+      })
+      innerResizeObserver.observe(el)
+    }
+  }
   unsubscribeMaxBtnState = store.subscribeWindowMaxButtonState((state) => {
     nativeMaxBtnHovered.value = Boolean(state?.hovered)
     nativeMaxBtnActive.value = Boolean(state?.active)
@@ -209,6 +296,15 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onWindowResize)
+    if (copiedUrlTimer !== null) {
+      window.clearTimeout(copiedUrlTimer)
+      copiedUrlTimer = null
+    }
+  }
+  innerResizeObserver?.disconnect()
+  innerResizeObserver = null
   unsubscribeMaxBtnState?.()
   unsubscribeMaxBtnState = null
   unsubscribeFocusAddressBar?.()
@@ -231,6 +327,15 @@ function openProfileMenu(event: MouseEvent): void {
 function openMoreMenu(event: MouseEvent): void {
   const el = event.currentTarget as HTMLElement | null
   const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  const overflowIds = toolbarLayout.value.overflowIds
+  const floatingBallsOverflowed = toolbarLayout.value.floatingBallsOverflowed
+  if (overflowIds.length > 0 || floatingBallsOverflowed) {
+    void store.popupToolbarMoreMenu(anchorX, {
+      overflowIds,
+      floatingBallsOverflowed,
+    })
+    return
+  }
   void store.popupToolbarMoreMenu(anchorX)
 }
 
@@ -276,17 +381,125 @@ function handleFloatingBallSave(ballId: string): void {
   store.focusGameView()
 }
 
-// 左侧图标簇的三个可选按钮（太郎 / 用户脚本 / 自定义扩展）的显示条件，与下方 v-if 一一对应。
-const tarouToolbarButtonVisible = computed(
-  () => store.tarouStatus.loaded && store.appSettings.tarouToolbarButtonEnabled,
-)
-const userscriptsToolbarButtonVisible = computed(
-  () => store.userscriptStatus.masterEnabled && store.appSettings.userscriptsToolbarButtonEnabled,
-)
-const customExtensionsToolbarButtonVisible = computed(
+const hasVisibleUpdateBadge = computed(
   () =>
-    store.customExtensionsStatus.masterEnabled &&
-    store.appSettings.customExtensionsToolbarButtonEnabled,
+    store.updateState.phase === 'downloaded' ||
+    ((store.updateState.phase === 'available' || store.updateState.phase === 'downloading') &&
+      !store.updateState.dismissed),
+)
+
+const toolbarFloatingBallCount = computed(() =>
+  store.floatingBallState?.enabled
+    ? (store.floatingBallState.balls ?? []).filter(
+        (ball) => ball.enabled && ball.displayMode === 'toolbar',
+      ).length
+    : 0,
+)
+
+const effectiveTopToolbarConfig = computed(() =>
+  sanitizeTopToolbarConfig(store.appSettings.topToolbar),
+)
+
+const muteVisibility = computed(() =>
+  getToolbarItemVisibility(effectiveTopToolbarConfig.value, 'mute'),
+)
+const alwaysOnTopVisibility = computed(() =>
+  getToolbarItemVisibility(effectiveTopToolbarConfig.value, 'alwaysOnTop'),
+)
+
+const activeToolbarItems = computed(() =>
+  resolveActiveToolbarItems({
+    config: effectiveTopToolbarConfig.value,
+    legacyFlags: {
+      tarouToolbarButtonEnabled: store.appSettings.tarouToolbarButtonEnabled,
+      userscriptsToolbarButtonEnabled: store.appSettings.userscriptsToolbarButtonEnabled,
+      customExtensionsToolbarButtonEnabled: store.appSettings.customExtensionsToolbarButtonEnabled,
+    },
+    tarouLoaded: store.tarouStatus.loaded,
+    userscriptsMasterEnabled: store.userscriptStatus.masterEnabled,
+    customExtensionsMasterEnabled: store.customExtensionsStatus.masterEnabled,
+    isMuted: store.layout.isMuted,
+    alwaysOnTop: store.layout.alwaysOnTop,
+    windowOpacity: store.appSettings.windowOpacity,
+    profileCount: store.profiles.length,
+  }),
+)
+
+const toolbarLayout = computed(() =>
+  computeTopToolbarLayout({
+    innerWidth: effectiveInnerWidth.value,
+    viewportWidth: viewportWidth.value,
+    leftItems: activeToolbarItems.value.leftItems,
+    rightItems: activeToolbarItems.value.rightItems,
+    showPanelButton: activeToolbarItems.value.showPanelButton,
+    floatingBallCount: toolbarFloatingBallCount.value,
+    wantsInlineAddressBar: store.appSettings.addressBarVisible && !hasDedicatedAddressBarRow.value,
+    hasDownloadPill: store.downloads.length > 0,
+    hasUpdateBadge: hasVisibleUpdateBadge.value,
+    hasScrollXAnomaly: Boolean(store.layout.scrollXAnomaly),
+    activeAlertIds: activeToolbarItems.value.activeAlertIds,
+  }),
+)
+
+// Below 360px, hiding the profile color dot is the built-in responsive rule (account switching
+// already lives inside `...`), so exclude it from the grey overflow dot count to keep narrow
+// default toolbars visually clean.
+const badgeOverflowIds = computed(() =>
+  viewportWidth.value < 360
+    ? toolbarLayout.value.overflowIds.filter((id) => id !== 'profile')
+    : toolbarLayout.value.overflowIds,
+)
+
+const overflowCount = computed(
+  () =>
+    badgeOverflowIds.value.length +
+    (toolbarLayout.value.floatingBallsOverflowed ? 1 : 0) +
+    (toolbarLayout.value.addressTriggerOverflowed ? 1 : 0),
+)
+
+const hasOverflowedActiveStatus = computed(() =>
+  toolbarLayout.value.overflowIds.some((id) => activeToolbarItems.value.activeAlertIds.has(id)),
+)
+
+const hasHiddenActiveStatus = computed(
+  () =>
+    (store.layout.alwaysOnTop && alwaysOnTopVisibility.value === 'hidden') ||
+    (store.layout.isMuted && muteVisibility.value === 'hidden'),
+)
+
+const hasNarrowAlwaysOnTopFallbackDot = computed(
+  () =>
+    store.layout.alwaysOnTop &&
+    alwaysOnTopVisibility.value === 'when-active' &&
+    !toolbarLayout.value.overflowIds.includes('alwaysOnTop'),
+)
+
+const showMoreBlueDot = computed(
+  () =>
+    hasDesktopPageBarActive.value ||
+    hasOverflowedActiveStatus.value ||
+    hasHiddenActiveStatus.value ||
+    store.downloads.length > 0 ||
+    hasNarrowAlwaysOnTopFallbackDot.value,
+)
+
+const moreBlueDotClass = computed(() => {
+  if (
+    hasDesktopPageBarActive.value ||
+    hasOverflowedActiveStatus.value ||
+    hasHiddenActiveStatus.value
+  ) {
+    return ''
+  }
+  if (store.downloads.length > 0) return 'min-[381px]:hidden'
+  if (hasNarrowAlwaysOnTopFallbackDot.value) return 'min-[320px]:hidden'
+  return ''
+})
+
+const moreToolsTooltip = computed(() =>
+  overflowCount.value > 0
+    ? t('toolbar.moreToolsOverflowTip', { count: overflowCount.value })
+    : t('toolbar.moreToolsTip'),
 )
 
 const NAV_BTN_SIZE_CLASS =
@@ -310,321 +523,320 @@ const TOOLBAR_BTN_SURFACE_CLASS =
     ]"
   >
     <!-- Inner toolbar content clipped strictly before Windows caption buttons -->
-    <div class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden">
-    <!-- Left: Core Navigation & Companion Window (Dual-Box) -->
-    <nav
-      class="flex items-center gap-0.5 shrink-0"
-      :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
-    >
-      <button
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('toolbar.back')"
-        @click="goBack"
-      >
-        <ArrowLeft class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('toolbar.reload')"
-        @click="reload"
-      >
-        <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('toolbar.home')"
-        @click="goHome"
-      >
-        <Home class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('toolbar.companion')"
-        @click="openCompanionWindow"
-        @contextmenu.prevent="openCompanionMenu"
-      >
-        <Columns2 class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        v-if="tarouToolbarButtonVisible"
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('tabs.openWindowPanel')"
-        :aria-label="t('tabs.openWindowPanel')"
-        @click="store.openTarouView('WindowPanel')"
-      >
-        <TarouDogIcon class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        v-if="userscriptsToolbarButtonVisible"
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-amber transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="userscriptsToolbarTip"
-        :aria-label="t('toolbar.userscriptsMenuLabel')"
-        @click="openUserscriptsMenu"
-      >
-        <FileCode2 class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        v-if="customExtensionsToolbarButtonVisible"
-        type="button"
-        class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-sys-blue transition-all duration-150 cursor-pointer"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="customExtensionsToolbarTip"
-        :aria-label="t('toolbar.customExtensionsMenuLabel')"
-        @click="openCustomExtensionsMenu"
-      >
-        <Puzzle class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <ToolbarFloatingBallStrip
-        :state="store.floatingBallState"
-        :language="store.appSettings.language"
-        :button-size-class="NAV_BTN_SIZE_CLASS"
-        @navigate="handleFloatingBallNavigate"
-        @save="handleFloatingBallSave"
-        @context-menu="store.popupFloatingBallToolbarContextMenu($event.ballId, $event.anchorX)"
-        @overflow-menu="store.popupFloatingBallToolbarOverflowMenu($event.ballIds, $event.anchorX)"
-      />
-    </nav>
-
-    <!-- Center: Optional Address Bar (with draggable gutters) or Clean Draggable Spacer -->
-    <template
-      v-if="
-        store.appSettings.addressBarVisible &&
-        !addressBarExpanded &&
-        !hasDedicatedAddressBarRow
-      "
-    >
-      <div class="flex-1 min-[620px]:hidden min-[680px]:block min-w-0 h-full" />
-      <div class="hidden min-[620px]:flex flex-[2] min-w-0 max-w-[360px] items-center overflow-hidden">
-        <ToolbarAddressBar
-          ref="inlineAddressBarRef"
-          mode="inline"
-          :current-url="store.layout.currentUrl"
-          :game-entry="store.layout.gameEntry"
-          :search-engine="store.appSettings.addressBarSearchEngine"
-          :language="store.appSettings.language"
-          :platform="store.appMeta.platform"
-          allow-open-in-companion
-          show-quick-sites-trigger
-          @navigate="handleAddressNavigate"
-          @open-in-companion="handleAddressOpenInCompanion"
-          @open-quick-sites="store.popupQuickSitesMenu($event)"
-          @cancel="handleAddressCancel"
-          @focus-change="handleAddressFocusChange"
-        />
-      </div>
-      <button
-        type="button"
-        data-testid="toolbar-address-trigger"
-        class="titlebar-no-drag flex min-[620px]:hidden rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
-        :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
-        :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
-        :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
-        @click="openAddressBar({ forceOverlay: true })"
-        @contextmenu.prevent="openQuickSitesFromEvent"
-      >
-        <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-      <div class="flex-1 min-[620px]:hidden min-[680px]:block min-w-0 h-full" />
-    </template>
-    <div v-else class="flex-1 min-w-0 h-full" />
-
-    <!-- Right: Download Pill, Update Badge, Profile Pill, Dynamic Pin, More Tools Menu & Panel Toggle -->
-    <!--
-      窄窗策略：本组可收缩且右对齐，宽度不足时子项只会被 overflow-hidden 裁掉，绝不向左压到左簇上（硬兜底）。
-      <380px 时再主动收起下载胶囊、更新徽标、滚动异常提示与静音指示，保留置顶指示（>=320px）以及「更多」和「面板」入口，
-      避免出现被切掉一半的图标；静音状态仍可在「更多」菜单里看到勾选。
-    -->
     <div
-      class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden"
-      :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+      ref="innerToolbarRef"
+      class="relative flex-1 min-w-0 h-full flex items-center justify-between gap-0 min-[291px]:gap-0.5 min-[420px]:gap-1 overflow-hidden"
     >
-      <DownloadPill mode="toolbar" />
-
-      <button
-        v-if="
-          store.updateState.phase === 'downloaded' ||
-          ((store.updateState.phase === 'available' || store.updateState.phase === 'downloading') &&
-            !store.updateState.dismissed)
-        "
-        type="button"
-        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border max-[380px]:hidden"
-        :class="
-          store.updateState.phase === 'downloaded'
-            ? 'bg-emerald-500/15 text-sys-green border-emerald-500/30 hover:bg-emerald-500/25'
-            : 'bg-sys-blueBg text-sys-blue border-sky-500/30 hover:bg-sky-500/20'
-        "
-        :title="
-          store.updateState.phase === 'downloaded'
-            ? t(
-                store.updateState.installMode === 'download-only'
-                  ? 'toolbar.updateDownloadedOpenTip'
-                  : 'toolbar.updateDownloadedTip',
-                {
-                  version: store.updateState.availableVersion ?? '',
-                },
-              )
-            : t('toolbar.updateAvailableTip', {
-                version: store.updateState.availableVersion ?? '',
-              })
-        "
-        @click="store.openUpdateDialog()"
+      <!-- Left: Customizable Left Cluster + Budgeted Floating Ball Strip -->
+      <nav
+        class="flex items-center gap-0.5 shrink-0"
+        :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
       >
-        <Download class="w-3 h-3 shrink-0" />
-        <span class="hidden min-[520px]:inline whitespace-nowrap">
-          {{
+        <ToolbarItemButton
+          v-for="itemId in toolbarLayout.visibleLeftIds"
+          :key="`left-${itemId}`"
+          :item-id="itemId"
+          :button-size-class="NAV_BTN_SIZE_CLASS"
+          :surface-class="TOOLBAR_BTN_SURFACE_CLASS"
+          :display-profile-name="displayProfileName"
+          :profile-color="store.layout.profileColor"
+          :show-profile-pill-label="toolbarLayout.showProfilePillLabel"
+          :is-muted="store.layout.isMuted"
+          :mute-visibility="muteVisibility"
+          :always-on-top="store.layout.alwaysOnTop"
+          :always-on-top-visibility="alwaysOnTopVisibility"
+          :always-on-top-shortcut-label="alwaysOnTopShortcutLabel"
+          :immersive-mode="Boolean(store.layout.immersiveMode)"
+          :immersive-shortcut-label="immersiveShortcutLabel"
+          :window-opacity="store.appSettings.windowOpacity"
+          :top-chrome-expanded="Boolean(store.layout.topChromeTier && store.layout.topChromeTier > 0)"
+          :is-dev-tools-open="store.layout.isDevToolsOpen"
+          :copied-url-recently="copiedUrlRecently"
+          :userscripts-toolbar-tip="userscriptsToolbarTip"
+          :custom-extensions-toolbar-tip="customExtensionsToolbarTip"
+          @back="goBack"
+          @reload="reload"
+          @home="goHome"
+          @companion="openCompanionWindow"
+          @companion-menu="openCompanionMenu"
+          @primary-extension-panel="store.openTarouView('WindowPanel')"
+          @userscripts-menu="openUserscriptsMenu"
+          @custom-extensions-menu="openCustomExtensionsMenu"
+          @top-chrome-drawer="cycleTopChromeTier"
+          @quick-sites="openQuickSitesFromEvent"
+          @copy-url="handleCopyCurrentUrl"
+          @profile-menu="openProfileMenu"
+          @window-opacity-menu="openWindowOpacityMenu"
+          @toggle-mute="toggleMute"
+          @toggle-always-on-top="toggleAlwaysOnTop"
+          @toggle-immersive="toggleImmersiveMode"
+          @toggle-devtools="toggleDevTools"
+        />
+
+        <ToolbarFloatingBallStrip
+          :state="store.floatingBallState"
+          :language="store.appSettings.language"
+          :button-size-class="NAV_BTN_SIZE_CLASS"
+          :max-slots="toolbarLayout.floatingBallMaxSlots"
+          @navigate="handleFloatingBallNavigate"
+          @save="handleFloatingBallSave"
+          @context-menu="store.popupFloatingBallToolbarContextMenu($event.ballId, $event.anchorX)"
+          @overflow-menu="store.popupFloatingBallToolbarOverflowMenu($event.ballIds, $event.anchorX)"
+        />
+      </nav>
+
+      <!-- Center: Guaranteed Native Draggable Spacer (or Inline Address Bar with Both-Side Drag Gutters) -->
+      <template
+        v-if="
+          store.appSettings.addressBarVisible &&
+          !addressBarExpanded &&
+          !hasDedicatedAddressBarRow &&
+          toolbarLayout.showInlineAddressBar
+        "
+      >
+        <div
+          data-testid="toolbar-drag-spacer-left"
+          class="flex-1 min-w-[20px] h-full"
+        />
+        <div class="hidden min-[620px]:flex flex-[2] min-w-0 max-w-[360px] items-center overflow-hidden">
+          <ToolbarAddressBar
+            ref="inlineAddressBarRef"
+            mode="inline"
+            :current-url="store.layout.currentUrl"
+            :game-entry="store.layout.gameEntry"
+            :search-engine="store.appSettings.addressBarSearchEngine"
+            :language="store.appSettings.language"
+            :platform="store.appMeta.platform"
+            allow-open-in-companion
+            show-quick-sites-trigger
+            @navigate="handleAddressNavigate"
+            @open-in-companion="handleAddressOpenInCompanion"
+            @open-quick-sites="store.popupQuickSitesMenu($event)"
+            @cancel="handleAddressCancel"
+            @focus-change="handleAddressFocusChange"
+          />
+        </div>
+        <button
+          type="button"
+          data-testid="toolbar-address-trigger"
+          class="titlebar-no-drag flex min-[620px]:hidden rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+          :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
+          :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+          :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+          @click="openAddressBar({ forceOverlay: true })"
+          @contextmenu.prevent="openQuickSitesFromEvent"
+        >
+          <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <div
+          data-testid="toolbar-drag-spacer-right"
+          class="flex-1 min-w-[20px] h-full"
+        />
+      </template>
+      <template
+        v-else-if="
+          store.appSettings.addressBarVisible &&
+          !addressBarExpanded &&
+          !hasDedicatedAddressBarRow &&
+          toolbarLayout.showAddressTriggerButton
+        "
+      >
+        <div
+          data-testid="toolbar-drag-spacer-left"
+          class="flex-1 h-full"
+          :style="{ minWidth: `${Math.floor(toolbarLayout.minDragPx / 2)}px` }"
+        />
+        <button
+          type="button"
+          data-testid="toolbar-address-trigger"
+          class="titlebar-no-drag flex rounded-lg items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+          :class="[NAV_BTN_SIZE_CLASS, TOOLBAR_BTN_SURFACE_CLASS]"
+          :title="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+          :aria-label="t('toolbar.addressBarTriggerTip', { shortcut: addressBarShortcutLabel })"
+          @click="openAddressBar({ forceOverlay: true })"
+          @contextmenu.prevent="openQuickSitesFromEvent"
+        >
+          <Globe class="w-3.5 h-3.5" :stroke-width="1.75" />
+        </button>
+        <div
+          data-testid="toolbar-drag-spacer-right"
+          class="flex-1 h-full"
+          :style="{ minWidth: `${Math.ceil(toolbarLayout.minDragPx / 2)}px` }"
+        />
+      </template>
+      <div
+        v-else
+        data-testid="toolbar-drag-spacer"
+        class="flex-1 h-full"
+        :style="{ minWidth: `${toolbarLayout.minDragPx}px` }"
+      />
+
+      <!-- Right: Transient Status Pills, Customizable Right Cluster, Locked More Menu & Panel Toggle -->
+      <div
+        class="flex items-center justify-end gap-0.5 min-[420px]:gap-1 min-w-0 shrink overflow-hidden"
+        :class="addressBarExpanded ? 'invisible pointer-events-none' : ''"
+      >
+        <DownloadPill mode="toolbar" />
+
+        <button
+          v-if="hasVisibleUpdateBadge"
+          type="button"
+          class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium transition-all active:scale-95 cursor-pointer shrink-0 border max-[380px]:hidden"
+          :class="
+            store.updateState.phase === 'downloaded'
+              ? 'bg-emerald-500/15 text-sys-green border-emerald-500/30 hover:bg-emerald-500/25'
+              : 'bg-sys-blueBg text-sys-blue border-sky-500/30 hover:bg-sky-500/20'
+          "
+          :title="
             store.updateState.phase === 'downloaded'
               ? t(
                   store.updateState.installMode === 'download-only'
-                    ? 'toolbar.updateDownloadedOpenShort'
-                    : 'toolbar.updateReadyShort',
-                )
-              : store.updateState.phase === 'downloading'
-                ? `${Math.round(store.updateState.progress?.percent ?? 0)}%`
-                : t('toolbar.updateAvailableShort', {
+                    ? 'toolbar.updateDownloadedOpenTip'
+                    : 'toolbar.updateDownloadedTip',
+                  {
                     version: store.updateState.availableVersion ?? '',
-                  })
-          }}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        data-testid="toolbar-profile-dot"
-        class="titlebar-no-drag hidden min-[360px]:flex min-[520px]:hidden w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center transition-all duration-150 cursor-pointer shrink-0"
-        :class="TOOLBAR_BTN_SURFACE_CLASS"
-        :title="t('toolbar.profileTitle', { name: displayProfileName })"
-        :aria-label="t('toolbar.profileTitle', { name: displayProfileName })"
-        @click="openProfileMenu"
-      >
-        <span
-          class="w-2.5 h-2.5 rounded-full shrink-0 ring-2 ring-black/10 dark:ring-white/25"
-          :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
-        />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag liquid-pill h-6 px-2.5 rounded-full text-label-primary hover:opacity-90 hidden min-[520px]:flex items-center justify-center gap-1.5 text-[11.5px] transition-all active:scale-[0.98] cursor-pointer min-w-0 max-w-[112px] shrink-0"
-        :title="t('toolbar.profileTitle', { name: displayProfileName })"
-        @click="openProfileMenu"
-      >
-        <span
-          class="w-2 h-2 rounded-full shrink-0 ring-1 ring-white/40"
-          :style="{ backgroundColor: store.layout.profileColor || '#38bdf8' }"
-        />
-        <span class="truncate font-medium">{{ displayProfileName }}</span>
-        <ChevronDown class="w-3 h-3 text-label-tertiary shrink-0" />
-      </button>
-
-      <!-- Non-intrusive scrollX anomaly alert -> pure Chromium reload (zero DOM injection) -->
-      <button
-        v-if="store.layout.scrollXAnomaly"
-        type="button"
-        class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium bg-sys-amberBg text-sys-amber border border-amber-500/30 hover:bg-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0 max-[380px]:hidden"
-        :title="t('toolbar.scrollXAnomalyTip')"
-        @click="reload"
-      >
-        <AlertTriangle class="w-3 h-3 shrink-0" />
-        <span class="hidden min-[520px]:inline whitespace-nowrap">{{ t('toolbar.scrollXAnomalyShort') }}</span>
-      </button>
-
-      <!-- Shown when game audio is muted so user can see state and unmute in one click -->
-      <button
-        v-if="store.layout.isMuted"
-        type="button"
-        class="titlebar-no-drag flex w-5 h-5 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-amberBg text-sys-amber border border-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0 max-[380px]:hidden"
-        :title="t('toolbar.mutedTip')"
-        @click="toggleMute"
-      >
-        <VolumeX class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <!-- Shown when Always-on-top is active (>= 320px) so user never forgets -->
-      <button
-        v-if="store.layout.alwaysOnTop"
-        type="button"
-        class="titlebar-no-drag hidden min-[320px]:flex w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg items-center justify-center bg-sys-blueBg text-sys-blue border border-sky-500/20 active:scale-95 transition-all cursor-pointer shrink-0"
-        :title="t('toolbar.alwaysOnTopTip', { shortcut: alwaysOnTopShortcutLabel })"
-        @click="toggleAlwaysOnTop"
-      >
-        <Pin class="w-3.5 h-3.5" :stroke-width="1.75" />
-      </button>
-
-      <button
-        type="button"
-        class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
-        :class="TOOLBAR_BTN_SURFACE_CLASS"
-        :title="t('toolbar.moreToolsTip')"
-        @click="openMoreMenu"
-      >
-        <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
-        <span
-          v-if="hasDesktopPageBarActive || store.layout.alwaysOnTop || store.downloads.length > 0"
-          class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
-          :class="
-            hasDesktopPageBarActive
-              ? ''
-              : store.downloads.length > 0
-                ? 'min-[381px]:hidden'
-                : 'min-[320px]:hidden'
+                  },
+                )
+              : t('toolbar.updateAvailableTip', {
+                  version: store.updateState.availableVersion ?? '',
+                })
           "
-        />
-      </button>
+          @click="store.openUpdateDialog()"
+        >
+          <Download class="w-3 h-3 shrink-0" />
+          <span class="hidden min-[520px]:inline whitespace-nowrap">
+            {{
+              store.updateState.phase === 'downloaded'
+                ? t(
+                    store.updateState.installMode === 'download-only'
+                      ? 'toolbar.updateDownloadedOpenShort'
+                      : 'toolbar.updateReadyShort',
+                  )
+                : store.updateState.phase === 'downloading'
+                  ? `${Math.round(store.updateState.progress?.percent ?? 0)}%`
+                  : t('toolbar.updateAvailableShort', {
+                      version: store.updateState.availableVersion ?? '',
+                    })
+            }}
+          </span>
+        </button>
 
-      <!-- Pin the Tool Panel toggle strictly visible whenever width >= 290px -->
-      <button
-        type="button"
-        class="titlebar-no-drag h-5 w-5 min-[360px]:h-6 min-[360px]:w-6 min-[420px]:h-7 min-[420px]:w-7 min-[500px]:w-auto min-[500px]:px-2 rounded-lg border flex items-center justify-center gap-1 transition-all duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
-        :class="
-          !store.layout.rightCollapsed
-            ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
-            : `border-transparent text-label-secondary hover:text-label-primary ${TOOLBAR_BTN_SURFACE_CLASS}`
-        "
-        :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
-        @click="toggleRightCollapse"
-      >
-        <ExtensionIcon class="w-3.5 h-3.5 shrink-0" :stroke-width="1.75" />
-        <span class="hidden min-[500px]:inline text-[11.5px] font-medium whitespace-nowrap">{{
-          t('toolbar.panelLabel')
-        }}</span>
-      </button>
-    </div>
-    <ToolbarAddressBar
-      v-if="addressBarExpanded"
-      ref="overlayAddressBarRef"
-      mode="overlay"
-      :current-url="store.layout.currentUrl"
-      :game-entry="store.layout.gameEntry"
-      :search-engine="store.appSettings.addressBarSearchEngine"
-      :language="store.appSettings.language"
-      :platform="store.appMeta.platform"
-      allow-open-in-companion
-      show-quick-sites-trigger
-      @navigate="handleAddressNavigate"
-      @open-in-companion="handleAddressOpenInCompanion"
-      @open-quick-sites="handleOverlayOpenQuickSites"
-      @cancel="handleAddressCancel"
-      @focus-change="handleAddressFocusChange"
-    />
+        <!-- Non-intrusive scrollX anomaly alert -> pure Chromium reload (zero DOM injection) -->
+        <button
+          v-if="store.layout.scrollXAnomaly"
+          type="button"
+          class="titlebar-no-drag h-6 px-2 rounded-full flex items-center gap-1 text-[11px] font-medium bg-sys-amberBg text-sys-amber border border-amber-500/30 hover:bg-amber-500/20 active:scale-95 transition-all cursor-pointer shrink-0 max-[380px]:hidden"
+          :title="t('toolbar.scrollXAnomalyTip')"
+          @click="reload"
+        >
+          <AlertTriangle class="w-3 h-3 shrink-0" />
+          <span class="hidden min-[520px]:inline whitespace-nowrap">{{ t('toolbar.scrollXAnomalyShort') }}</span>
+        </button>
+
+        <ToolbarItemButton
+          v-for="itemId in toolbarLayout.visibleRightIds"
+          :key="`right-${itemId}`"
+          :item-id="itemId"
+          :button-size-class="NAV_BTN_SIZE_CLASS"
+          :surface-class="TOOLBAR_BTN_SURFACE_CLASS"
+          :display-profile-name="displayProfileName"
+          :profile-color="store.layout.profileColor"
+          :show-profile-pill-label="toolbarLayout.showProfilePillLabel"
+          :is-muted="store.layout.isMuted"
+          :mute-visibility="muteVisibility"
+          :always-on-top="store.layout.alwaysOnTop"
+          :always-on-top-visibility="alwaysOnTopVisibility"
+          :always-on-top-shortcut-label="alwaysOnTopShortcutLabel"
+          :immersive-mode="Boolean(store.layout.immersiveMode)"
+          :immersive-shortcut-label="immersiveShortcutLabel"
+          :window-opacity="store.appSettings.windowOpacity"
+          :top-chrome-expanded="Boolean(store.layout.topChromeTier && store.layout.topChromeTier > 0)"
+          :is-dev-tools-open="store.layout.isDevToolsOpen"
+          :copied-url-recently="copiedUrlRecently"
+          :userscripts-toolbar-tip="userscriptsToolbarTip"
+          :custom-extensions-toolbar-tip="customExtensionsToolbarTip"
+          @back="goBack"
+          @reload="reload"
+          @home="goHome"
+          @companion="openCompanionWindow"
+          @companion-menu="openCompanionMenu"
+          @primary-extension-panel="store.openTarouView('WindowPanel')"
+          @userscripts-menu="openUserscriptsMenu"
+          @custom-extensions-menu="openCustomExtensionsMenu"
+          @top-chrome-drawer="cycleTopChromeTier"
+          @quick-sites="openQuickSitesFromEvent"
+          @copy-url="handleCopyCurrentUrl"
+          @profile-menu="openProfileMenu"
+          @window-opacity-menu="openWindowOpacityMenu"
+          @toggle-mute="toggleMute"
+          @toggle-always-on-top="toggleAlwaysOnTop"
+          @toggle-immersive="toggleImmersiveMode"
+          @toggle-devtools="toggleDevTools"
+        />
+
+        <!-- Locked Overflow & More Tools Menu Anchor -->
+        <button
+          type="button"
+          data-testid="toolbar-more-btn"
+          :data-overflow-count="overflowCount"
+          class="titlebar-no-drag relative w-5 h-5 min-[360px]:w-6 min-[360px]:h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
+          :class="TOOLBAR_BTN_SURFACE_CLASS"
+          :title="moreToolsTooltip"
+          @click="openMoreMenu"
+        >
+          <Ellipsis class="w-3.5 h-3.5" :stroke-width="1.75" />
+          <span
+            v-if="showMoreBlueDot"
+            class="absolute top-0.5 right-0.5 min-[420px]:top-1 min-[420px]:right-1 w-1.5 h-1.5 rounded-full bg-sky-500"
+            :class="moreBlueDotClass"
+          />
+          <span
+            v-else-if="overflowCount > 0"
+            data-testid="toolbar-more-overflow-dot"
+            class="absolute top-0.5 right-0.5 min-[420px]:top-1 min-[420px]:right-1 w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500"
+          />
+        </button>
+
+        <!-- Tool Panel toggle (shown when user keeps it enabled and viewport > 290px) -->
+        <button
+          v-if="toolbarLayout.showPanelButton"
+          type="button"
+          data-testid="toolbar-item-panel"
+          class="titlebar-no-drag h-5 w-5 min-[360px]:h-6 min-[360px]:w-6 min-[420px]:h-7 min-[420px]:w-7 rounded-lg border flex items-center justify-center gap-1 transition-all duration-150 cursor-pointer shrink-0 max-[290px]:hidden"
+          :class="[
+            toolbarLayout.showPanelLabel ? 'min-[500px]:w-auto min-[500px]:px-2' : '',
+            !store.layout.rightCollapsed
+              ? 'bg-slate-900/[0.07] dark:bg-white/[0.12] text-label-primary border-black/[0.08] dark:border-white/[0.14]'
+              : `border-transparent text-label-secondary hover:text-label-primary ${TOOLBAR_BTN_SURFACE_CLASS}`,
+          ]"
+          :title="store.layout.rightCollapsed ? t('toolbar.expandPanelTip') : t('toolbar.collapsePanelTip')"
+          @click="toggleRightCollapse"
+        >
+          <ExtensionIcon class="w-3.5 h-3.5 shrink-0" :stroke-width="1.75" />
+          <span
+            v-if="toolbarLayout.showPanelLabel"
+            class="hidden min-[500px]:inline text-[11.5px] font-medium whitespace-nowrap"
+          >{{ t('toolbar.panelLabel') }}</span>
+        </button>
+      </div>
+
+      <ToolbarAddressBar
+        v-if="addressBarExpanded"
+        ref="overlayAddressBarRef"
+        mode="overlay"
+        :current-url="store.layout.currentUrl"
+        :game-entry="store.layout.gameEntry"
+        :search-engine="store.appSettings.addressBarSearchEngine"
+        :language="store.appSettings.language"
+        :platform="store.appMeta.platform"
+        allow-open-in-companion
+        show-quick-sites-trigger
+        @navigate="handleAddressNavigate"
+        @open-in-companion="handleAddressOpenInCompanion"
+        @open-quick-sites="handleOverlayOpenQuickSites"
+        @cancel="handleAddressCancel"
+        @focus-change="handleAddressFocusChange"
+      />
     </div>
 
     <div

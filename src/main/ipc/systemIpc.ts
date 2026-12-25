@@ -164,6 +164,9 @@ export function registerSystemIpc(ctx: IpcContext): void {
   handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER, (_event, order) =>
     ctx.appSettingsManager.setTopChromeOrder(sanitizeTopChromeOrder(order)),
   )
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOP_TOOLBAR, (_event, config) =>
+    ctx.appSettingsManager.setTopToolbar(config),
+  )
   /**
    * Returns the currently cached favicon map immediately, then fills any missing entries in
    * the background. `retryUrls` (settings-page edit/save) clears that origin's failure

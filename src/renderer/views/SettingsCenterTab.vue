@@ -50,6 +50,7 @@ import DataBackupCard from './settings/DataBackupCard.vue'
 import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
 import HeroUpdateBanner from './settings/HeroUpdateBanner.vue'
+import TopToolbarEditorModal from './settings/TopToolbarEditorModal.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
@@ -60,6 +61,7 @@ const SECTION_TO_SUBTAB: Record<ExperimentalSectionId, SettingsSubTab> = {
   immersive: 'general',
   companion: 'general',
   quickSites: 'general',
+  topToolbar: 'general',
   userscripts: 'extensions',
   extensions: 'extensions',
   update: 'maintenance',
@@ -73,6 +75,19 @@ const activeSubTab = ref<SettingsSubTab>(
 )
 const immersiveExpandTrigger = ref(0)
 const companionExpandTrigger = ref(0)
+const topToolbarEditorOpen = ref(false)
+
+function handleTopToolbarNavigateHost(
+  itemId: 'primaryExtensionPanel' | 'userscripts' | 'customExtensions',
+): void {
+  topToolbarEditorOpen.value = false
+  if (itemId === 'primaryExtensionPanel') {
+    store.setActiveTab('tarou')
+    return
+  }
+  activeSubTab.value = 'extensions'
+  void scrollAndFlashAnchor(itemId === 'userscripts' ? 'userscripts' : 'extensions')
+}
 
 const hasActiveExperimentalFeatures = computed(
   () =>
@@ -188,6 +203,9 @@ function handleQuickSearchSelect(item: QuickSearchItem): void {
     immersiveExpandTrigger.value += 1
   } else if (item.sectionAnchor === 'companion') {
     companionExpandTrigger.value += 1
+  } else if (item.sectionAnchor === 'topToolbar') {
+    topToolbarEditorOpen.value = true
+    return
   }
   if (item.sectionAnchor) {
     void scrollAndFlashAnchor(item.sectionAnchor)
@@ -438,6 +456,10 @@ async function scrollToPendingSection(): Promise<void> {
     immersiveExpandTrigger.value += 1
   } else if (section === 'companion') {
     companionExpandTrigger.value += 1
+  } else if (section === 'topToolbar') {
+    store.consumePendingExperimentalSection()
+    topToolbarEditorOpen.value = true
+    return
   }
   await nextTick()
   const immersiveTarget =
@@ -446,12 +468,16 @@ async function scrollToPendingSection(): Promise<void> {
   const companionTarget =
     windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="companion"]') ??
     windowBehaviorSectionRef.value
+  const topToolbarTarget =
+    windowBehaviorSectionRef.value?.querySelector<HTMLElement>('[data-settings-section="topToolbar"]') ??
+    windowBehaviorSectionRef.value
   const targetMap: Record<ExperimentalSectionId, HTMLElement | null> = {
     userscripts: userscriptsSectionRef.value,
     extensions: extensionsSectionRef.value,
     immersive: immersiveTarget,
     companion: companionTarget,
     quickSites: windowBehaviorSectionRef.value,
+    topToolbar: topToolbarTarget,
     update: updateSectionRef.value,
   }
   const target = targetMap[section]
@@ -496,6 +522,7 @@ watch(
 </script>
 
 <template>
+  <div class="relative h-full overflow-hidden">
   <div
     ref="scrollContainerRef"
     class="panel-scroll panel-scroll-with-subtabs h-full flex flex-col gap-4 px-3.5 pb-4 overflow-y-auto text-fs-12"
@@ -831,6 +858,7 @@ watch(
         <WindowBehaviorCard
           :expand-immersive-trigger="immersiveExpandTrigger"
           :expand-companion-trigger="companionExpandTrigger"
+          @open-top-toolbar-editor="topToolbarEditorOpen = true"
         />
         <ExtensionNotificationsCard />
       </div>
@@ -914,5 +942,12 @@ watch(
         <DataBackupCard />
       </div>
     </div>
+  </div>
+
+  <TopToolbarEditorModal
+    v-if="topToolbarEditorOpen"
+    @close="topToolbarEditorOpen = false"
+    @navigate-host="handleTopToolbarNavigateHost"
+  />
   </div>
 </template>

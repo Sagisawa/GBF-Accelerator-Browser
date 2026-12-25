@@ -79,6 +79,7 @@ import type {
   TarouHostStatus,
   TarouViewTarget,
   ToolPanelAttachmentMode,
+  ToolbarMoreMenuOptions,
   TopChromeMotionPayload,
   TopChromeOrder,
   TopChromeTier,
@@ -90,6 +91,7 @@ import type {
   UpdateStatusState,
   WindowDockSide,
 } from './types'
+import type { TopToolbarConfig } from './toolbar'
 import type {
   ImportUserscriptResult,
   UserscriptActionResult,
@@ -142,16 +144,23 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.NAV_TOGGLE_MUTE]: { args: []; result: LayoutState }
   [IPC_CHANNELS.NAV_TOGGLE_DEVTOOLS]: { args: []; result: LayoutState }
   [IPC_CHANNELS.NAV_COPY_CURRENT_URL]: { args: []; result: string }
-  [IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU]: { args: [anchorX?: number]; result: void }
+  [IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU]: {
+    args: [anchorX?: number, options?: ToolbarMoreMenuOptions]
+    result: void
+  }
   [IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_COMPANION_MENU]: { args: [anchorX?: number]; result: void }
-  [IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU]: { args: [anchorX?: number]; result: void }
+  [IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU]: {
+    args: [anchorX?: number, anchorY?: number]
+    result: void
+  }
   [IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU]: {
     args: [payload?: BookmarkPopupMenuPayload]
     result: void
   }
+  [IPC_CHANNELS.TOOLBAR_POPUP_WINDOW_OPACITY_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_OPEN_TAB_OVERFLOW]: {
     args: [payload?: TabOverflowOpenPayload]
     result: void
@@ -287,6 +296,7 @@ export interface IpcInvokeContract {
   }
   [IPC_CHANNELS.APP_SET_TOP_CHROME_TIER]: { args: [tier: TopChromeTier]; result: AppSettings }
   [IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER]: { args: [order: TopChromeOrder]; result: AppSettings }
+  [IPC_CHANNELS.APP_SET_TOP_TOOLBAR]: { args: [config: TopToolbarConfig]; result: AppSettings }
   [IPC_CHANNELS.QUICK_SITE_FAVICONS_GET]: {
     args: [payload?: { retryUrls?: unknown }]
     result: QuickSiteFaviconMap
