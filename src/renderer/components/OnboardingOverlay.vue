@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   FolderOpen,
   Globe,
   HardDrive,
+  Palette,
   RefreshCw,
   Search,
   Zap,
 } from 'lucide-vue-next'
-import { GAME_ENTRY_ORIGINS, type AppLanguage, type GameEntryId } from '@shared/types'
+import {
+  GAME_ENTRY_ORIGINS,
+  type AppLanguage,
+  type AppTheme,
+  type GameEntryId,
+} from '@shared/types'
 import { describeExtensionLoadFailure } from '@shared/extensionLoadFailure'
 import { useI18n } from '../i18n'
 import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
@@ -26,14 +34,23 @@ import UpstreamCandidatesPanel from './UpstreamCandidatesPanel.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
+type WizardStepId = 1 | 2 | 3
+type StepIndicatorTone = 'ready' | 'warn' | 'error' | 'optional'
+
 const LANGUAGE_OPTIONS: ReadonlyArray<{ value: AppLanguage; label: string }> = [
   { value: 'zh', label: '简中' },
   { value: 'ja', label: '日本語' },
   { value: 'en', label: 'EN' },
 ]
 
+const themeOptions = computed<ReadonlyArray<{ value: AppTheme; label: string }>>(() => [
+  { value: 'dark', label: t('onboarding.themeDark') },
+  { value: 'light', label: t('onboarding.themeLight') },
+])
+
 type ProxyModeChoice = 'system' | 'auto' | 'direct' | 'custom'
 
+const activeStep = ref<WizardStepId>(1)
 const isManagedEngine = computed(() => store.managedProxyState.supported)
 
 const proxyModeOptions = computed(() => {
@@ -50,6 +67,7 @@ const proxyModeOptions = computed(() => {
 
 const proxyMode = ref<ProxyModeChoice>('auto')
 const customProxy = ref('')
+const proxyTouched = ref(false)
 const selectedGameEntry = ref<GameEntryId>(store.appSettings.gameEntry)
 const finishing = ref(false)
 const refreshingSystemProxy = ref(false)
@@ -116,6 +134,7 @@ const systemProxyStatusText = computed(() => {
 watch(
   [() => store.goConfig, () => store.managedProxyState],
   ([cfg, mp]) => {
+    if (proxyTouched.value) return
     if (mp.supported && mp.followSystemProxy) {
       proxyMode.value = 'system'
       return
@@ -183,6 +202,106 @@ const tarouProbeDetail = computed(
   () => tarouFailureReason.value ?? store.tarouStatus.error ?? '',
 )
 
+const hasEmptyCustomProxy = computed(
+  () => isEngineConnected.value && proxyMode.value === 'custom' && !customProxy.value.trim(),
+)
+
+const hasProxyError = computed(
+  () =>
+    Boolean(proxyFeedback.value) ||
+    (proxyMode.value === 'system' &&
+      isManagedEngine.value &&
+      store.managedProxyState.noteCode === 'syncFailed'),
+)
+
+const wizardSteps = computed<
+  ReadonlyArray<{
+    id: WizardStepId
+    title: string
+    tone: StepIndicatorTone
+  }>
+>(() => [
+  {
+    id: 1,
+    title: t('onboarding.step1Title'),
+    tone: 'ready',
+  },
+  {
+    id: 2,
+    title: t('onboarding.step2Title'),
+    tone:
+      !isEngineConnected.value || hasProxyError.value
+        ? 'error'
+        : hasEmptyCustomProxy.value
+          ? 'warn'
+          : 'ready',
+  },
+  {
+    id: 3,
+    title: t('onboarding.step3Title'),
+    tone: store.tarouStatus.loaded ? 'ready' : tarouDirFound.value ? 'warn' : 'optional',
+  },
+])
+
+function stepDotClass(tone: StepIndicatorTone): string {
+  switch (tone) {
+    case 'ready':
+      return 'bg-emerald-500'
+    case 'warn':
+      return 'bg-amber-500'
+    case 'error':
+      return 'bg-rose-500'
+    default:
+      return 'bg-slate-400/70 dark:bg-slate-500/70'
+  }
+}
+
+const stepButtonRefs = new Map<WizardStepId, HTMLButtonElement>()
+
+function setStepButtonRef(step: WizardStepId, el: unknown): void {
+  if (el instanceof HTMLButtonElement) {
+    stepButtonRefs.set(step, el)
+  } else {
+    stepButtonRefs.delete(step)
+  }
+}
+
+function goToStep(step: WizardStepId): void {
+  activeStep.value = step
+}
+
+function goPrevStep(): void {
+  if (activeStep.value > 1) {
+    activeStep.value = (activeStep.value - 1) as WizardStepId
+  }
+}
+
+function goNextStep(): void {
+  if (activeStep.value < 3) {
+    activeStep.value = (activeStep.value + 1) as WizardStepId
+  }
+}
+
+function handleStepperKeydown(event: KeyboardEvent): void {
+  let nextStep: WizardStepId | null = null
+  if (event.key === 'ArrowRight') {
+    nextStep = activeStep.value === 3 ? 1 : ((activeStep.value + 1) as WizardStepId)
+  } else if (event.key === 'ArrowLeft') {
+    nextStep = activeStep.value === 1 ? 3 : ((activeStep.value - 1) as WizardStepId)
+  } else if (event.key === 'Home') {
+    nextStep = 1
+  } else if (event.key === 'End') {
+    nextStep = 3
+  }
+  if (!nextStep) return
+  event.preventDefault()
+  activeStep.value = nextStep
+  const targetStep = nextStep
+  void nextTick(() => {
+    stepButtonRefs.get(targetStep)?.focus()
+  })
+}
+
 async function refreshSystemProxyInOnboarding(): Promise<void> {
   if (!isManagedEngine.value || refreshingSystemProxy.value) return
   refreshingSystemProxy.value = true
@@ -228,6 +347,7 @@ async function detectUpstreamInOnboarding(): Promise<void> {
 }
 
 function selectUpstreamCandidate(cand: UpstreamCandidate): void {
+  proxyTouched.value = true
   customProxy.value = cand.url
   proxyFeedback.value = null
 }
@@ -272,7 +392,13 @@ onBeforeUnmount(() => {
 })
 
 function onSelectProxyMode(nextMode: string): void {
+  proxyTouched.value = true
   proxyMode.value = nextMode as ProxyModeChoice
+  proxyFeedback.value = null
+}
+
+function onCustomProxyInput(): void {
+  proxyTouched.value = true
   proxyFeedback.value = null
 }
 
@@ -332,7 +458,10 @@ async function finishOnboarding(): Promise<void> {
   proxyFeedback.value = null
   try {
     const ok = await saveProxySettingsIfNeeded()
-    if (!ok) return
+    if (!ok) {
+      activeStep.value = 2
+      return
+    }
     if (selectedGameEntry.value !== store.appSettings.gameEntry) {
       await store.setGameEntry(selectedGameEntry.value)
     }
@@ -345,7 +474,13 @@ async function finishOnboarding(): Promise<void> {
 async function skipTarouAndEnter(): Promise<void> {
   if (finishing.value) return
   finishing.value = true
+  proxyFeedback.value = null
   try {
+    const ok = await saveProxySettingsIfNeeded()
+    if (!ok) {
+      activeStep.value = 2
+      return
+    }
     if (store.tarouStatus.enabled && !store.tarouStatus.loaded) {
       await store.setTarouEnabled(false)
     }
@@ -377,22 +512,22 @@ async function skipOnboardingOnly(): Promise<void> {
     class="fixed inset-x-0 bottom-0 top-[34px] z-50 flex items-center justify-center bg-slate-950/60 dark:bg-[#050810]/75 backdrop-blur-md p-2.5 sm:p-4"
   >
     <div
-      class="w-full max-w-[600px] max-h-full overflow-y-auto liquid-glass rounded-[20px] p-3.5 sm:p-5 flex flex-col gap-4 text-[12.5px] text-label-primary animate-modal-in"
+      class="w-full max-w-[600px] max-h-full overflow-y-auto liquid-glass rounded-[20px] p-3.5 sm:p-4 flex flex-col gap-3 text-[12px] text-label-primary animate-modal-in"
     >
       <!-- Brand Header -->
-      <div class="flex flex-wrap items-start justify-between gap-2.5 sm:gap-3">
-        <div class="flex items-center gap-3 min-w-0 flex-1 basis-[260px]">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1 basis-[280px]">
           <BrandLogo
-            class="w-10 h-10 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)] dark:drop-shadow-[0_4px_12px_rgba(56,189,248,0.4)]"
+            class="w-9 h-9 shrink-0 drop-shadow-[0_4px_12px_rgba(251,114,153,0.45)] dark:drop-shadow-[0_4px_12px_rgba(56,189,248,0.4)]"
           />
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h1 class="text-[17px] font-bold text-label-primary tracking-tight">
+              <h1 class="text-[16px] font-bold text-label-primary tracking-tight">
                 {{ t('onboarding.title') }}
               </h1>
               <UiBadge variant="blue" mono>Powered by GBF-Accelerator</UiBadge>
             </div>
-            <p class="text-[12px] text-label-secondary mt-1">
+            <p class="text-[12px] text-label-secondary mt-0.5 leading-snug">
               {{ t('onboarding.subtitle') }}
             </p>
           </div>
@@ -415,237 +550,375 @@ async function skipOnboardingOnly(): Promise<void> {
         </div>
       </div>
 
-      <!-- 1. Game Entry Platform Selection -->
-      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
-          <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
-            <Compass class="w-4 h-4 text-sys-blue" />
-            <span>{{ t('onboarding.entrySection') }}</span>
-          </div>
-          <UiBadge variant="blue" mono>
-            {{
-              selectedGameEntry === 'steam'
-                ? t('onboarding.entryBadgeSteam')
-                : selectedGameEntry === 'gree'
-                  ? t('onboarding.entryBadgeGree')
-                  : t('onboarding.entryBadgeWeb')
-            }}
-          </UiBadge>
-        </div>
-
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <button
-            v-for="opt in gameEntryOptions"
-            :key="opt.id"
-            type="button"
-            class="text-left rounded-xl p-3 border transition-all cursor-pointer flex flex-col gap-1.5"
-            :class="[
-              opt.id === 'gree' ? 'sm:col-span-2' : '',
-              selectedGameEntry === opt.id
-                ? 'bg-sys-blueBg/70 border-sky-500/60 ring-1 ring-sky-500/30'
-                : 'inset-panel border-hairline hover:border-sky-500/35',
-            ]"
-            @click="selectedGameEntry = opt.id"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-semibold text-[12.5px] text-label-primary">{{ opt.title }}</span>
-              <CheckCircle2
-                v-if="selectedGameEntry === opt.id"
-                class="w-4 h-4 text-sys-blue shrink-0"
-              />
-            </div>
-            <div class="font-mono text-[11px] text-sys-blue truncate">{{ opt.url }}</div>
-            <p class="text-[11.5px] text-label-secondary leading-snug">{{ opt.desc }}</p>
-          </button>
-        </div>
-      </section>
-
-      <!-- 2. Go Engine, Cache & Upstream Proxy -->
-      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
-          <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
-            <Zap class="w-4 h-4 text-sys-blue" />
-            <span>{{ t('onboarding.engineSection') }}</span>
-          </div>
-          <UiBadge :variant="isEngineConnected ? 'green' : 'red'" dot :pulse="isEngineConnected">
-            {{ engineStatusLabel }}
-          </UiBadge>
-        </div>
-
-        <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[12px]">
-          {{ store.engineInfo.error }}
-        </UiInsetPanel>
-
-        <div class="flex flex-col gap-1.5">
-          <div class="flex items-center justify-between text-[12px] text-label-secondary">
-            <span class="flex items-center gap-1.5 font-medium">
-              <HardDrive class="w-3.5 h-3.5 text-label-tertiary" />
-              <span>{{ t('onboarding.cacheDir') }}</span>
+      <!-- 3-Step Interactive Progress Stepper -->
+      <div
+        role="tablist"
+        :aria-label="t('onboarding.stepNavLabel')"
+        class="inset-panel rounded-2xl p-1 grid grid-cols-3 gap-1"
+        @keydown="handleStepperKeydown"
+      >
+        <button
+          v-for="step in wizardSteps"
+          :id="`onboarding-tab-${step.id}`"
+          :key="step.id"
+          :ref="(el) => setStepButtonRef(step.id, el)"
+          type="button"
+          role="tab"
+          :data-testid="`onboarding-step-${step.id}`"
+          :aria-selected="activeStep === step.id"
+          :aria-controls="`onboarding-panel-${step.id}`"
+          :tabindex="activeStep === step.id ? 0 : -1"
+          class="rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-left transition-all duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45 min-w-0"
+          :class="
+            activeStep === step.id
+              ? 'bg-white/95 dark:bg-white/[0.12] text-label-primary shadow-[0_1px_4px_rgba(15,23,42,0.08)] dark:shadow-[0_1px_4px_rgba(0,0,0,0.32)] ring-1 ring-black/[0.06] dark:ring-white/[0.10]'
+              : 'text-label-secondary hover:text-label-primary hover:bg-black/[0.03] dark:hover:bg-white/[0.05]'
+          "
+          @click="goToStep(step.id)"
+        >
+          <span class="flex items-center gap-2 min-w-0">
+            <span
+              class="w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 transition-colors"
+              :class="
+                activeStep === step.id
+                  ? 'bg-sky-500 text-white'
+                  : 'bg-black/[0.06] dark:bg-white/[0.08] text-label-secondary'
+              "
+            >
+              {{ step.id }}
             </span>
-            <span v-if="store.engineInfo.cacheSource" class="font-mono text-[11px] text-label-tertiary">
-              {{ t('onboarding.cacheSource', { source: store.engineInfo.cacheSource }) }}
-            </span>
-          </div>
-          <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">
-            {{ cacheDisplayPath }}
-          </UiInsetPanel>
-          <div class="flex items-center gap-2 pt-0.5">
-            <UiButton variant="desktop" @click="store.pickAndApplyCacheDir()">
-              <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
-              {{ t('onboarding.selectCacheDir') }}
-            </UiButton>
-            <UiButton variant="desktop" @click="store.detectAndApplyAcgPowerCache()">
-              <template #icon><Search class="w-3.5 h-3.5" /></template>
-              {{ t('onboarding.detectAcgPower') }}
-            </UiButton>
-          </div>
-        </div>
+            <span class="font-semibold text-[12px] truncate">{{ step.title }}</span>
+          </span>
+          <span
+            :data-testid="`onboarding-step-${step.id}-dot`"
+            :data-tone="step.tone"
+            class="w-1.5 h-1.5 rounded-full shrink-0"
+            :class="stepDotClass(step.tone)"
+            aria-hidden="true"
+          />
+        </button>
+      </div>
 
-        <div class="hairline-t pt-3 flex flex-col gap-2">
-          <div class="flex items-center gap-1.5 text-[12px] text-label-primary font-semibold">
-            <Globe class="w-3.5 h-3.5 text-sys-blue" />
-            <span>{{ t('onboarding.upstreamMode') }}</span>
+      <!-- Step 1: Appearance & Game Entry Platform -->
+      <div
+        v-show="activeStep === 1"
+        id="onboarding-panel-1"
+        role="tabpanel"
+        aria-labelledby="onboarding-tab-1"
+        data-testid="onboarding-panel-1"
+        class="flex flex-col gap-2.5"
+      >
+        <section class="frosted-card rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-2 font-semibold text-[13px] text-label-primary">
+            <Palette class="w-4 h-4 text-sys-blue shrink-0" />
+            <span>{{ t('onboarding.themeLabel') }}</span>
           </div>
           <UiSegmentedControl
-            :model-value="proxyMode"
-            :options="proxyModeOptions"
-            @update:model-value="onSelectProxyMode"
+            size="xs"
+            :model-value="store.appSettings.theme"
+            :options="themeOptions"
+            @update:model-value="(val, ev) => store.setTheme(val as AppTheme, ev)"
           />
-          <UiInsetPanel
-            v-if="proxyMode === 'system' && isManagedEngine"
-            tone="sky"
-            borderless
-            class="flex items-center justify-between gap-2 text-[12px] px-3 py-2"
-          >
-            <span class="font-mono text-label-primary break-all">
-              {{ systemProxyStatusText }}
-            </span>
-            <UiButton
-              size="xs"
-              variant="desktop"
-              class="shrink-0"
-              :loading="refreshingSystemProxy"
-              @click="refreshSystemProxyInOnboarding"
+        </section>
+
+        <section class="frosted-card rounded-2xl p-3.5 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 pb-2 hairline-b">
+            <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
+              <Compass class="w-4 h-4 text-sys-blue" />
+              <span>{{ t('onboarding.entrySection') }}</span>
+            </div>
+            <UiBadge variant="blue" mono>
+              {{
+                selectedGameEntry === 'steam'
+                  ? t('onboarding.entryBadgeSteam')
+                  : selectedGameEntry === 'gree'
+                    ? t('onboarding.entryBadgeGree')
+                    : t('onboarding.entryBadgeWeb')
+              }}
+            </UiBadge>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              v-for="opt in gameEntryOptions"
+              :key="opt.id"
+              type="button"
+              :data-testid="`onboarding-entry-${opt.id}`"
+              :aria-pressed="selectedGameEntry === opt.id"
+              class="text-left rounded-xl p-2.5 border transition-all cursor-pointer flex flex-col gap-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/45"
+              :class="[
+                opt.id === 'gree' ? 'sm:col-span-2' : '',
+                selectedGameEntry === opt.id
+                  ? 'bg-sys-blueBg/70 border-sky-500/60 ring-1 ring-sky-500/30'
+                  : 'surface-tile hover:border-sky-500/35',
+              ]"
+              @click="selectedGameEntry = opt.id"
             >
-              <template #icon><RefreshCw class="w-3 h-3" /></template>
-              {{ t('onboarding.refreshSystemProxy') }}
-            </UiButton>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-[13px] text-label-primary">{{ opt.title }}</span>
+                <CheckCircle2
+                  v-if="selectedGameEntry === opt.id"
+                  class="w-4 h-4 text-sys-blue shrink-0"
+                />
+              </div>
+              <div class="font-mono text-[11px] text-sys-blue truncate">{{ opt.url }}</div>
+              <p class="text-[12px] text-label-secondary leading-snug">{{ opt.desc }}</p>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Step 2: Go Engine, Cache & Upstream Proxy -->
+      <div
+        v-show="activeStep === 2"
+        id="onboarding-panel-2"
+        role="tabpanel"
+        aria-labelledby="onboarding-tab-2"
+        data-testid="onboarding-panel-2"
+        class="flex flex-col gap-2.5"
+      >
+        <section class="frosted-card rounded-2xl p-3.5 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 pb-2 hairline-b">
+            <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
+              <Zap class="w-4 h-4 text-sys-blue" />
+              <span>{{ t('onboarding.engineSection') }}</span>
+            </div>
+            <UiBadge :variant="isEngineConnected ? 'green' : 'red'" dot :pulse="isEngineConnected">
+              {{ engineStatusLabel }}
+            </UiBadge>
+          </div>
+
+          <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-[12px]">
+            {{ store.engineInfo.error }}
           </UiInsetPanel>
-          <div v-if="proxyMode === 'custom'" class="flex flex-col gap-2">
-            <div class="flex items-center gap-2">
-              <input
-                v-model="customProxy"
-                type="text"
-                :placeholder="t('onboarding.proxyPlaceholder')"
-                class="ui-input flex-1 min-w-0 rounded-xl px-3 py-2 font-mono text-[12px]"
-                @input="proxyFeedback = null"
-              />
-              <UiButton
-                variant="desktop"
-                size="sm"
-                class="shrink-0 py-2"
-                :disabled="!isEngineConnected"
-                :loading="detectingUpstream"
-                @click="detectUpstreamInOnboarding"
-              >
+
+          <div class="flex flex-col gap-1.5">
+            <div class="flex items-center justify-between text-[12px] text-label-secondary">
+              <span class="flex items-center gap-1.5 font-medium">
+                <HardDrive class="w-3.5 h-3.5 text-label-tertiary" />
+                <span>{{ t('onboarding.cacheDir') }}</span>
+              </span>
+              <span v-if="store.engineInfo.cacheSource" class="font-mono text-[11px] text-label-tertiary">
+                {{ t('onboarding.cacheSource', { source: store.engineInfo.cacheSource }) }}
+              </span>
+            </div>
+            <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">
+              {{ cacheDisplayPath }}
+            </UiInsetPanel>
+            <div class="flex items-center gap-2 pt-0.5">
+              <UiButton variant="desktop" @click="store.pickAndApplyCacheDir()">
+                <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+                {{ t('onboarding.selectCacheDir') }}
+              </UiButton>
+              <UiButton variant="desktop" @click="store.detectAndApplyAcgPowerCache()">
                 <template #icon><Search class="w-3.5 h-3.5" /></template>
-                {{ t('accelerator.detectProxy') }}
+                {{ t('onboarding.detectAcgPower') }}
               </UiButton>
             </div>
-            <UpstreamCandidatesPanel
-              :candidates="detectedProxies"
-              :active-url="customProxy.trim()"
-              :note="detectProxyNote"
-              :note-tone="detectProxyNoteTone"
-              :action-label="t('accelerator.detectProxySelectAction')"
-              :can-compare="isEngineConnected"
-              :comparing="comparingCandidates"
-              :latency-map="candidateLatencyMap"
-              @select="selectUpstreamCandidate"
-              @dismiss="dismissDetectedProxies"
-              @compare="handleCompareCandidatesInOnboarding"
+          </div>
+
+          <div class="hairline-t pt-3 flex flex-col gap-2">
+            <div class="flex items-center gap-1.5 text-[12px] text-label-primary font-semibold">
+              <Globe class="w-3.5 h-3.5 text-sys-blue" />
+              <span>{{ t('onboarding.upstreamMode') }}</span>
+            </div>
+            <UiSegmentedControl
+              :model-value="proxyMode"
+              :options="proxyModeOptions"
+              @update:model-value="onSelectProxyMode"
             />
+            <UiInsetPanel
+              v-if="proxyMode === 'system' && isManagedEngine"
+              tone="sky"
+              borderless
+              class="flex items-center justify-between gap-2 text-[12px] px-3 py-2"
+            >
+              <span class="font-mono text-label-primary break-all">
+                {{ systemProxyStatusText }}
+              </span>
+              <UiButton
+                size="xs"
+                variant="desktop"
+                class="shrink-0"
+                :loading="refreshingSystemProxy"
+                @click="refreshSystemProxyInOnboarding"
+              >
+                <template #icon><RefreshCw class="w-3 h-3" /></template>
+                {{ t('onboarding.refreshSystemProxy') }}
+              </UiButton>
+            </UiInsetPanel>
+            <div v-if="proxyMode === 'custom'" class="flex flex-col gap-2">
+              <div class="flex items-center gap-2">
+                <input
+                  v-model="customProxy"
+                  type="text"
+                  data-testid="onboarding-custom-proxy-input"
+                  :placeholder="t('onboarding.proxyPlaceholder')"
+                  class="ui-input flex-1 min-w-0 rounded-xl px-3 py-2 font-mono text-[12px]"
+                  @input="onCustomProxyInput"
+                />
+                <UiButton
+                  variant="desktop"
+                  size="sm"
+                  class="shrink-0 py-2"
+                  :disabled="!isEngineConnected"
+                  :loading="detectingUpstream"
+                  @click="detectUpstreamInOnboarding"
+                >
+                  <template #icon><Search class="w-3.5 h-3.5" /></template>
+                  {{ t('accelerator.detectProxy') }}
+                </UiButton>
+              </div>
+              <UpstreamCandidatesPanel
+                :candidates="detectedProxies"
+                :active-url="customProxy.trim()"
+                :note="detectProxyNote"
+                :note-tone="detectProxyNoteTone"
+                :action-label="t('accelerator.detectProxySelectAction')"
+                :can-compare="isEngineConnected"
+                :comparing="comparingCandidates"
+                :latency-map="candidateLatencyMap"
+                @select="selectUpstreamCandidate"
+                @dismiss="dismissDetectedProxies"
+                @compare="handleCompareCandidatesInOnboarding"
+              />
+            </div>
+            <UiInsetPanel v-if="proxyFeedback" tone="rose" class="text-[12px]">
+              {{ proxyFeedback }}
+            </UiInsetPanel>
           </div>
-          <UiInsetPanel v-if="proxyFeedback" tone="rose" class="text-[12px]">
-            {{ proxyFeedback }}
-          </UiInsetPanel>
-        </div>
-      </section>
+        </section>
+      </div>
 
-      <!-- 2. Tarou Extension Host Status -->
-      <section class="frosted-card rounded-2xl p-4 flex flex-col gap-3">
-        <div class="flex items-center justify-between gap-2 pb-2.5 hairline-b">
-          <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
-            <TarouDogIcon class="w-4 h-4 text-sys-blue" />
-            <span>{{ t('onboarding.tarouSection') }}</span>
+      <!-- Step 3: Tarou Extension Host Status (Optional) -->
+      <div
+        v-show="activeStep === 3"
+        id="onboarding-panel-3"
+        role="tabpanel"
+        aria-labelledby="onboarding-tab-3"
+        data-testid="onboarding-panel-3"
+        class="flex flex-col gap-2.5"
+      >
+        <section class="frosted-card rounded-2xl p-3.5 flex flex-col gap-2.5">
+          <div class="flex items-center justify-between gap-2 pb-2 hairline-b">
+            <div class="flex items-center gap-2 font-semibold text-[14px] text-label-primary">
+              <TarouDogIcon class="w-4 h-4 text-sys-blue" />
+              <span>{{ t('onboarding.tarouSection') }}</span>
+            </div>
+            <UiBadge :variant="store.tarouStatus.loaded ? 'green' : 'amber'" dot>
+              {{
+                store.tarouStatus.loaded
+                  ? t('onboarding.tarouMounted', { version: store.tarouStatus.version ?? '?' })
+                  : t('onboarding.tarouNotDetected')
+              }}
+            </UiBadge>
           </div>
-          <UiBadge :variant="store.tarouStatus.loaded ? 'green' : 'amber'" dot>
-            {{
-              store.tarouStatus.loaded
-                ? t('onboarding.tarouMounted', { version: store.tarouStatus.version ?? '?' })
-                : t('onboarding.tarouNotDetected')
-            }}
-          </UiBadge>
-        </div>
 
-        <template v-if="store.tarouStatus.loaded">
-          <UiInsetPanel tone="emerald" class="flex items-center gap-2.5 text-[12px]">
-            <CheckCircle2 class="w-4 h-4 shrink-0" />
-            <div class="min-w-0">
-              <div class="font-semibold">
+          <template v-if="store.tarouStatus.loaded">
+            <UiInsetPanel tone="emerald" class="flex items-center gap-2.5 text-[12px]">
+              <CheckCircle2 class="w-4 h-4 shrink-0" />
+              <div class="min-w-0">
+                <div class="font-semibold">
+                  {{
+                    t('onboarding.tarouAutoLoaded', {
+                      name: store.tarouStatus.name || 'Tarou',
+                      source: tarouSourceLabel,
+                    })
+                  }}
+                </div>
+                <div class="font-mono text-[11px] opacity-85 truncate">
+                  {{ store.tarouStatus.sourceDir }}
+                </div>
+              </div>
+            </UiInsetPanel>
+          </template>
+
+          <template v-else>
+            <UiInsetPanel borderless class="text-[12px] text-label-secondary leading-relaxed space-y-1 px-3 py-2.5">
+              <div class="font-semibold text-sys-amber">
                 {{
-                  t('onboarding.tarouAutoLoaded', {
-                    name: store.tarouStatus.name || 'Tarou',
-                    source: tarouSourceLabel,
-                  })
+                  tarouDirFound
+                    ? t('onboarding.tarouLoadFailedTitle', { source: tarouSourceLabel })
+                    : t('onboarding.tarouMissingTitle', { source: tarouSourceLabel })
                 }}
               </div>
-              <div class="font-mono text-[11px] opacity-85 truncate">
-                {{ store.tarouStatus.sourceDir }}
-              </div>
+              <p>
+                {{ t('onboarding.tarouMissingPrefix') }}<code class="code-chip">manifest.json</code>{{ t('onboarding.tarouMissingMid') }}<code class="code-chip">background.js</code>{{ t('onboarding.tarouMissingSuffix') }}
+              </p>
+              <p v-if="tarouProbeDetail" class="text-sys-red">
+                {{ t('onboarding.tarouProbeInfo', { error: tarouProbeDetail }) }}
+              </p>
+            </UiInsetPanel>
+            <div class="flex flex-wrap items-center gap-2">
+              <UiButton variant="primary" @click="store.selectTarouDir()">
+                <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+                {{ t('onboarding.selectTarouDir') }}
+              </UiButton>
+              <UiButton variant="desktop" :disabled="finishing" @click="skipTarouAndEnter">
+                {{ t('onboarding.skipTarou') }}
+              </UiButton>
             </div>
-          </UiInsetPanel>
-        </template>
+          </template>
 
-        <template v-else>
-          <UiInsetPanel borderless class="text-[12px] text-label-secondary leading-relaxed space-y-1 px-3 py-2.5">
-            <div class="font-semibold text-sys-amber">
-              {{
-                tarouDirFound
-                  ? t('onboarding.tarouLoadFailedTitle', { source: tarouSourceLabel })
-                  : t('onboarding.tarouMissingTitle', { source: tarouSourceLabel })
-              }}
-            </div>
-            <p>
-              {{ t('onboarding.tarouMissingPrefix') }}<code class="code-chip">manifest.json</code>{{ t('onboarding.tarouMissingMid') }}<code class="code-chip">background.js</code>{{ t('onboarding.tarouMissingSuffix') }}
-            </p>
-            <p v-if="tarouProbeDetail" class="text-sys-red">
-              {{ t('onboarding.tarouProbeInfo', { error: tarouProbeDetail }) }}
-            </p>
-          </UiInsetPanel>
-          <div class="flex items-center gap-2">
-            <UiButton variant="primary" @click="store.selectTarouDir()">
-              <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
-              {{ t('onboarding.selectTarouDir') }}
-            </UiButton>
-            <UiButton variant="desktop" :disabled="finishing" @click="skipTarouAndEnter">
-              {{ t('onboarding.skipTarou') }}
-            </UiButton>
-          </div>
-        </template>
-      </section>
+          <p class="text-[11px] text-label-tertiary leading-relaxed pt-1 hairline-t">
+            {{ t('onboarding.tarouOptionalHint') }}
+          </p>
+        </section>
+      </div>
 
-      <!-- Footer CTA -->
-      <div class="pt-0.5">
-        <UiButton
-          variant="primary"
-          size="md"
-          class="w-full py-2.5"
-          :loading="finishing"
-          @click="finishOnboarding"
-        >
-          {{ finishing ? t('onboarding.savingAndEnter') : t('onboarding.finishAndStart') }}
-        </UiButton>
+      <!-- Wizard Footer Navigation -->
+      <div class="flex items-center justify-between gap-2 pt-2 hairline-t">
+        <div class="flex items-center gap-2">
+          <UiButton
+            v-if="activeStep > 1"
+            data-testid="onboarding-prev-btn"
+            variant="desktop"
+            size="md"
+            :disabled="finishing"
+            @click="goPrevStep"
+          >
+            <template #icon><ChevronLeft class="w-3.5 h-3.5" /></template>
+            {{ t('onboarding.prevStep') }}
+          </UiButton>
+          <span v-else class="text-[11px] font-medium text-label-tertiary px-1">
+            {{ t('onboarding.stepCounter', { current: activeStep, total: 3 }) }}
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <template v-if="activeStep < 3">
+            <UiButton
+              data-testid="onboarding-quick-finish-btn"
+              variant="desktop"
+              size="md"
+              :loading="finishing"
+              @click="finishOnboarding"
+            >
+              {{ finishing ? t('onboarding.savingAndEnter') : t('onboarding.quickFinish') }}
+            </UiButton>
+            <UiButton
+              data-testid="onboarding-next-btn"
+              variant="primary"
+              size="md"
+              :disabled="finishing"
+              @click="goNextStep"
+            >
+              <span>{{ t('onboarding.nextStep') }}</span>
+              <ChevronRight class="w-3.5 h-3.5 -mr-0.5" />
+            </UiButton>
+          </template>
+          <UiButton
+            v-else
+            data-testid="onboarding-finish-btn"
+            variant="primary"
+            size="md"
+            class="px-5"
+            :loading="finishing"
+            @click="finishOnboarding"
+          >
+            {{ finishing ? t('onboarding.savingAndEnter') : t('onboarding.finishAndStart') }}
+          </UiButton>
+        </div>
       </div>
     </div>
   </div>
