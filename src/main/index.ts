@@ -67,6 +67,7 @@ import {
   LOW_WINDOW_OPACITY_TOAST_ID,
   WindowOpacityController,
 } from './windowOpacityController'
+import { OverlayLifecyclePool } from './window/overlayLifecyclePool'
 
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -118,6 +119,7 @@ let windowOpacityController: WindowOpacityController | null = null
 let ipcBridge: IpcBridge | null = null
 
 const runtimes = new Map<string, ProfileRuntime>()
+const appOverlayPool = new OverlayLifecyclePool()
 /**
  * In-flight `dispose()` per profile id. Hibernate / account switch removes the runtime from
  * `runtimes` before awaiting teardown, so a re-launch for the same id must wait here first:
@@ -185,6 +187,7 @@ const diagnostics = new DiagnosticsController({
   getEnvironment: buildDiagnosticsEnvironment,
   openGameDevTools: () => Boolean(getPrimaryRuntime()?.windowManager.showDevTools()),
 })
+appOverlayPool.register(diagnostics.toManagedOverlayEntry())
 
 // Observe main-process failures without changing crash semantics.
 process.on('uncaughtExceptionMonitor', (error, origin) => {
@@ -492,11 +495,10 @@ function handleBossKeyTriggered(): void {
   const muteOnHide = settings.bossKey.muteOnHide
   const shouldHide = !appSettingsManager.isBossKeyHidden()
   appSettingsManager.setBossKeyHidden(shouldHide)
-  extensionNotificationOverlay?.setBossKeyHidden(shouldHide)
 
   if (shouldHide) {
     ipcBridge?.closeTabOverflowMenu()
-    updateDialogWindow?.hideForBossKey()
+    appOverlayPool.hideForBossKey(muteOnHide)
     // Hide secondary runtimes before primary so docked secondary windows capture
     // their own visibility before the primary dock manager's onHide runs.
     const hideOrder = orderRuntimesForBossKey(
@@ -517,7 +519,7 @@ function handleBossKeyTriggered(): void {
       runtime.restoreFromBossKey()
     }
     getPrimaryRuntime()?.windowDockManager.syncAllDockedWindows()
-    updateDialogWindow?.restoreFromBossKey()
+    appOverlayPool.restoreFromBossKey()
     windowOpacityController?.resync()
   }
 }
@@ -888,18 +890,18 @@ async function bootstrap(): Promise<void> {
       const changes = diffAppSettingsChanges(prevSettings, settings)
       prevSettings = settings
       // Shell UIs always receive the full snapshot; only the native side effects are gated.
-      if (changes.theme || changes.language) {
-        extensionNotificationOverlay?.setAppearance({
+      if (changes.theme) {
+        appOverlayPool.syncTheme(settings.theme)
+      }
+      if (changes.language) {
+        appOverlayPool.syncLanguage(settings.language)
+      }
+      if ((changes.theme || changes.language) && updaterManager) {
+        updateDialogWindow?.pushSnapshot({
+          state: updaterManager.getState(),
           theme: settings.theme,
           language: settings.language,
         })
-        if (updaterManager) {
-          updateDialogWindow?.pushSnapshot({
-            state: updaterManager.getState(),
-            theme: settings.theme,
-            language: settings.language,
-          })
-        }
       }
       if (changes.extensionDesktopNotificationDisabled) {
         extensionNotificationOverlay?.clearAll()
@@ -1061,6 +1063,7 @@ async function bootstrap(): Promise<void> {
     onlyWhenUnfocused: initialSettings.windowOpacityOnlyWhenUnfocused,
     onEffectiveOpacityChanged: (opacity) => {
       const shouldDismissLowOpacityHint = !isLowWindowOpacity(opacity)
+      appOverlayPool.syncOpacity(opacity)
       for (const runtime of runtimes.values()) {
         runtime.syncWindowOpacity(opacity)
         if (shouldDismissLowOpacityHint) {
@@ -1080,6 +1083,7 @@ async function bootstrap(): Promise<void> {
     theme: initialSettings.theme,
     language: initialSettings.language,
   })
+  appOverlayPool.register(extensionNotificationOverlay.toManagedOverlayEntry())
 
   profileManager = new ProfileManager({
     userDataDir,
@@ -1266,6 +1270,11 @@ async function bootstrap(): Promise<void> {
       }
     },
   })
+  appOverlayPool.register(updateDialogWindow.toManagedOverlayEntry())
+  const initialEffectiveOpacity = windowOpacityController?.getEffectiveOpacity() ?? 1
+  if (initialEffectiveOpacity < 1) {
+    appOverlayPool.syncOpacity(initialEffectiveOpacity)
+  }
 
   updaterManager = new UpdaterManager({
     currentVersion: resolveAppVersion(appRootDir),
@@ -1429,12 +1438,8 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     disposeModifierGestureBinding = null
     gestureManager?.dispose()
     gestureManager = null
-    extensionNotificationOverlay?.dispose()
-    extensionNotificationOverlay = null
     quickSiteFaviconService?.dispose()
     quickSiteFaviconService = null
-    updateDialogWindow?.dispose()
-    updateDialogWindow = null
     if (!options?.keepUpdaterAlive) {
       updaterManager?.dispose()
       updaterManager = null
@@ -1443,7 +1448,9 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     backgroundPowerBlocker = null
     windowOpacityController?.dispose()
     windowOpacityController = null
-    diagnostics.dispose()
+    appOverlayPool.disposeAll()
+    extensionNotificationOverlay = null
+    updateDialogWindow = null
 
     if (engineManager) {
       await engineManager.stop()

@@ -29,6 +29,8 @@ import { GestureOverlay } from '../gestureOverlay'
 import { TopToastOverlay } from '../topToastOverlay'
 import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
 import type { TopChromeHeightAnimator } from '../window/topChromeAnimator'
+import type { WindowOverlayCoordinator } from '../window/windowOverlayCoordinator'
+import type { OsWindowTitleDeduper, WindowTitleSync } from '../window/windowTitleSync'
 import type { TrackpadSwipeConfig } from '../macTrackpadSwipeBack'
 import { WinSnapMaximizeController } from '../winSnapHelper'
 import { type GestureManager } from '../gestureManager'
@@ -133,8 +135,7 @@ export interface ExternalCompanionTab {
   isMuted: boolean
   wasMutedBeforeBossKey: boolean
   zoomFactor: number
-  titleSyncTimer: NodeJS.Timeout | null
-  titleSyncPending: boolean
+  titleSync: WindowTitleSync
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null
 }
@@ -175,6 +176,7 @@ export interface CompanionWindowEntry {
   floatingBallOverlay: FloatingBallOverlay
   gestureOverlay: GestureOverlay
   topToastOverlay: TopToastOverlay
+  overlayCoord: WindowOverlayCoordinator
   winSnapCtrl: WinSnapMaximizeController
   reloadGuard: ReloadMetricsGuard
   mobileScrollbarCssCtrl: MobileScrollbarCssController
@@ -200,25 +202,15 @@ export interface CompanionWindowEntry {
   pageTitle: string
   /** Normalized `data:image/png;base64,...` icon for the current external page, if any. */
   pageFaviconDataUrl: string | null
-  /** Last OS window title actually applied, so identical updates never reach DWM/WM. */
-  lastAppliedWindowTitle: string
-  /** Pending trailing edge of the 120ms title-sync throttle. */
-  titleSyncTimer: NodeJS.Timeout | null
-  /** True when a title arrived during the current throttle window. */
-  titleSyncPending: boolean
+  /** Deduplicates OS window title writes so identical updates never reach DWM/WM. */
+  titleDeduper: OsWindowTitleDeduper
+  /** Leading + trailing 120ms title-sync controller. */
+  titleSync: WindowTitleSync
   isProgrammaticResize: boolean
   programmaticResizeUntil: number
   macTilingTracker: MacTilingResizeTracker
   disposeTrackpadSwipe: (() => void) | null
   disposeModifierGesture: (() => void) | null
-  childPopups: Map<
-    BrowserWindow,
-    {
-      wasVisibleBeforeBossKey: boolean
-      wasMinimizedBeforeBossKey: boolean
-      wasMutedBeforeBossKey: boolean
-    }
-  >
   wasVisibleBeforeBossKey: boolean
   wasMinimizedBeforeBossKey: boolean
   wasMutedBeforeBossKey: boolean

@@ -191,19 +191,13 @@ import {
   buildTopChromeTierAndOrderSubmenu,
 } from './topBookmarkMenu'
 import { TopChromeHeightAnimator } from './window/topChromeAnimator'
+import { toManagedOverlayEntry } from './window/overlayLifecyclePool'
+import { WindowOverlayCoordinator } from './window/windowOverlayCoordinator'
+import { OsWindowTitleDeduper, WindowTitleSync } from './window/windowTitleSync'
 import type { CompanionTabSummary, CompanionWindowKind } from '@shared/types'
 
 export { COMPANION_TITLE_BAR_HEIGHT } from './companion/types'
 export { resolveCompanionEntryReloadAction } from './companion/geometry'
-
-/**
- * Leading + trailing throttle for OS window titles.
- *
- * Countdown / marquee pages rewrite `<title>` several times per second; forwarding each one
- * would push an IPC payload and a `setTitle` (which DWM treats as a taskbar change) at that
- * rate. The first update of a burst is applied immediately so the title never feels laggy.
- */
-const COMPANION_TITLE_SYNC_THROTTLE_MS = 120
 
 export class CompanionWindowManager {
   private profile: ProfileInfo
@@ -369,14 +363,10 @@ export class CompanionWindowManager {
   }
 
   private syncEntryWindowTitle(entry: CompanionWindowEntry): void {
-    if (entry.win.isDestroyed()) return
-    const nextTitle = this.buildEntryOsWindowTitle(
-      this.getEntryCurrentUrl(entry),
-      entry.pageTitle,
+    entry.titleDeduper.applyTitle(
+      entry.win,
+      this.buildEntryOsWindowTitle(this.getEntryCurrentUrl(entry), entry.pageTitle),
     )
-    if (nextTitle === entry.lastAppliedWindowTitle) return
-    entry.lastAppliedWindowTitle = nextTitle
-    entry.win.setTitle(nextTitle)
   }
 
   /** Applies the current title to the OS window and the titlebar renderer right away. */
@@ -386,30 +376,12 @@ export class CompanionWindowManager {
     this.pushEntryTitlebarState(entry)
   }
 
-  /** Leading + trailing throttled title sync (see `COMPANION_TITLE_SYNC_THROTTLE_MS`). */
   private scheduleEntryTitleSync(entry: CompanionWindowEntry): void {
-    if (entry.win.isDestroyed()) return
-    if (entry.titleSyncTimer) {
-      entry.titleSyncPending = true
-      return
-    }
-    this.applyEntryTitleSync(entry)
-    entry.titleSyncTimer = setTimeout(() => {
-      entry.titleSyncTimer = null
-      if (entry.titleSyncPending) {
-        entry.titleSyncPending = false
-        this.scheduleEntryTitleSync(entry)
-      }
-    }, COMPANION_TITLE_SYNC_THROTTLE_MS)
-    entry.titleSyncTimer.unref?.()
+    entry.titleSync.schedule()
   }
 
   private clearEntryTitleSyncTimer(entry: CompanionWindowEntry): void {
-    if (entry.titleSyncTimer) {
-      clearTimeout(entry.titleSyncTimer)
-      entry.titleSyncTimer = null
-    }
-    entry.titleSyncPending = false
+    entry.titleSync.clear()
   }
 
   setProfile(profile: ProfileInfo): void {
@@ -583,7 +555,7 @@ export class CompanionWindowManager {
   syncLanguage(): void {
     const language = this.getLanguage()
     for (const entry of this.windows.values()) {
-      entry.topToastOverlay.setLanguage(language)
+      entry.overlayCoord.setLanguage(language)
       if (!entry.win.isDestroyed()) {
         // Re-derives from the live URL: a window sitting on an external wiki must keep its page
         // title instead of being reset to the branded companion title.
@@ -909,7 +881,7 @@ export class CompanionWindowManager {
     this.lastSyncedTheme = normalized
     const bg = getCompanionBgForTheme(normalized)
     for (const entry of this.windows.values()) {
-      entry.topToastOverlay.setTheme(normalized)
+      entry.overlayCoord.setTheme(normalized, { backgroundColor: bg })
       if (!entry.win.isDestroyed()) {
         if (typeof entry.win.setBackgroundColor === 'function') {
           entry.win.setBackgroundColor(bg)
@@ -933,14 +905,6 @@ export class CompanionWindowManager {
       entry.rightMaskView?.setBackgroundColor(bg)
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
-      }
-      for (const popup of entry.childPopups.keys()) {
-        if (!popup.isDestroyed()) {
-          if (typeof popup.setBackgroundColor === 'function') {
-            popup.setBackgroundColor(bg)
-          }
-          applyWindowIconForTheme(popup, normalized)
-        }
       }
     }
   }
@@ -1155,6 +1119,20 @@ export class CompanionWindowManager {
       language: this.getLanguage(),
     })
 
+    const overlayCoord = new WindowOverlayCoordinator()
+    overlayCoord.registerOverlay(
+      toManagedOverlayEntry('bookmark-overlay', 'idle-recycle', bookmarkOverlay),
+    )
+    overlayCoord.registerOverlay(
+      toManagedOverlayEntry('floating-ball-overlay', 'idle-recycle', floatingBallOverlay),
+    )
+    overlayCoord.registerOverlay(
+      toManagedOverlayEntry('gesture-overlay', 'idle-recycle', gestureOverlay),
+    )
+    overlayCoord.registerOverlay(
+      toManagedOverlayEntry('top-toast-overlay', 'idle-recycle', topToastOverlay),
+    )
+
     const wc = gameView.webContents
     const wcId = wc.id
     wc.setBackgroundThrottling(!keepRunningInBackground)
@@ -1172,8 +1150,10 @@ export class CompanionWindowManager {
             isMuted: false,
             wasMutedBeforeBossKey: false,
             zoomFactor: initialZoom,
-            titleSyncTimer: null,
-            titleSyncPending: false,
+            titleSync: new WindowTitleSync({
+              isAlive: () => !entry.win.isDestroyed(),
+              apply: () => this.pushEntryTitlebarState(entry),
+            }),
             disposeTrackpadSwipe: null,
             disposeModifierGesture: null,
           }
@@ -1255,6 +1235,7 @@ export class CompanionWindowManager {
       floatingBallOverlay,
       gestureOverlay,
       topToastOverlay,
+      overlayCoord,
       winSnapCtrl: new WinSnapMaximizeController(),
       reloadGuard: new ReloadMetricsGuard({
         onSettled: (committedMetrics) => {
@@ -1300,13 +1281,14 @@ export class CompanionWindowManager {
       pageFaviconDataUrl: isExternalInitialUrl
         ? (this.getFaviconDataUrl?.(targetUrl) ?? null)
         : null,
-      lastAppliedWindowTitle: initialWindowTitle,
-      titleSyncTimer: null,
-      titleSyncPending: false,
+      titleDeduper: new OsWindowTitleDeduper(initialWindowTitle),
+      titleSync: new WindowTitleSync({
+        isAlive: () => !entry.win.isDestroyed(),
+        apply: () => this.applyEntryTitleSync(entry),
+      }),
       isProgrammaticResize: false,
       disposeTrackpadSwipe: null,
       disposeModifierGesture: null,
-      childPopups: new Map(),
       wasVisibleBeforeBossKey: false,
       wasMinimizedBeforeBossKey: false,
       wasMutedBeforeBossKey: false,
@@ -1397,10 +1379,7 @@ export class CompanionWindowManager {
     topToastOverlay.init(win)
     this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
     if (initialOpacity < 1) {
-      bookmarkOverlay.syncOpacity(initialOpacity)
-      floatingBallOverlay.syncOpacity(initialOpacity)
-      gestureOverlay.syncOpacity(initialOpacity)
-      topToastOverlay.syncOpacity(initialOpacity)
+      entry.overlayCoord.syncOpacity(win, initialOpacity)
     }
 
     this.registerOverlayManagers(entry)
@@ -1579,14 +1558,11 @@ export class CompanionWindowManager {
       entry.minimizeKeepAlive?.dispose()
       entry.beforeMouseGestureTracker.dispose()
       this.destroyAllEntryViews(entry)
-      this.closeEntryPopups(entry)
+      entry.overlayCoord.closeAllPopups()
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
       this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)
-      entry.bookmarkOverlay.dispose()
-      entry.floatingBallOverlay.dispose()
-      entry.gestureOverlay.dispose()
-      entry.topToastOverlay.dispose()
+      entry.overlayCoord.disposeManagedOverlays()
       if (typeof winWc?.id === 'number') {
         this.winWcToKey.delete(winWc.id)
       }
@@ -1632,85 +1608,33 @@ export class CompanionWindowManager {
   }
 
   private syncEntryChildAlwaysOnTop(entry: CompanionWindowEntry, alwaysOnTop: boolean): void {
-    entry.bookmarkOverlay.syncAlwaysOnTop(alwaysOnTop)
-    entry.floatingBallOverlay.syncAlwaysOnTop(alwaysOnTop)
-    entry.topToastOverlay.syncAlwaysOnTop(alwaysOnTop)
-    if (entry.win.isDestroyed()) return
-    for (const child of entry.win.getChildWindows()) {
-      if (!child.isDestroyed()) {
-        child.setAlwaysOnTop(alwaysOnTop, 'floating')
-      }
-    }
-    for (const popup of entry.childPopups.keys()) {
-      if (!popup.isDestroyed()) {
-        popup.setAlwaysOnTop(alwaysOnTop, 'floating')
-      }
-    }
+    entry.overlayCoord.syncAlwaysOnTop(entry.win, alwaysOnTop)
   }
 
   private trackEntryPopup(entry: CompanionWindowEntry, popup: BrowserWindow): void {
-    if (popup.isDestroyed()) return
-    if (entry.win.isDestroyed()) {
-      popup.close()
-      return
-    }
-    entry.childPopups.set(popup, {
-      wasVisibleBeforeBossKey: false,
-      wasMinimizedBeforeBossKey: false,
-      wasMutedBeforeBossKey: false,
+    entry.overlayCoord.trackPopupWindow(popup, {
+      isClosingOrDisposed: entry.win.isDestroyed(),
+      alwaysOnTop: !entry.win.isDestroyed() && entry.win.isAlwaysOnTop(),
+      windowOpacity: this.windowOpacity,
     })
-    if (entry.win.isAlwaysOnTop()) {
-      popup.setAlwaysOnTop(true, 'floating')
-    }
-    popup.once('closed', () => {
-      entry.childPopups.delete(popup)
-    })
-  }
-
-  private closeEntryPopups(entry: CompanionWindowEntry): void {
-    for (const popup of Array.from(entry.childPopups.keys())) {
-      if (!popup.isDestroyed()) {
-        popup.close()
-      }
-    }
-    entry.childPopups.clear()
   }
 
   private getEntryClipScreenBounds(entry: CompanionWindowEntry): Rectangle | null {
-    if (entry.win.isDestroyed() || entry.win.isMinimized() || !entry.win.isVisible()) {
-      return null
-    }
-    const contentBounds = entry.win.getContentBounds()
     const clip = entry.gameClipView.getBounds() ?? entry.lastClipBounds
-    if (!clip || clip.width <= 0 || clip.height <= 0) {
-      return null
-    }
-    return {
-      x: contentBounds.x + clip.x,
-      y: contentBounds.y + clip.y,
-      width: clip.width,
-      height: clip.height,
-    }
-  }
-
-  private shouldHideEntryForFocusLoss(entry: CompanionWindowEntry): boolean {
-    if (this.overlayPersistentWhenUnfocused) return false
-    return !entry.win.isFocused()
+    return WindowOverlayCoordinator.getGameClipScreenBounds(entry.win, clip)
   }
 
   private shouldShowEntryOverlay(entry: CompanionWindowEntry): boolean {
-    if (
-      entry.win.isDestroyed() ||
-      entry.win.isMinimized() ||
-      !entry.win.isVisible() ||
-      this.shouldHideEntryForFocusLoss(entry)
-    ) {
-      return false
-    }
-    if (!entry.metrics.hasGameColumn || entry.metrics.hasModalOverlay) {
-      return false
-    }
-    return this.getEntryClipScreenBounds(entry) !== null
+    return WindowOverlayCoordinator.shouldShowOverlay({
+      mainWindow: entry.win,
+      overlayPersistentWhenUnfocused: this.overlayPersistentWhenUnfocused,
+      isDragging: false,
+      onboardingActive: false,
+      hasGameLoadError: false,
+      clipScreenBounds: this.getEntryClipScreenBounds(entry),
+      metrics: entry.metrics,
+      requireGameColumn: true,
+    })
   }
 
   private getEntryTopToastAnchorBounds(entry: CompanionWindowEntry): Rectangle | null {
@@ -1760,15 +1684,15 @@ export class CompanionWindowManager {
   }
 
   private shouldShowEntryFloatingBallOverlay(entry: CompanionWindowEntry): boolean {
-    if (
-      entry.win.isDestroyed() ||
-      entry.win.isMinimized() ||
-      !entry.win.isVisible() ||
-      this.shouldHideEntryForFocusLoss(entry)
-    ) {
-      return false
-    }
-    return this.getEntryClipScreenBounds(entry) !== null
+    return WindowOverlayCoordinator.shouldShowOverlay({
+      mainWindow: entry.win,
+      overlayPersistentWhenUnfocused: this.overlayPersistentWhenUnfocused,
+      isDragging: false,
+      onboardingActive: false,
+      hasGameLoadError: false,
+      clipScreenBounds: this.getEntryClipScreenBounds(entry),
+      requireGameColumn: false,
+    })
   }
 
   private getEntryCurrentUrl(entry: CompanionWindowEntry): string {
@@ -1952,11 +1876,7 @@ export class CompanionWindowManager {
   }
 
   private clearTabTitleSyncTimer(tab: ExternalCompanionTab): void {
-    if (tab.titleSyncTimer) {
-      clearTimeout(tab.titleSyncTimer)
-      tab.titleSyncTimer = null
-    }
-    tab.titleSyncPending = false
+    tab.titleSync.clear()
   }
 
   private scheduleTabTitleSync(entry: CompanionWindowEntry, tab: ExternalCompanionTab): void {
@@ -1966,19 +1886,7 @@ export class CompanionWindowManager {
       this.scheduleEntryTitleSync(entry)
       return
     }
-    if (tab.titleSyncTimer) {
-      tab.titleSyncPending = true
-      return
-    }
-    this.pushEntryTitlebarState(entry)
-    tab.titleSyncTimer = setTimeout(() => {
-      tab.titleSyncTimer = null
-      if (tab.titleSyncPending) {
-        tab.titleSyncPending = false
-        this.scheduleTabTitleSync(entry, tab)
-      }
-    }, COMPANION_TITLE_SYNC_THROTTLE_MS)
-    tab.titleSyncTimer.unref?.()
+    tab.titleSync.schedule()
   }
 
   private getActiveExternalTab(entry: CompanionWindowEntry): ExternalCompanionTab | null {
@@ -2084,8 +1992,10 @@ export class CompanionWindowManager {
       isMuted: false,
       wasMutedBeforeBossKey: false,
       zoomFactor: entry.zoomFactor,
-      titleSyncTimer: null,
-      titleSyncPending: false,
+      titleSync: new WindowTitleSync({
+        isAlive: () => !entry.win.isDestroyed(),
+        apply: () => this.pushEntryTitlebarState(entry),
+      }),
       disposeTrackpadSwipe: null,
       disposeModifierGesture: null,
     }
@@ -3874,14 +3784,8 @@ export class CompanionWindowManager {
     for (const entry of this.windows.values()) {
       if (!entry.win.isDestroyed()) {
         applyOpacityToWindow(entry.win, opacity)
-        for (const child of entry.win.getChildWindows()) {
-          applyOpacityToWindow(child, opacity)
-        }
       }
-      entry.bookmarkOverlay.syncOpacity(opacity)
-      entry.floatingBallOverlay.syncOpacity(opacity)
-      entry.gestureOverlay.syncOpacity(opacity)
-      entry.topToastOverlay.syncOpacity(opacity)
+      entry.overlayCoord.syncOpacity(entry.win, opacity)
     }
   }
 
@@ -3921,11 +3825,7 @@ export class CompanionWindowManager {
           }
         }
       }
-      for (const popup of entry.childPopups.keys()) {
-        if (!popup.isDestroyed() && !popup.webContents.isDestroyed()) {
-          popup.webContents.setBackgroundThrottling(allowThrottling)
-        }
-      }
+      entry.overlayCoord.setKeepRunningInBackground(next)
     }
   }
 
@@ -3954,26 +3854,8 @@ export class CompanionWindowManager {
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
-      entry.bookmarkOverlay.hideImmediate()
-      entry.floatingBallOverlay.hideImmediate()
-      entry.topToastOverlay.hideImmediate()
-      for (const [popup, state] of Array.from(entry.childPopups.entries())) {
-        if (popup.isDestroyed()) {
-          entry.childPopups.delete(popup)
-          continue
-        }
-        const popupVis = captureWindowBossKeyVisibility(popup)
-        state.wasMinimizedBeforeBossKey = popupVis.wasMinimized
-        state.wasVisibleBeforeBossKey = popupVis.wasVisible
-        const pWc = popup.webContents
-        state.wasMutedBeforeBossKey = !pWc.isDestroyed() ? pWc.isAudioMuted() : false
-        if (muteOnHide && !pWc.isDestroyed()) {
-          pWc.setAudioMuted(true)
-        }
-        if (state.wasVisibleBeforeBossKey) {
-          popup.hide()
-        }
-      }
+      entry.overlayCoord.hideOverlaysForBossKey(muteOnHide)
+      entry.overlayCoord.hidePopupsForBossKey(muteOnHide)
       const entryVis = captureWindowBossKeyVisibility(entry.win)
       entry.wasMinimizedBeforeBossKey = entryVis.wasMinimized
       entry.wasVisibleBeforeBossKey = entryVis.wasVisible
@@ -4042,29 +3924,8 @@ export class CompanionWindowManager {
         },
       })
       const entryOnTop = entry.win.isAlwaysOnTop()
-      for (const [popup, state] of Array.from(entry.childPopups.entries())) {
-        if (popup.isDestroyed()) {
-          entry.childPopups.delete(popup)
-          continue
-        }
-        const pWc = popup.webContents
-        if (!pWc.isDestroyed()) {
-          pWc.setAudioMuted(state.wasMutedBeforeBossKey)
-        }
-        const popupWasVisible = state.wasVisibleBeforeBossKey
-        const popupWasMinimized = state.wasMinimizedBeforeBossKey
-        state.wasVisibleBeforeBossKey = false
-        state.wasMinimizedBeforeBossKey = false
-        restoreWindowBossKeyVisibility(popup, {
-          wasVisible: popupWasVisible,
-          wasMinimized: popupWasMinimized,
-          onAfterShow: () => {
-            if (entryOnTop) {
-              popup.setAlwaysOnTop(true, 'floating')
-            }
-          },
-        })
-      }
+      entry.overlayCoord.restorePopupsFromBossKey(entryOnTop)
+      entry.overlayCoord.restoreOverlaysFromBossKey(entryOnTop)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
     }
@@ -4083,14 +3944,11 @@ export class CompanionWindowManager {
       entry.minimizeKeepAlive?.dispose()
       entry.beforeMouseGestureTracker.dispose()
       this.destroyAllEntryViews(entry)
-      this.closeEntryPopups(entry)
+      entry.overlayCoord.closeAllPopups()
       this.gestureManager?.unregisterRuntime(entry.runtimeKey)
       this.bookmarkManager?.unregisterRuntime(entry.runtimeKey)
       this.floatingBallManager?.unregisterRuntime(entry.runtimeKey)
-      entry.bookmarkOverlay.dispose()
-      entry.floatingBallOverlay.dispose()
-      entry.gestureOverlay.dispose()
-      entry.topToastOverlay.dispose()
+      entry.overlayCoord.disposeManagedOverlays()
       this.dockManager.unregisterWindow(entry.windowKey)
       if (!entry.win.isDestroyed()) {
         entry.win.close()

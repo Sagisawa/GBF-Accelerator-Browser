@@ -60,6 +60,7 @@ import { UserscriptHost } from './userscriptHost'
 import { ToolPanelWindow } from './toolPanelWindow'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
+import { toManagedOverlayEntry } from './window/overlayLifecyclePool'
 import { configureGameSession } from './sessionStartup'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 
@@ -230,7 +231,6 @@ export class ProfileRuntime {
         this.windowDockManager.syncAlwaysOnTop(alwaysOnTop)
         this.extensionBridge.syncPopupsAlwaysOnTop(alwaysOnTop)
         this.companionWindows.syncAlwaysOnTop(alwaysOnTop)
-        this.immersiveHandleOverlay.syncAlwaysOnTop(alwaysOnTop)
       },
       initialWindowOpacity: this.getEffectiveWindowOpacity?.() ?? 1,
       onWindowFocusChanged: (focused) => {
@@ -542,6 +542,24 @@ export class ProfileRuntime {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
     })
+
+    // Register all profile overlays in the main window's overlay coordinator pool so opacity,
+    // always-on-top, theme, language, Boss Key, and teardown stay synchronized from one place.
+    this.windowManager.registerOverlay(
+      toManagedOverlayEntry('top-toast-overlay', 'idle-recycle', this.topToastOverlay),
+    )
+    this.windowManager.registerOverlay(
+      toManagedOverlayEntry('bookmark-overlay', 'idle-recycle', this.bookmarkOverlay),
+    )
+    this.windowManager.registerOverlay(
+      toManagedOverlayEntry('immersive-handle-overlay', 'lazy', this.immersiveHandleOverlay),
+    )
+    this.windowManager.registerOverlay(
+      toManagedOverlayEntry('floating-ball-overlay', 'idle-recycle', this.floatingBallOverlay),
+    )
+    this.windowManager.registerOverlay(
+      toManagedOverlayEntry('gesture-overlay', 'idle-recycle', this.gestureOverlay),
+    )
   }
 
   private async configureSession(navigate?: () => void): Promise<void> {
@@ -1179,22 +1197,15 @@ export class ProfileRuntime {
 
   setTheme(theme: AppTheme): void {
     this.windowManager.setTheme(theme)
-    this.topToastOverlay.setTheme(theme)
   }
 
   setLanguage(language: AppLanguage): void {
     this.windowManager.setLanguage(language)
-    this.topToastOverlay.setLanguage(language)
   }
 
   syncWindowOpacity(opacity: number): void {
     if (this.disposed) return
     this.windowManager.setWindowOpacity(opacity)
-    this.bookmarkOverlay.syncOpacity(opacity)
-    this.floatingBallOverlay.syncOpacity(opacity)
-    this.immersiveHandleOverlay.syncOpacity(opacity)
-    this.gestureOverlay.syncOpacity(opacity)
-    this.topToastOverlay.syncOpacity(opacity)
     this.companionWindows.syncWindowOpacity(opacity)
     this.extensionBridge.syncPopupsOpacity(opacity)
   }
@@ -1241,10 +1252,7 @@ export class ProfileRuntime {
     this.windowManager.syncWinNativeTopDragBand(0)
     this.extensionBridge.hidePopupsForBossKey(muteOnHide)
     this.companionWindows.hideForBossKey(muteOnHide)
-    this.topToastOverlay.hideImmediate()
-    this.bookmarkOverlay.hideImmediate()
-    this.immersiveHandleOverlay.hideImmediate()
-    this.floatingBallOverlay.hideImmediate()
+    this.windowManager.hideOverlaysForBossKey(muteOnHide)
     this.toolPanelWindow.hideForBossKey()
     this.windowManager.hideForBossKey(muteOnHide)
   }
@@ -1332,12 +1340,8 @@ export class ProfileRuntime {
     const disposeModifierGesture = this.disposeModifierGesture
     this.disposeModifierGesture = null
     disposeModifierGesture?.()
-    this.bookmarkOverlay.dispose()
-    this.floatingBallOverlay.dispose()
+    this.windowManager.disposeManagedOverlays()
     this.floatingBallManager.dispose()
-    this.gestureOverlay.dispose()
-    this.topToastOverlay.dispose()
-    this.immersiveHandleOverlay.dispose()
     this.syncDownloadTaskbarProgress([])
     this.companionWindows.dispose()
     this.toolPanelWindow.dispose()
