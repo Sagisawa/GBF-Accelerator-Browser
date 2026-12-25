@@ -741,9 +741,9 @@ export interface AppSettings {
   companionStartPage: CompanionStartPageConfig
   /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
   tarouToolbarButtonEnabled: boolean
-  /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled. */
+  /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled (opt-in, default off). */
   userscriptsToolbarButtonEnabled: boolean
-  /** Show the custom extensions button in the top toolbar when custom extensions are enabled. */
+  /** Show the custom extensions button in the top toolbar when custom extensions are enabled (opt-in, default off). */
   customExtensionsToolbarButtonEnabled: boolean
   /**
    * Keep the bookmark strip and floating ball visible (and clickable) while the window is not
@@ -822,8 +822,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   homePage: { ...DEFAULT_HOME_PAGE },
   companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
   tarouToolbarButtonEnabled: false,
-  userscriptsToolbarButtonEnabled: true,
-  customExtensionsToolbarButtonEnabled: true,
+  userscriptsToolbarButtonEnabled: false,
+  customExtensionsToolbarButtonEnabled: false,
   overlayPersistentWhenUnfocused: true,
   windowAutoSnapEnabled: true,
   raidIdAutoPasteEnabled: true,

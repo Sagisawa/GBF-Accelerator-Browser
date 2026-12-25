@@ -204,8 +204,8 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       companionStartPage: { mode: 'current', customUrl: '' },
       tarouToolbarButtonEnabled: false,
-      userscriptsToolbarButtonEnabled: true,
-      customExtensionsToolbarButtonEnabled: true,
+      userscriptsToolbarButtonEnabled: false,
+      customExtensionsToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
       windowAutoSnapEnabled: true,
       raidIdAutoPasteEnabled: true,
@@ -261,8 +261,8 @@ describe('AppSettingsManager', () => {
       homePage: { mode: 'top', customUrl: '' },
       companionStartPage: { mode: 'current', customUrl: '' },
       tarouToolbarButtonEnabled: false,
-      userscriptsToolbarButtonEnabled: true,
-      customExtensionsToolbarButtonEnabled: true,
+      userscriptsToolbarButtonEnabled: false,
+      customExtensionsToolbarButtonEnabled: false,
       overlayPersistentWhenUnfocused: true,
       windowAutoSnapEnabled: true,
       raidIdAutoPasteEnabled: true,
@@ -403,41 +403,47 @@ describe('AppSettingsManager', () => {
     ).toBe(false)
   })
 
-  it('defaults customExtensionsToolbarButtonEnabled to true and persists opt-out changes', () => {
+  it('defaults customExtensionsToolbarButtonEnabled to false and persists opt-in changes', () => {
     const dir = makeTempDir()
     const onSettingsChanged = vi.fn()
     const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
-    expect(mgr.getSettings().customExtensionsToolbarButtonEnabled).toBe(true)
+    expect(mgr.getSettings().customExtensionsToolbarButtonEnabled).toBe(false)
 
-    const disabled = mgr.setCustomExtensionsToolbarButtonEnabled(false)
-    expect(disabled.customExtensionsToolbarButtonEnabled).toBe(false)
+    const enabled = mgr.setCustomExtensionsToolbarButtonEnabled(true)
+    expect(enabled.customExtensionsToolbarButtonEnabled).toBe(true)
     expect(onSettingsChanged).toHaveBeenCalledWith(
-      expect.objectContaining({ customExtensionsToolbarButtonEnabled: false }),
+      expect.objectContaining({ customExtensionsToolbarButtonEnabled: true }),
     )
 
     const reloaded = new AppSettingsManager({ userDataDir: dir })
-    expect(reloaded.getSettings().customExtensionsToolbarButtonEnabled).toBe(false)
+    expect(reloaded.getSettings().customExtensionsToolbarButtonEnabled).toBe(true)
+
+    reloaded.setCustomExtensionsToolbarButtonEnabled(false)
+    expect(
+      new AppSettingsManager({ userDataDir: dir }).getSettings()
+        .customExtensionsToolbarButtonEnabled,
+    ).toBe(false)
   })
 
-  it('defaults userscriptsToolbarButtonEnabled to true and persists opt-out changes', () => {
+  it('defaults userscriptsToolbarButtonEnabled to false and persists opt-in changes', () => {
     const dir = makeTempDir()
     const onSettingsChanged = vi.fn()
     const mgr = new AppSettingsManager({ userDataDir: dir, onSettingsChanged })
-    expect(mgr.getSettings().userscriptsToolbarButtonEnabled).toBe(true)
+    expect(mgr.getSettings().userscriptsToolbarButtonEnabled).toBe(false)
 
-    const disabled = mgr.setUserscriptsToolbarButtonEnabled(false)
-    expect(disabled.userscriptsToolbarButtonEnabled).toBe(false)
+    const enabled = mgr.setUserscriptsToolbarButtonEnabled(true)
+    expect(enabled.userscriptsToolbarButtonEnabled).toBe(true)
     expect(onSettingsChanged).toHaveBeenCalledWith(
-      expect.objectContaining({ userscriptsToolbarButtonEnabled: false }),
+      expect.objectContaining({ userscriptsToolbarButtonEnabled: true }),
     )
 
     const reloaded = new AppSettingsManager({ userDataDir: dir })
-    expect(reloaded.getSettings().userscriptsToolbarButtonEnabled).toBe(false)
+    expect(reloaded.getSettings().userscriptsToolbarButtonEnabled).toBe(true)
 
-    reloaded.setUserscriptsToolbarButtonEnabled(true)
+    reloaded.setUserscriptsToolbarButtonEnabled(false)
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().userscriptsToolbarButtonEnabled,
-    ).toBe(true)
+    ).toBe(false)
   })
 
   it('defaults overlayPersistentWhenUnfocused to true and persists opt-out changes', () => {

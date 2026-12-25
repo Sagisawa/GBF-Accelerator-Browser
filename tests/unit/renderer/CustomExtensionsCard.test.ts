@@ -197,6 +197,6 @@ describe('CustomExtensionsCard.vue', () => {
     expect(toggleItemSpy).toHaveBeenCalledWith('0123456789abcdef', false)
 
     await wrapper.get('button[aria-label="在顶栏显示自定义扩展快捷图标"]').trigger('click')
-    expect(toolbarSpy).toHaveBeenCalledWith(false)
+    expect(toolbarSpy).toHaveBeenCalledWith(true)
   })
 })
