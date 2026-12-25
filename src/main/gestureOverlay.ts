@@ -5,8 +5,6 @@ import type { DiagnosticsSink } from './diagnostics'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
-export const DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS = 120_000
-
 export class GestureOverlay {
   private readonly host: TransparentOverlayWindow
   private readonly diagnosticsSink?: DiagnosticsSink
@@ -26,10 +24,7 @@ export class GestureOverlay {
   }) {
     this.diagnosticsSink = options.diagnosticsSink
     this.diagnosticsLabel = options.diagnosticsLabel ?? 'gesture-overlay'
-    const idleDestroyMs =
-      options.idleDestroyMs === undefined
-        ? DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS
-        : options.idleDestroyMs
+    const idleDestroyMs = options.idleDestroyMs ?? 0
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -77,13 +72,12 @@ export class GestureOverlay {
     if (this.disposed || this.host.isVisible()) return false
     this.clearFadeTimer()
     this.pendingFrame = null
-    return this.host.recycleIfHidden()
+    return typeof this.host.recycleIfHidden === 'function' ? this.host.recycleIfHidden() : false
   }
 
   toManagedOverlayEntry(id = 'gesture-overlay'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'idle-recycle',
       syncOpacity: (opacity) => this.syncOpacity(opacity),
       syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
       hideForBossKey: () => this.hideImmediate(),

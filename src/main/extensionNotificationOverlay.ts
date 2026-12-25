@@ -96,7 +96,6 @@ export class ExtensionNotificationOverlay {
   toManagedOverlayEntry(id = 'extension-notification-overlay'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'idle-recycle',
       syncTheme: (theme) => this.setAppearance({ theme }),
       syncLanguage: (language) => this.setAppearance({ language }),
       hideForBossKey: () => this.setBossKeyHidden(true),

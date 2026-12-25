@@ -1121,16 +1121,16 @@ export class CompanionWindowManager {
 
     const overlayCoord = new WindowOverlayCoordinator()
     overlayCoord.registerOverlay(
-      toManagedOverlayEntry('bookmark-overlay', 'idle-recycle', bookmarkOverlay),
+      toManagedOverlayEntry('bookmark-overlay', bookmarkOverlay),
     )
     overlayCoord.registerOverlay(
-      toManagedOverlayEntry('floating-ball-overlay', 'idle-recycle', floatingBallOverlay),
+      toManagedOverlayEntry('floating-ball-overlay', floatingBallOverlay),
     )
     overlayCoord.registerOverlay(
-      toManagedOverlayEntry('gesture-overlay', 'idle-recycle', gestureOverlay),
+      toManagedOverlayEntry('gesture-overlay', gestureOverlay),
     )
     overlayCoord.registerOverlay(
-      toManagedOverlayEntry('top-toast-overlay', 'idle-recycle', topToastOverlay),
+      toManagedOverlayEntry('top-toast-overlay', topToastOverlay),
     )
 
     const wc = gameView.webContents

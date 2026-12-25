@@ -17,7 +17,6 @@ import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
-import { applyOpacityToWindow } from './windowOpacityController'
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const MAX_ENTRIES = 2000
@@ -156,8 +155,6 @@ export class DiagnosticsController {
   private ready = false
   private handlersRegistered = false
   private disposed = false
-  private windowOpacity = 1
-  private alwaysOnTop = false
   private bossKeyHidden = false
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
@@ -254,22 +251,6 @@ export class DiagnosticsController {
     }
   }
 
-  syncOpacity(opacity: number): void {
-    this.windowOpacity = opacity
-    applyOpacityToWindow(this.window, opacity)
-  }
-
-  syncAlwaysOnTop(alwaysOnTop: boolean): void {
-    this.alwaysOnTop = Boolean(alwaysOnTop)
-    if (
-      this.window &&
-      !this.window.isDestroyed() &&
-      typeof this.window.setAlwaysOnTop === 'function'
-    ) {
-      this.window.setAlwaysOnTop(this.alwaysOnTop, 'floating')
-    }
-  }
-
   hideForBossKey(): void {
     this.bossKeyHidden = true
     const win = this.window
@@ -291,38 +272,24 @@ export class DiagnosticsController {
     }
   }
 
-  restoreFromBossKey(alwaysOnTop?: boolean): void {
+  restoreFromBossKey(): void {
     this.bossKeyHidden = false
     const wasVisible = this.wasVisibleBeforeBossKey
     const wasMinimized = this.wasMinimizedBeforeBossKey
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
-    const pinOnTop = typeof alwaysOnTop === 'boolean' ? alwaysOnTop : this.alwaysOnTop
     if (!this.window || this.window.isDestroyed()) return
     restoreWindowBossKeyVisibility(this.window, {
       wasVisible,
       wasMinimized,
-      onAfterShow: () => {
-        if (
-          pinOnTop &&
-          this.window &&
-          !this.window.isDestroyed() &&
-          typeof this.window.setAlwaysOnTop === 'function'
-        ) {
-          this.window.setAlwaysOnTop(true, 'floating')
-        }
-      },
     })
   }
 
   toManagedOverlayEntry(id = 'diagnostics'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'lazy',
-      syncOpacity: (opacity) => this.syncOpacity(opacity),
-      syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
       hideForBossKey: () => this.hideForBossKey(),
-      restoreFromBossKey: (alwaysOnTop) => this.restoreFromBossKey(alwaysOnTop),
+      restoreFromBossKey: () => this.restoreFromBossKey(),
       dispose: () => this.dispose(),
     }
   }
@@ -439,6 +406,7 @@ export class DiagnosticsController {
       return
     }
     const win = new BrowserWindow({
+      show: false,
       width: 1040,
       height: 720,
       minWidth: 720,
@@ -476,12 +444,6 @@ export class DiagnosticsController {
       void win.loadURL(new URL('diagnostics.html', rendererUrl).toString())
     } else {
       void win.loadFile(path.join(this.rendererDir, 'diagnostics.html'))
-    }
-    if (this.alwaysOnTop && typeof win.setAlwaysOnTop === 'function') {
-      win.setAlwaysOnTop(true, 'floating')
-    }
-    if (this.windowOpacity < 1) {
-      applyOpacityToWindow(win, this.windowOpacity)
     }
     this.window = win
     if (this.bossKeyHidden) {

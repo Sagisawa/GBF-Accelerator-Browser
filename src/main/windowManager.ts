@@ -2165,6 +2165,7 @@ export class WindowManager {
     })
     this.wasFullScreenHideViaAppBeforeBossKey = false
     this.overlayCoord.restorePopupsFromBossKey(this.alwaysOnTop)
+    this.overlayCoord.restoreOverlaysFromBossKey(this.alwaysOnTop)
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
     this.updateViewBounds()

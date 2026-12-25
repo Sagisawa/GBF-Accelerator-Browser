@@ -546,19 +546,19 @@ export class ProfileRuntime {
     // Register all profile overlays in the main window's overlay coordinator pool so opacity,
     // always-on-top, theme, language, Boss Key, and teardown stay synchronized from one place.
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('top-toast-overlay', 'idle-recycle', this.topToastOverlay),
+      toManagedOverlayEntry('top-toast-overlay', this.topToastOverlay),
     )
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('bookmark-overlay', 'idle-recycle', this.bookmarkOverlay),
+      toManagedOverlayEntry('bookmark-overlay', this.bookmarkOverlay),
     )
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('immersive-handle-overlay', 'lazy', this.immersiveHandleOverlay),
+      toManagedOverlayEntry('immersive-handle-overlay', this.immersiveHandleOverlay),
     )
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('floating-ball-overlay', 'idle-recycle', this.floatingBallOverlay),
+      toManagedOverlayEntry('floating-ball-overlay', this.floatingBallOverlay),
     )
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('gesture-overlay', 'idle-recycle', this.gestureOverlay),
+      toManagedOverlayEntry('gesture-overlay', this.gestureOverlay),
     )
   }
 

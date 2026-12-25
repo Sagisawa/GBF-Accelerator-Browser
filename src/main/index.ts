@@ -1063,7 +1063,6 @@ async function bootstrap(): Promise<void> {
     onlyWhenUnfocused: initialSettings.windowOpacityOnlyWhenUnfocused,
     onEffectiveOpacityChanged: (opacity) => {
       const shouldDismissLowOpacityHint = !isLowWindowOpacity(opacity)
-      appOverlayPool.syncOpacity(opacity)
       for (const runtime of runtimes.values()) {
         runtime.syncWindowOpacity(opacity)
         if (shouldDismissLowOpacityHint) {
@@ -1271,10 +1270,6 @@ async function bootstrap(): Promise<void> {
     },
   })
   appOverlayPool.register(updateDialogWindow.toManagedOverlayEntry())
-  const initialEffectiveOpacity = windowOpacityController?.getEffectiveOpacity() ?? 1
-  if (initialEffectiveOpacity < 1) {
-    appOverlayPool.syncOpacity(initialEffectiveOpacity)
-  }
 
   updaterManager = new UpdaterManager({
     currentVersion: resolveAppVersion(appRootDir),

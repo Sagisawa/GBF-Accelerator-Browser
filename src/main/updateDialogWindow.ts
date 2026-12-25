@@ -13,7 +13,6 @@ import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
-import { applyOpacityToWindow } from './windowOpacityController'
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 export type UpdateDialogPromptOutcome = 'update' | 'not-now' | 'skip' | 'handled'
@@ -50,7 +49,6 @@ export class UpdateDialogWindow {
   private win: BrowserWindow | null = null
   private loaded = false
   private disposed = false
-  private windowOpacity = 1
   private bossKeyHidden = false
   private wasVisibleBeforeBossKey = false
   private wasMinimizedBeforeBossKey = false
@@ -197,11 +195,6 @@ export class UpdateDialogWindow {
     restoreWindowBossKeyVisibility(this.win, { wasVisible, wasMinimized })
   }
 
-  syncOpacity(opacity: number): void {
-    this.windowOpacity = opacity
-    applyOpacityToWindow(this.win, opacity)
-  }
-
   syncTheme(theme: AppTheme): void {
     const normalized: AppTheme = theme === 'dark' ? 'dark' : 'light'
     const win = this.win
@@ -214,8 +207,6 @@ export class UpdateDialogWindow {
   toManagedOverlayEntry(id = 'update-dialog'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'lazy',
-      syncOpacity: (opacity) => this.syncOpacity(opacity),
       syncTheme: (theme) => this.syncTheme(theme),
       hideForBossKey: () => this.hideForBossKey(),
       restoreFromBossKey: () => this.restoreFromBossKey(),
@@ -303,9 +294,6 @@ export class UpdateDialogWindow {
     })
 
     win.setMenuBarVisibility(false)
-    if (this.windowOpacity < 1) {
-      applyOpacityToWindow(win, this.windowOpacity)
-    }
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
     const baseUrl = process.env.ELECTRON_RENDERER_URL

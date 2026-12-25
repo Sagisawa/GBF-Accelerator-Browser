@@ -169,7 +169,6 @@ export class TopToastOverlay {
   toManagedOverlayEntry(id = 'top-toast-overlay'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'idle-recycle',
       syncOpacity: (opacity) => this.syncOpacity(opacity),
       syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
       syncTheme: (theme) => this.setTheme(theme),

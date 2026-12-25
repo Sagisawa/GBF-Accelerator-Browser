@@ -144,19 +144,10 @@ import {
   type ManagedOverlayEntry,
 } from '../../src/main/window/overlayLifecyclePool'
 import { WindowOverlayCoordinator } from '../../src/main/window/windowOverlayCoordinator'
-import {
-  DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS,
-  GestureOverlay,
-} from '../../src/main/gestureOverlay'
+import { GestureOverlay } from '../../src/main/gestureOverlay'
 import { GestureManager } from '../../src/main/gestureManager'
-import {
-  BookmarkOverlay,
-  DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS,
-} from '../../src/main/bookmarkOverlay'
-import {
-  DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS,
-  FloatingBallOverlay,
-} from '../../src/main/floatingBallOverlay'
+import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
+import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
 import { DiagnosticsController } from '../../src/main/diagnostics'
 import { UpdateDialogWindow } from '../../src/main/updateDialogWindow'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
@@ -173,9 +164,8 @@ describe('OverlayLifecyclePool', () => {
     const pool = new OverlayLifecyclePool()
     const calls: string[] = []
 
-    const makeEntry = (id: string, policy: ManagedOverlayEntry['policy']): ManagedOverlayEntry => ({
+    const makeEntry = (id: string): ManagedOverlayEntry => ({
       id,
-      policy,
       syncOpacity: (o) => calls.push(`${id}:opacity:${o}`),
       syncAlwaysOnTop: (top) => calls.push(`${id}:top:${top}`),
       syncTheme: (t) => calls.push(`${id}:theme:${t}`),
@@ -186,8 +176,8 @@ describe('OverlayLifecyclePool', () => {
       dispose: () => calls.push(`${id}:dispose`),
     })
 
-    const unregA = pool.register(makeEntry('a', 'idle-recycle'))
-    pool.register(makeEntry('b', 'lazy'))
+    const unregA = pool.register(makeEntry('a'))
+    pool.register(makeEntry('b'))
     expect(pool.size).toBe(2)
 
     pool.syncOpacity(0.6)
@@ -217,7 +207,7 @@ describe('OverlayLifecyclePool', () => {
 
     // Replacing entry 'a' invalidates the old unregister callback
     calls.length = 0
-    pool.register(makeEntry('a', 'eager'))
+    pool.register(makeEntry('a'))
     unregA()
     expect(pool.has('a')).toBe(true)
 
@@ -226,11 +216,80 @@ describe('OverlayLifecyclePool', () => {
     expect(calls).toEqual(['a:dispose', 'b:dispose'])
   })
 
-  it('adapts minimal stub overlays cleanly via toManagedOverlayEntry', () => {
+  it('isolates throwing entries so Boss Key, broadcasts, and disposeAll never abort sibling overlays', () => {
+    const pool = new OverlayLifecyclePool()
+    const siblingCalls: string[] = []
+
+    pool.register({
+      id: 'broken',
+      syncOpacity: () => {
+        throw new Error('opacity failed')
+      },
+      syncAlwaysOnTop: () => {
+        throw new Error('top failed')
+      },
+      syncTheme: () => {
+        throw new Error('theme failed')
+      },
+      syncLanguage: () => {
+        throw new Error('lang failed')
+      },
+      syncDisplayMetrics: () => {
+        throw new Error('display failed')
+      },
+      hideForBossKey: () => {
+        throw new Error('hide failed')
+      },
+      restoreFromBossKey: () => {
+        throw new Error('restore failed')
+      },
+      dispose: () => {
+        throw new Error('dispose failed')
+      },
+    })
+    pool.register({
+      id: 'healthy',
+      syncOpacity: () => siblingCalls.push('opacity'),
+      syncAlwaysOnTop: () => siblingCalls.push('top'),
+      syncTheme: () => siblingCalls.push('theme'),
+      syncLanguage: () => siblingCalls.push('lang'),
+      syncDisplayMetrics: () => siblingCalls.push('display'),
+      hideForBossKey: () => siblingCalls.push('hide'),
+      restoreFromBossKey: () => siblingCalls.push('restore'),
+      dispose: () => siblingCalls.push('dispose'),
+    })
+
+    expect(() => {
+      pool.syncOpacity(0.5)
+      pool.syncAlwaysOnTop(true)
+      pool.syncTheme('dark')
+      pool.syncLanguage('en')
+      pool.syncDisplayMetrics()
+      pool.hideForBossKey(true)
+      pool.restoreFromBossKey(true)
+      pool.disposeAll()
+    }).not.toThrow()
+
+    expect(siblingCalls).toEqual([
+      'opacity',
+      'top',
+      'theme',
+      'lang',
+      'display',
+      'hide',
+      'restore',
+      'dispose',
+    ])
+    expect(pool.size).toBe(0)
+  })
+
+  it('adapts minimal stub overlays cleanly via toManagedOverlayEntry including syncLanguage/setLanguage', () => {
     const dispose = vi.fn()
     const hideImmediate = vi.fn()
-    const entry = toManagedOverlayEntry('stub', 'lazy', {
+    const syncLanguage = vi.fn()
+    const entry = toManagedOverlayEntry('stub', {
       hideImmediate,
+      syncLanguage,
       dispose,
     })
 
@@ -245,6 +304,7 @@ describe('OverlayLifecyclePool', () => {
       entry.dispose()
     }).not.toThrow()
 
+    expect(syncLanguage).toHaveBeenCalledWith('en')
     expect(hideImmediate).toHaveBeenCalledTimes(1)
     expect(dispose).toHaveBeenCalledTimes(1)
   })
@@ -262,9 +322,8 @@ describe('WindowOverlayCoordinator with pooled overlays and popups', () => {
     })
     expect(popup.setOpacity).toHaveBeenCalledWith(0.8)
 
-    const overlay = {
+    const overlay: ManagedOverlayEntry = {
       id: 'overlay-1',
-      policy: 'idle-recycle' as const,
       syncOpacity: vi.fn(),
       syncAlwaysOnTop: vi.fn(),
       syncTheme: vi.fn(),
@@ -307,8 +366,8 @@ describe('WindowOverlayCoordinator with pooled overlays and popups', () => {
   })
 })
 
-describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverlay)', () => {
-  it('recycles hidden GestureOverlay after idleDestroyMs, immediately via releaseIfHidden(), and recreates cleanly', () => {
+describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverlay)', () => {
+  it('keeps active GestureOverlay warm by default for zero first-stroke delay and releases on explicit releaseIfHidden()', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
     const overlay = new GestureOverlay({
@@ -337,23 +396,18 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
       const firstWin = createdWindows[1]!
       expect(firstWin.destroyed).toBe(false)
 
-      // Hide starts the 120s idle recycle countdown
+      // Hide keeps the overlay warm even after extended idle while gestures stay enabled
       overlay.hideImmediate()
-      vi.advanceTimersByTime(DEFAULT_GESTURE_OVERLAY_IDLE_DESTROY_MS - 1)
+      vi.advanceTimersByTime(600_000)
       expect(firstWin.destroy).not.toHaveBeenCalled()
 
-      vi.advanceTimersByTime(1)
+      // Explicit release reclaims immediately and next gesture recreates cleanly
+      expect(overlay.releaseIfHidden()).toBe(true)
       expect(firstWin.destroy).toHaveBeenCalledTimes(1)
 
-      // Next gesture recreates the window cleanly
       overlay.showFrame({ x: 0, y: 34, width: 480, height: 700 }, frame)
       const secondWin = createdWindows[2]!
       expect(secondWin).not.toBe(firstWin)
-
-      // Turning gestures off while hidden reclaims immediately via releaseIfHidden()
-      overlay.hideImmediate()
-      expect(overlay.releaseIfHidden()).toBe(true)
-      expect(secondWin.destroy).toHaveBeenCalledTimes(1)
     } finally {
       overlay.dispose()
     }
@@ -397,7 +451,7 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
     }
   })
 
-  it('recycles hidden BookmarkOverlay and FloatingBallOverlay after idleDestroyMs and recreates on next show', () => {
+  it('keeps enabled BookmarkOverlay/FloatingBallOverlay warm on temporary hide and releases immediately when disabled', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
     const bookmark = new BookmarkOverlay({
@@ -436,7 +490,24 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
       })
       const ballWin1 = createdWindows[2]!
 
-      // Disabling both overlays hides them and recycles after 120s
+      // Temporary hide (e.g. unfocused/minimized while feature stays enabled) keeps windows warm
+      bookmark.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: bookmarkState,
+      })
+      ball.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      vi.advanceTimersByTime(600_000)
+      expect(bookmarkWin1.destroy).not.toHaveBeenCalled()
+      expect(ballWin1.destroy).not.toHaveBeenCalled()
+
+      // Explicitly disabling bookmarks or floating balls immediately releases their overlay processes
       bookmark.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
@@ -449,13 +520,6 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
         theme: 'light',
         language: 'zh',
       })
-
-      vi.advanceTimersByTime(
-        Math.max(
-          DEFAULT_BOOKMARK_OVERLAY_IDLE_DESTROY_MS,
-          DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS,
-        ),
-      )
       expect(bookmarkWin1.destroy).toHaveBeenCalledTimes(1)
       expect(ballWin1.destroy).toHaveBeenCalledTimes(1)
 
@@ -473,18 +537,33 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
         language: 'zh',
       })
       expect(createdWindows).toHaveLength(5)
+
+      // Switching all floating balls out of overlay mode also releases immediately
+      const ballWin2 = createdWindows[4]!
+      ball.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: {
+          ...ballState,
+          balls: ballState.balls.map((b) => ({ ...b, displayMode: 'toolbar' as const })),
+        },
+        theme: 'light',
+        language: 'zh',
+      })
+      expect(ballWin2.destroy).toHaveBeenCalledTimes(1)
     } finally {
       bookmark.dispose()
       ball.dispose()
     }
   })
 
-  it('does not reset the idle recycle countdown on repeated hidden syncLayout/hide calls', () => {
+  it('does not reset an opt-in idleDestroyMs countdown on repeated hidden syncLayout/hide calls', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
     const bookmark = new BookmarkOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
+      idleDestroyMs: 120_000,
     })
 
     try {
@@ -494,10 +573,6 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
         list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
         hoveredIndex: null,
       }
-      const disabledState = {
-        ...enabledState,
-        config: { ...enabledState.config, enabled: false },
-      }
 
       bookmark.syncLayout({
         visible: true,
@@ -506,20 +581,20 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
       })
       const firstWin = createdWindows[1]!
 
-      // Disable once -> starts the 120s countdown
+      // Hide while still enabled -> starts the opt-in 120s countdown
       bookmark.syncLayout({
-        visible: true,
-        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
-        state: disabledState,
+        visible: false,
+        clipBounds: null,
+        state: enabledState,
       })
 
       // Repeated window move/focus syncs every 30s must NOT starve the 120s timer
       for (let i = 0; i < 3; i += 1) {
         vi.advanceTimersByTime(30_000)
         bookmark.syncLayout({
-          visible: true,
-          clipBounds: { x: i * 10, y: 34, width: 480, height: 700 },
-          state: disabledState,
+          visible: false,
+          clipBounds: null,
+          state: enabledState,
         })
       }
       expect(firstWin.destroy).not.toHaveBeenCalled()
@@ -534,7 +609,7 @@ describe('Overlay idle recycling (GestureOverlay, BookmarkOverlay, FloatingBallO
 })
 
 describe('DiagnosticsController and UpdateDialogWindow ManagedOverlayEntry support', () => {
-  it('manages DiagnosticsController opacity, alwaysOnTop, and Boss Key visibility via OverlayLifecyclePool', () => {
+  it('hides DiagnosticsController on Boss Key without flashing during hidden creation and ignores game opacity', () => {
     const pool = new OverlayLifecyclePool()
     const diagnostics = new DiagnosticsController({
       preloadDir: '/tmp/preload',
@@ -567,26 +642,32 @@ describe('DiagnosticsController and UpdateDialogWindow ManagedOverlayEntry suppo
     })
 
     pool.register(diagnostics.toManagedOverlayEntry())
-    pool.syncOpacity(0.75)
-
+    // Enabling diagnostics while Boss Key is active must construct with show: false (never pop up)
+    pool.hideForBossKey(true)
+    pool.syncOpacity(0.4)
     diagnostics.setEnabled(true)
-    const diagWin = createdWindows[0]!
-    expect(diagWin.setOpacity).toHaveBeenCalledWith(0.75)
 
+    const diagWin = createdWindows[0]!
+    expect(diagWin.isVisible()).toBe(false)
+    expect(diagWin.showInactive).not.toHaveBeenCalled()
+    expect(diagWin.setOpacity).not.toHaveBeenCalled()
+
+    // Restoring from Boss Key surfaces the deferred window at full opacity
+    pool.restoreFromBossKey(true)
+    expect(diagWin.showInactive).toHaveBeenCalledTimes(1)
+    expect(diagWin.isVisible()).toBe(true)
+    expect(diagWin.setOpacity).not.toHaveBeenCalled()
+
+    // Subsequent Boss Key hide/restore hides cleanly
     pool.hideForBossKey(true)
     expect(diagWin.hide).toHaveBeenCalledTimes(1)
     expect(diagWin.isVisible()).toBe(false)
-
-    diagWin.showInactive.mockClear()
-    pool.restoreFromBossKey(true)
-    expect(diagWin.showInactive).toHaveBeenCalledTimes(1)
-    expect(diagWin.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating')
 
     pool.disposeAll()
     expect(diagWin.destroy).toHaveBeenCalledTimes(1)
   })
 
-  it('syncs UpdateDialogWindow opacity and theme through ManagedOverlayEntry', () => {
+  it('syncs UpdateDialogWindow theme and Boss Key via ManagedOverlayEntry without dimming with game opacity', () => {
     const pool = new OverlayLifecyclePool()
     const dialog = new UpdateDialogWindow({
       preloadDir: '/tmp/preload',
@@ -620,10 +701,10 @@ describe('DiagnosticsController and UpdateDialogWindow ManagedOverlayEntry suppo
     })
 
     pool.register(dialog.toManagedOverlayEntry())
-    pool.syncOpacity(0.65)
+    pool.syncOpacity(0.4)
     dialog.open()
     const win = createdWindows[0]!
-    expect(win.setOpacity).toHaveBeenCalledWith(0.65)
+    expect(win.setOpacity).not.toHaveBeenCalled()
 
     pool.syncTheme('dark')
     expect(win.setBackgroundColor).toHaveBeenCalledWith('#090e18')

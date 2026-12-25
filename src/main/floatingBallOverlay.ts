@@ -15,7 +15,6 @@ import { TransparentOverlayWindow } from './transparentOverlayWindow'
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const FEEDBACK_DURATION_MS = 1900
-export const DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS = 120_000
 
 export class FloatingBallOverlay {
   private readonly host: TransparentOverlayWindow
@@ -41,10 +40,7 @@ export class FloatingBallOverlay {
     /** Idle timeout (ms) after hide before recycling the hidden overlay window; 0 disables. */
     idleDestroyMs?: number
   }) {
-    const idleDestroyMs =
-      options.idleDestroyMs === undefined
-        ? DEFAULT_FLOATING_BALL_OVERLAY_IDLE_DESTROY_MS
-        : options.idleDestroyMs
+    const idleDestroyMs = options.idleDestroyMs ?? 0
     this.host = new TransparentOverlayWindow({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
@@ -96,14 +92,13 @@ export class FloatingBallOverlay {
   }
 
   releaseIfHidden(): boolean {
-    if (this.host.isVisible()) return false
+    if (this.host.isVisible() || typeof this.host.recycleIfHidden !== 'function') return false
     return this.host.recycleIfHidden()
   }
 
   toManagedOverlayEntry(id = 'floating-ball-overlay'): ManagedOverlayEntry {
     return {
       id,
-      policy: 'idle-recycle',
       syncOpacity: (opacity) => this.syncOpacity(opacity),
       syncAlwaysOnTop: (alwaysOnTop) => this.syncAlwaysOnTop(alwaysOnTop),
       hideForBossKey: () => this.hideImmediate(),
@@ -165,10 +160,13 @@ export class FloatingBallOverlay {
 
     const { visible, clipBounds, state, theme, language } = params
     const activeBalls = state.balls.filter((b) => b.enabled && b.displayMode === 'overlay')
+    if (!state.enabled || activeBalls.length === 0) {
+      this.hideImmediate()
+      this.releaseIfHidden()
+      return
+    }
     if (
       !visible ||
-      !state.enabled ||
-      activeBalls.length === 0 ||
       !clipBounds ||
       clipBounds.width < FLOATING_BALL_SIZE_PX ||
       clipBounds.height < FLOATING_BALL_SIZE_PX
