@@ -10,7 +10,6 @@ import {
   type AppTheme,
   type BossKeyConfig,
   type CompanionStartPageConfig,
-  type CreateProfileInput,
   type DockState,
   type ExperimentalSectionId,
   type GameEntryId,
@@ -19,19 +18,13 @@ import {
   type ImmersiveHoverArea,
   type ImmersiveToolbarTriggerMode,
   type LogEntry,
-  type ManagedProxyState,
   type OpenCompanionInput,
-  type ProfileActionResult,
-  type ProfileInfo,
   type QuickSiteItem,
+  type SetProfileDockModeInput,
   type ToolPanelAttachmentMode,
   type TopChromeOrder,
   type TopChromeTier,
   type TrackpadSwipeBackDirection,
-  type RenameProfileInput,
-  type ReorderProfilesInput,
-  type SetProfileDockModeInput,
-  type SetProfileGameEntryInput,
   type UpdateStatusState,
   type WindowDockSide,
 } from '@shared/types'
@@ -51,12 +44,9 @@ import {
   type FloatingBallSaveResult,
   type FloatingBallState,
 } from '@shared/floatingBall'
-import { resolveCacheDirErrorKey, translate } from '@shared/i18n'
 import type {
   ClearAllDataInput,
   ClearAllDataResult,
-  ClearProfileSessionInput,
-  ClearProfileSessionResult,
   DataFileActionResult,
   ExportConfigInput,
   ImportConfigInput,
@@ -83,17 +73,9 @@ import { createShellLogBuffer, createShellStoreState } from './shell/state'
  * It is defined as a non-enumerable property so it never leaks into IPC payloads,
  * `JSON.stringify` fallbacks or deep-equality assertions on the raw log shape.
  */
-import {
-  formatByteSize,
-  type GoCacheTaskStatus,
-  type GoConfig,
-  type GoRuntimeStatus,
-  type LatencyTestResult,
-  type MigrateStandardMode,
-  type MigrateStandardResult,
-  type UpstreamCandidate,
-  type UpstreamDetectResult,
-} from './shell/types'
+import type { GoRuntimeStatus } from './shell/types'
+import { createEngineActions } from './shell/engineActions'
+import { createProfileActions } from './shell/profileActions'
 import { createTarouActions } from './shell/tarouActions'
 export { formatByteSize } from './shell/types'
 export type * from './shell/types'
@@ -122,6 +104,7 @@ export const useShellStore = defineStore('shell', () => {
   const pendingBookmarkEditIndex = shellState.pendingBookmarkEditIndex
   const pendingBookmarkTopBarFocus = shellState.pendingBookmarkTopBarFocus
   const pendingExperimentalSection = shellState.pendingExperimentalSection
+  const pendingSettingsSearchFocus = shellState.pendingSettingsSearchFocus
   const floatingBallState = shellState.floatingBallState
   const userscriptStatus = shellState.userscriptStatus
   const customExtensionsStatus = shellState.customExtensionsStatus
@@ -148,8 +131,6 @@ export const useShellStore = defineStore('shell', () => {
 
   let toastTimer: number | null = null
   let bookmarkStateLoaded = false
-  let observedCacheTaskKind: 'audit' | 'slim' | null = null
-  let lastStartedCacheTaskId: string | null = null
 
   const logBuffer = createShellLogBuffer(150)
   const MAX_LOGS = logBuffer.maxLogs
@@ -179,6 +160,65 @@ export const useShellStore = defineStore('shell', () => {
     'floatingBallState',
     'downloads',
   ] as const)
+
+  const {
+    resetTaskTracking,
+    refreshCacheTaskStatus,
+    refreshStatusOnly,
+    refreshEngineState,
+    setFollowSystemProxy,
+    refreshSystemProxy,
+    applyConfigPatch,
+    pickAndApplyCacheDir,
+    detectAndApplyAcgPowerCache,
+    openCacheFolder,
+    clearEngineCache,
+    auditEngineCache,
+    slimEngineCache,
+    cancelEngineCacheTask,
+    clearCacheFeedback,
+    migrateCacheToStandardDir,
+    detectUpstreamProxies,
+    testUpstreamLatency,
+    clearLogView,
+  } = createEngineActions({
+    engineInfo,
+    runtimeStatus,
+    cacheTaskStatus,
+    goConfig,
+    managedProxyState,
+    logs,
+    appSettings,
+    statusMessage,
+    cacheFeedback,
+    maxLogs: MAX_LOGS,
+    stampLogEntries,
+    clearPendingSseLogs: () => {
+      pendingSseLogs = []
+    },
+    capturePushEpochs: () => pushTracker.capture(),
+    applyIfUnchanged: (key, startEpochs, value, apply) => {
+      pushTracker.applyIfUnchanged(
+        key,
+        startEpochs as ReturnType<typeof pushTracker.capture>,
+        value as never,
+        apply as never,
+      )
+    },
+  })
+
+  const {
+    refreshProfiles,
+    createProfile,
+    setProfileGameEntry,
+    renameProfile,
+    reorderProfiles,
+    deleteProfile,
+    openProfile,
+    switchProfile,
+    hibernateProfile,
+    clearProfileSession,
+  } = createProfileActions({ profiles })
 
   function isAcceleratorViewActive(): boolean {
     if (!appSettingsLoaded.value) {
@@ -505,6 +545,7 @@ export const useShellStore = defineStore('shell', () => {
             pollTimer = null
           }
           pollTimer = window.setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return
             if (engineInfo.value.mode === 'unavailable') return
             if (Date.now() - lastSseStatusAt < 5000) return
             if (!isAcceleratorViewActive()) return
@@ -521,6 +562,7 @@ export const useShellStore = defineStore('shell', () => {
   }
 
   function dispose(): void {
+    resetTaskTracking()
     initGeneration += 1
     window.gbfShell?.setEngineLogStreamActive(false)
     for (const u of unsubs) u()
@@ -541,463 +583,6 @@ export const useShellStore = defineStore('shell', () => {
     bookmarkStateLoaded = false
     bookmarkStateLoading.value = false
     initialized = false
-  }
-
-  function finalizeObservedCacheTask(data: GoCacheTaskStatus): void {
-    if (data.is_auditing) {
-      observedCacheTaskKind = 'audit'
-      return
-    }
-    if (data.is_slimming) {
-      observedCacheTaskKind = 'slim'
-      return
-    }
-    if (!observedCacheTaskKind) return
-
-    const finishedKind = observedCacheTaskKind
-    observedCacheTaskKind = null
-    lastStartedCacheTaskId = null
-
-    if (finishedKind === 'audit' && data.last_audit_result) {
-      const res = data.last_audit_result
-      cacheFeedback.value = {
-        tone: 'emerald',
-        text: tr('accelerator.auditCompleted', {
-          scanned: res.scanned ?? 0,
-          healthy: res.healthy ?? 0,
-          corrupted: res.corrupted ?? 0,
-        }),
-      }
-      void refreshEngineState()
-      return
-    }
-
-    if (finishedKind === 'slim' && data.last_slim_result) {
-      const res = data.last_slim_result
-      const dirs = res.deleted_dirs ?? 0
-      const size = formatByteSize(res.freed_bytes ?? 0)
-      if (res.cancelled) {
-        cacheFeedback.value = {
-          tone: 'amber',
-          text: tr('accelerator.slimCancelled', { dirs, size }),
-        }
-      } else if (res.status === 'failed') {
-        cacheFeedback.value = {
-          tone: 'rose',
-          text: tr('accelerator.slimTaskFailed'),
-        }
-      } else if (res.status === 'partial_failed') {
-        cacheFeedback.value = {
-          tone: 'amber',
-          text: tr('accelerator.slimPartialFailed', { dirs, size }),
-        }
-      } else {
-        cacheFeedback.value = {
-          tone: 'emerald',
-          text: tr('accelerator.slimCompleted', { dirs, size }),
-        }
-      }
-      void refreshEngineState()
-    }
-  }
-
-  async function refreshCacheTaskStatus(): Promise<GoCacheTaskStatus | null> {
-    const resp = await window.gbfShell.controlRequest<GoCacheTaskStatus>({
-      method: 'GET',
-      path: '/api/cache/task-status',
-    })
-    if (resp.ok && resp.data) {
-      cacheTaskStatus.value = resp.data
-      finalizeObservedCacheTask(resp.data)
-      return resp.data
-    }
-    return null
-  }
-
-  async function refreshStatusOnly(): Promise<void> {
-    const api = window.gbfShell
-    const statusResp = await api.controlRequest<GoRuntimeStatus>({
-      method: 'GET',
-      path: '/api/status',
-    })
-    if (statusResp.ok && statusResp.data) {
-      runtimeStatus.value = statusResp.data
-    }
-  }
-
-  async function refreshEngineState(options?: { includeLogs?: boolean }): Promise<void> {
-    const api = window.gbfShell
-    const includeLogs = options?.includeLogs !== false
-    const startEpochs = pushTracker.capture()
-    const [nextInfo, nextManaged] = await Promise.all([
-      api.getEngineInfo(),
-      api.getManagedProxyState(),
-    ])
-    pushTracker.applyIfUnchanged('engineInfo', startEpochs, nextInfo, (v) => {
-      engineInfo.value = v
-    })
-    pushTracker.applyIfUnchanged('managedProxyState', startEpochs, nextManaged, (v) => {
-      managedProxyState.value = v
-    })
-    if (engineInfo.value.mode === 'unavailable') return
-
-    const [statusResp, cfgResp, taskResp, logsResp] = await Promise.all([
-      api.controlRequest<GoRuntimeStatus>({ method: 'GET', path: '/api/status' }),
-      api.controlRequest<{ ok?: boolean; config?: GoConfig }>({ method: 'GET', path: '/api/config' }),
-      api.controlRequest<GoCacheTaskStatus>({ method: 'GET', path: '/api/cache/task-status' }),
-      includeLogs
-        ? api.controlRequest<{ ok?: boolean; logs?: LogEntry[] }>({ method: 'GET', path: '/api/logs' })
-        : Promise.resolve(null),
-    ])
-    if (statusResp.ok && statusResp.data) {
-      runtimeStatus.value = statusResp.data
-    }
-    if (cfgResp.ok && cfgResp.data?.config) {
-      goConfig.value = cfgResp.data.config
-    }
-    if (logsResp && logsResp.ok && Array.isArray(logsResp.data?.logs)) {
-      pendingSseLogs = []
-      logs.value = stampLogEntries(logsResp.data.logs.slice(-MAX_LOGS))
-    }
-    if (taskResp.ok && taskResp.data) {
-      cacheTaskStatus.value = taskResp.data
-      finalizeObservedCacheTask(taskResp.data)
-    }
-  }
-
-  async function setFollowSystemProxy(enabled: boolean): Promise<ManagedProxyState> {
-    const next = await window.gbfShell.setFollowSystemProxy(Boolean(enabled))
-    managedProxyState.value = next
-    await refreshEngineState()
-    return next
-  }
-
-  async function refreshSystemProxy(): Promise<ManagedProxyState> {
-    const next = await window.gbfShell.refreshSystemProxy()
-    managedProxyState.value = next
-    await refreshEngineState()
-    return next
-  }
-
-  function tr(key: string, params?: Record<string, string | number>): string {
-    return translate(appSettings.value.language, key, params)
-  }
-
-  async function applyConfigPatch(patch: Partial<GoConfig>): Promise<boolean> {
-    statusMessage.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      code?: string
-      validation_code?: string
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: '/api/config/apply',
-      body: patch,
-    })
-    if (!resp.ok) {
-      const errorKey = resolveCacheDirErrorKey(resp.data ?? (resp.error ? { error: resp.error } : null))
-      statusMessage.value =
-        (errorKey ? tr(errorKey) : null) ??
-        resp.data?.message ??
-        resp.data?.error ??
-        resp.error ??
-        tr('accelerator.configApplyFailed')
-      return false
-    }
-    await refreshEngineState()
-    return true
-  }
-
-  async function applyCacheDirChange(cacheDir: string): Promise<void> {
-    cacheFeedback.value = null
-    const ok = await applyConfigPatch({ cache_dir: cacheDir })
-    if (ok) {
-      cacheFeedback.value = { tone: 'emerald', text: tr('accelerator.cacheDirUpdated') }
-      return
-    }
-    cacheFeedback.value = {
-      tone: 'rose',
-      text: statusMessage.value ?? tr('accelerator.configApplyFailed'),
-    }
-    statusMessage.value = null
-  }
-
-  async function pickAndApplyCacheDir(): Promise<void> {
-    const sel = await window.gbfShell.selectCacheDir()
-    if (sel.canceled || !sel.path) return
-    await applyCacheDirChange(sel.path)
-  }
-
-  async function detectAndApplyAcgPowerCache(): Promise<void> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{ found?: boolean; path?: string }>({
-      method: 'POST',
-      path: '/api/cache/detect-acgpower',
-    })
-    if (resp.ok && resp.data?.found && resp.data.path) {
-      await applyCacheDirChange(resp.data.path)
-    } else {
-      cacheFeedback.value = { tone: 'amber', text: tr('accelerator.acgpNotFound') }
-    }
-  }
-
-  async function openCacheFolder(): Promise<void> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      code?: string
-      validation_code?: string
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: '/api/cache/open-folder',
-    })
-    if (!resp.ok) {
-      const errorKey = resolveCacheDirErrorKey(resp.data ?? (resp.error ? { error: resp.error } : null))
-      cacheFeedback.value = {
-        tone: 'rose',
-        text:
-          (errorKey ? tr(errorKey) : null) ??
-          resp.data?.message ??
-          resp.data?.error ??
-          resp.error ??
-          tr('accelerator.openFolderFailed'),
-      }
-    }
-  }
-
-  async function clearEngineCache(ramOnly: boolean): Promise<boolean> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      disk_files_deleted?: number
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: `/api/cache/clear?ram_only=${ramOnly ? 'true' : 'false'}`,
-    })
-    if (!resp.ok) {
-      cacheFeedback.value = {
-        tone: 'rose',
-        text: resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.clearCacheFailed'),
-      }
-      return false
-    }
-    if (ramOnly) {
-      cacheFeedback.value = { tone: 'emerald', text: tr('accelerator.clearedRam') }
-    } else if (typeof resp.data?.disk_files_deleted === 'number') {
-      cacheFeedback.value = {
-        tone: 'emerald',
-        text: tr('accelerator.clearedAllWithCount', { count: resp.data.disk_files_deleted }),
-      }
-    } else {
-      cacheFeedback.value = { tone: 'emerald', text: tr('accelerator.clearedAll') }
-    }
-    await refreshEngineState()
-    return true
-  }
-
-  async function auditEngineCache(): Promise<boolean> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      task_id?: string | number
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: '/api/cache/audit',
-    })
-    if (!resp.ok) {
-      cacheFeedback.value = {
-        tone: 'rose',
-        text: resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.auditFailed'),
-      }
-      return false
-    }
-    observedCacheTaskKind = 'audit'
-    lastStartedCacheTaskId = resp.data?.task_id !== undefined ? String(resp.data.task_id) : null
-    const [taskData] = await Promise.all([refreshCacheTaskStatus(), refreshStatusOnly()])
-    if (!taskData || (!taskData.is_auditing && !taskData.last_audit_result)) {
-      observedCacheTaskKind = null
-      cacheFeedback.value = { tone: 'sky', text: tr('accelerator.auditStarted') }
-    }
-    return true
-  }
-
-  async function slimEngineCache(keep = 8): Promise<boolean> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      task_id?: string | number
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: `/api/cache/slim?keep=${keep}`,
-    })
-    if (!resp.ok) {
-      cacheFeedback.value = {
-        tone: 'rose',
-        text: resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.slimFailed'),
-      }
-      return false
-    }
-    observedCacheTaskKind = 'slim'
-    lastStartedCacheTaskId = resp.data?.task_id !== undefined ? String(resp.data.task_id) : null
-    const [taskData] = await Promise.all([refreshCacheTaskStatus(), refreshStatusOnly()])
-    if (!taskData || (!taskData.is_slimming && !taskData.last_slim_result)) {
-      observedCacheTaskKind = null
-      cacheFeedback.value = { tone: 'sky', text: tr('accelerator.slimStarted', { keep }) }
-    }
-    return true
-  }
-
-  async function cancelEngineCacheTask(): Promise<boolean> {
-    const taskId =
-      cacheTaskStatus.value?.active_task_id ??
-      runtimeStatus.value?.active_task_id ??
-      lastStartedCacheTaskId
-    const resp = await window.gbfShell.controlRequest<{ ok?: boolean; error?: string; message?: string }>({
-      method: 'POST',
-      path: '/api/cache/cancel-task',
-      body: taskId !== null && taskId !== undefined ? { task_id: String(taskId) } : undefined,
-    })
-    if (!resp.ok) {
-      cacheFeedback.value = {
-        tone: 'rose',
-        text: resp.data?.error ?? resp.data?.message ?? resp.error ?? tr('accelerator.cancelTaskFailed'),
-      }
-      return false
-    }
-    cacheFeedback.value = { tone: 'amber', text: tr('accelerator.cancelTaskSent') }
-    await Promise.all([refreshCacheTaskStatus(), refreshStatusOnly()])
-    return true
-  }
-
-  function clearCacheFeedback(): void {
-    cacheFeedback.value = null
-  }
-
-  async function migrateCacheToStandardDir(
-    mode: MigrateStandardMode = 'migrate',
-  ): Promise<MigrateStandardResult> {
-    cacheFeedback.value = null
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      new_dir?: string
-      code?: string
-      target_dir?: string
-      backup_dir?: string
-      error?: string
-      message?: string
-    }>({
-      method: 'POST',
-      path: '/api/cache/migrate-standard',
-      body: { mode },
-    })
-    if (!resp.ok || resp.data?.ok === false) {
-      const errMsg =
-        resp.data?.message ?? resp.data?.error ?? resp.error ?? tr('common.unknownError')
-      if (resp.data?.code === 'CACHE_MIGRATION_TARGET_NOT_EMPTY') {
-        return {
-          ok: false,
-          conflict: true,
-          targetDir: resp.data.target_dir,
-          backupDir: resp.data.backup_dir,
-          error: errMsg,
-        }
-      }
-      cacheFeedback.value = {
-        tone: 'rose',
-        text: tr('accelerator.migrateFailed', { error: errMsg }),
-      }
-      return { ok: false, error: errMsg }
-    }
-
-    const newDir = resp.data?.new_dir
-    await refreshEngineState()
-    cacheFeedback.value = {
-      tone: 'emerald',
-      text: newDir ? tr('accelerator.migrateSuccess', { path: newDir }) : tr('accelerator.cacheDirUpdated'),
-    }
-    return { ok: true, newDir }
-  }
-
-  async function detectUpstreamProxies(): Promise<UpstreamDetectResult> {
-    const resp = await window.gbfShell.controlRequest<{
-      ok?: boolean
-      found?: boolean
-      primary?: string
-      candidates?: Array<{ url?: string; name?: string; URL?: string; Name?: string }>
-      error?: string
-    }>({
-      method: 'GET',
-      path: '/api/upstream/detect',
-    })
-    if (!resp.ok || !resp.data) {
-      return {
-        ok: false,
-        found: false,
-        primary: '',
-        candidates: [],
-        error: resp.data?.error ?? resp.error ?? tr('accelerator.detectFailed'),
-      }
-    }
-    const candidates: UpstreamCandidate[] = Array.isArray(resp.data.candidates)
-      ? resp.data.candidates
-          .map((item) => ({
-            url: String(item.url ?? item.URL ?? '').trim(),
-            name: String(item.name ?? item.Name ?? '').trim(),
-          }))
-          .filter((item) => item.url.length > 0)
-      : []
-    const primary = String(resp.data.primary ?? candidates[0]?.url ?? '').trim()
-    return {
-      ok: true,
-      found: Boolean(resp.data.found) && candidates.length > 0,
-      primary,
-      candidates,
-    }
-  }
-
-  async function testUpstreamLatency(proxy?: string): Promise<LatencyTestResult> {
-    const params = new URLSearchParams()
-    const trimmed = proxy?.trim()
-    if (trimmed) {
-      params.set('proxy', trimmed)
-    }
-    const query = params.toString()
-    const resp = await window.gbfShell.controlRequest<LatencyTestResult>({
-      method: 'GET',
-      path: query ? `/api/latency-test?${query}` : '/api/latency-test',
-    })
-    if (!resp.ok || !resp.data) {
-      return {
-        ok: false,
-        error: resp.data?.error ?? resp.error ?? tr('accelerator.latencyReqFailed'),
-      }
-    }
-    return {
-      ok: Boolean(resp.data.ok),
-      target: resp.data.target,
-      route_desc: resp.data.route_desc,
-      cold_ms: resp.data.cold_ms,
-      warm_min_ms: resp.data.warm_min_ms,
-      warm_mid_ms: resp.data.warm_mid_ms,
-      warm_max_ms: resp.data.warm_max_ms,
-      warm_samples: Array.isArray(resp.data.warm_samples) ? resp.data.warm_samples : undefined,
-      error: resp.data.error,
-    }
-  }
-
-  function clearLogView(): void {
-    pendingSseLogs = []
-    logs.value = []
   }
 
   async function setRightWidthAsync(
@@ -1505,104 +1090,6 @@ export const useShellStore = defineStore('shell', () => {
     await setActiveTab('experimental')
   }
 
-  async function refreshProfiles(): Promise<ProfileInfo[]> {
-    const next = await window.gbfShell.listProfiles()
-    profiles.value = next
-    return next
-  }
-
-  async function createProfile(input: CreateProfileInput): Promise<ProfileActionResult> {
-    const plainInput: CreateProfileInput = {
-      name: String(input.name),
-      ...(input.color !== undefined ? { color: String(input.color) } : {}),
-      ...(input.gameEntry !== undefined ? { gameEntry: input.gameEntry } : {}),
-    }
-    const res = await window.gbfShell.createProfile(plainInput)
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function setProfileGameEntry(input: SetProfileGameEntryInput): Promise<ProfileActionResult> {
-    const res = await window.gbfShell.setProfileGameEntry({
-      id: String(input.id),
-      gameEntry: input.gameEntry,
-    })
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function renameProfile(input: RenameProfileInput): Promise<ProfileActionResult> {
-    const plainInput: RenameProfileInput = {
-      id: String(input.id),
-      name: String(input.name),
-      ...(input.color !== undefined ? { color: String(input.color) } : {}),
-    }
-    const res = await window.gbfShell.renameProfile(plainInput)
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function reorderProfiles(orderedIds: readonly string[]): Promise<ProfileActionResult> {
-    const plainInput: ReorderProfilesInput = {
-      orderedIds: orderedIds.map((id) => String(id)),
-    }
-    const res = await window.gbfShell.reorderProfiles(plainInput)
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function deleteProfile(id: string): Promise<ProfileActionResult> {
-    const res = await window.gbfShell.deleteProfile(String(id))
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function openProfile(id: string): Promise<ProfileActionResult> {
-    const res = await window.gbfShell.openProfile(String(id))
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function switchProfile(id: string): Promise<ProfileActionResult> {
-    const res = await window.gbfShell.switchProfile(String(id))
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function hibernateProfile(id: string): Promise<ProfileActionResult> {
-    const res = await window.gbfShell.hibernateProfile(String(id))
-    if (res.profiles) {
-      profiles.value = res.profiles
-    }
-    return res
-  }
-
-  async function clearProfileSession(
-    input: ClearProfileSessionInput,
-  ): Promise<ClearProfileSessionResult> {
-    const res = await window.gbfShell.clearProfileSession({
-      profileId: String(input.profileId),
-      ...(input.includeExtensionData !== undefined
-        ? { includeExtensionData: Boolean(input.includeExtensionData) }
-        : {}),
-    })
-    return res
-  }
-
   async function exportBrowserConfig(input?: ExportConfigInput): Promise<DataFileActionResult> {
     return window.gbfShell.exportBrowserConfig(
       input?.includeAccounts !== undefined
@@ -1773,6 +1260,23 @@ export const useShellStore = defineStore('shell', () => {
     const section = pendingExperimentalSection.value
     pendingExperimentalSection.value = null
     return section
+  }
+
+  function requestSettingsSearch(): void {
+    pendingSettingsSearchFocus.value = true
+    if (layout.value.activeTab !== 'experimental') {
+      if (typeof window !== 'undefined' && typeof window.gbfShell?.setActiveTab === 'function') {
+        void setActiveTab('experimental')
+      } else {
+        layout.value.activeTab = 'experimental'
+      }
+    }
+  }
+
+  function consumePendingSettingsSearch(): boolean {
+    const pending = pendingSettingsSearchFocus.value
+    pendingSettingsSearchFocus.value = false
+    return pending
   }
 
   async function updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState> {
@@ -2019,6 +1523,7 @@ export const useShellStore = defineStore('shell', () => {
     pendingBookmarkEditIndex,
     pendingBookmarkTopBarFocus,
     pendingExperimentalSection,
+    pendingSettingsSearchFocus,
     floatingBallState,
     userscriptStatus,
     customExtensionsStatus,
@@ -2162,6 +1667,8 @@ export const useShellStore = defineStore('shell', () => {
     consumePendingBookmarkEditIndex,
     consumePendingBookmarkTopBarFocus,
     consumePendingExperimentalSection,
+    requestSettingsSearch,
+    consumePendingSettingsSearch,
     setFloatingBallEnabled,
     setFloatingBallReloadOnSameUrl,
     addFloatingBall,

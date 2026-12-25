@@ -197,7 +197,7 @@ const totalApisText = computed(() => {
       </UiInsetPanel>
 
       <!-- Hero Cache Hit Rate & Distribution -->
-      <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] space-y-2.5 p-3">
+      <div class="surface-tile space-y-2.5 p-3">
         <div class="flex items-baseline justify-between gap-2">
           <div class="flex flex-col gap-0.5">
             <span class="text-fs-12 font-medium text-label-secondary">{{ t('accelerator.hitRateLabel') }}</span>
@@ -246,13 +246,13 @@ const totalApisText = computed(() => {
 
       <!-- Ports & CA Pinning -->
       <div class="grid grid-cols-2 gap-2">
-        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2">
+        <div class="surface-tile px-3 py-2">
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.portsLabel') }}</div>
           <div class="font-mono tnum text-fs-13 font-bold mt-0.5 text-label-primary">
             :{{ store.engineInfo.proxyPort }} / :{{ store.engineInfo.controlPort }}
           </div>
         </div>
-        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-3 py-2" :title="caTileTooltip">
+        <div class="surface-tile px-3 py-2" :title="caTileTooltip">
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.caPinningLabel') }}</div>
           <div
             class="flex items-center gap-1 mt-0.5 font-mono tnum text-fs-13 font-bold"
@@ -274,7 +274,7 @@ const totalApisText = computed(() => {
       <div class="grid grid-cols-3 gap-2">
         <div
           data-testid="accel-api-p50-tile"
-          class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2 flex flex-col justify-between"
+          class="surface-tile px-2.5 py-2 flex flex-col justify-between"
           :title="apiP50Tooltip"
         >
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.apiP50') }}</div>
@@ -305,13 +305,13 @@ const totalApisText = computed(() => {
             />
           </svg>
         </div>
-        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
+        <div class="surface-tile px-2.5 py-2">
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.connReuse') }}</div>
           <div class="font-mono tnum text-fs-14 font-bold mt-0.5 text-label-primary truncate">
             {{ connReuseText }}
           </div>
         </div>
-        <div class="rounded-xl border border-hairline bg-white/75 dark:bg-white/[0.04] px-2.5 py-2">
+        <div class="surface-tile px-2.5 py-2">
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.apiRequests') }}</div>
           <div class="font-mono tnum text-fs-14 font-bold mt-0.5 text-label-primary truncate">
             {{ totalApisText }}

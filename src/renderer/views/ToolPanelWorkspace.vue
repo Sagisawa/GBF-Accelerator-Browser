@@ -151,6 +151,14 @@ function onPanelTabShortcutKeyDown(event: KeyboardEvent): void {
     : event.ctrlKey && !event.metaKey
   if (!primaryModifier) return
   if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return
+  if (event.key.toLowerCase() === 'k') {
+    const targetEl = event.target instanceof Element ? event.target : null
+    if (!isEditableKeyboardTarget(event.target) || targetEl?.hasAttribute('data-settings-search-input')) {
+      event.preventDefault()
+      store.requestSettingsSearch()
+    }
+    return
+  }
   if (isEditableKeyboardTarget(event.target)) return
   if (!/^[1-7]$/.test(event.key)) return
   const idx = Number(event.key) - 1

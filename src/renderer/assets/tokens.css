@@ -1,0 +1,140 @@
+/* ==========================================================================
+   Design Tokens (Skyline Cockpit Material System)
+   Three-layer material model:
+     1. Canvas      — calm tinted ambient background
+     2. Glass       — true floating overlays (modal, onboarding, toast)
+     3. Card/Inset  — crisp solid-tinted content surfaces for sharp typography
+   ========================================================================== */
+@layer base {
+  :root {
+    color-scheme: light;
+
+    --bg-canvas: #eef2f7;
+    --mesh-1: rgba(56, 189, 248, 0.16);
+    --mesh-2: rgba(129, 140, 248, 0.13);
+    --mesh-3: rgba(52, 211, 153, 0.08);
+
+    --glass-bg: rgba(255, 255, 255, 0.68);
+    --glass-bg-solid: #fafcff;
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0%, rgba(255, 255, 255, 0) 46%);
+    --glass-border: rgba(255, 255, 255, 0.86);
+    --glass-edge: rgba(15, 23, 42, 0.07);
+    --glass-highlight: rgba(255, 255, 255, 0.96);
+    --glass-shadow: 0 12px 32px -14px rgba(15, 23, 42, 0.2), 0 2px 6px -2px rgba(15, 23, 42, 0.06);
+
+    --pill-bg: rgba(255, 255, 255, 0.96);
+    --pill-border: rgba(15, 23, 42, 0.07);
+    --pill-shadow: 0 1px 2px rgba(15, 23, 42, 0.07), 0 4px 10px -4px rgba(15, 23, 42, 0.11);
+
+    --float-bg: rgba(255, 255, 255, 0.94);
+    --float-border: rgba(15, 23, 42, 0.06);
+    --float-rim-top: rgba(255, 255, 255, 1);
+    --float-rim-bottom: rgba(15, 23, 42, 0.05);
+    --float-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), 0 4px 10px -4px rgba(15, 23, 42, 0.12);
+
+    /* Navigation bar glass: deliberately thinner than --glass-bg. Modals need
+       opacity for legibility; a 34px floating chip needs to show what's behind it. */
+    --nav-glass-bg: rgba(250, 252, 255, 0.42);
+    /* A hairline halo so dark labels survive bright content sliding underneath. */
+    --nav-text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
+
+    /* Specular sweep: cool skylight on light surfaces, since pure white is invisible there */
+    --specular: rgba(14, 165, 233, 0.13);
+
+    --card-bg: rgba(255, 255, 255, 0.92);
+    --card-border: rgba(15, 23, 42, 0.07);
+    --card-highlight: rgba(255, 255, 255, 0.95);
+    --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 24px -16px rgba(15, 23, 42, 0.14);
+
+    --inset-bg: rgba(241, 245, 249, 0.8);
+    --inset-border: rgba(15, 23, 42, 0.06);
+
+    --control-bg: rgba(255, 255, 255, 0.92);
+    --control-bg-hover: #f1f5f9;
+    --control-border: rgba(15, 23, 42, 0.11);
+    --control-text: #1e293b;
+    --input-bg: rgba(255, 255, 255, 0.85);
+    --input-bg-focus: #ffffff;
+
+    --hairline: rgba(15, 23, 42, 0.08);
+    --text-primary: #0f172a;
+    --text-secondary: #334155;
+    --text-muted: #64748b;
+
+    --sys-green: #047857;
+    --sys-green-bg: rgba(16, 185, 129, 0.1);
+    --sys-blue: #0369a1;
+    --sys-blue-bg: rgba(14, 165, 233, 0.1);
+    --sys-amber: #b45309;
+    --sys-amber-bg: rgba(245, 158, 11, 0.12);
+    --sys-red: #be123c;
+    --sys-red-bg: rgba(244, 63, 94, 0.1);
+
+    --spark-stroke: #0ea5e9;
+    --spark-fill: rgba(14, 165, 233, 0.16);
+  }
+
+  html.dark {
+    color-scheme: dark;
+
+    --bg-canvas: #090e18;
+    --mesh-1: rgba(56, 189, 248, 0.11);
+    --mesh-2: rgba(99, 102, 241, 0.1);
+    --mesh-3: rgba(16, 185, 129, 0.05);
+
+    --glass-bg: rgba(14, 21, 35, 0.72);
+    --glass-bg-solid: #0e1523;
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 44%);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-edge: rgba(0, 0, 0, 0.42);
+    --glass-highlight: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.68), 0 2px 8px -2px rgba(0, 0, 0, 0.4);
+
+    --pill-bg: rgba(255, 255, 255, 0.14);
+    --pill-border: rgba(255, 255, 255, 0.18);
+    --pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.42), 0 6px 16px -6px rgba(0, 0, 0, 0.52);
+
+    --float-bg: rgba(255, 255, 255, 0.15);
+    --float-border: rgba(255, 255, 255, 0.11);
+    --float-rim-top: rgba(255, 255, 255, 0.52);
+    --float-rim-bottom: rgba(0, 0, 0, 0.34);
+    --float-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 6px 16px -6px rgba(0, 0, 0, 0.55);
+
+    --nav-glass-bg: rgba(18, 26, 40, 0.52);
+    --nav-text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+
+    --specular: rgba(255, 255, 255, 0.2);
+
+    --card-bg: linear-gradient(180deg, rgba(23, 33, 53, 0.94) 0%, rgba(17, 25, 41, 0.94) 100%);
+    --card-border: rgba(148, 163, 184, 0.12);
+    --card-highlight: rgba(255, 255, 255, 0.06);
+    --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 28px -18px rgba(0, 0, 0, 0.72);
+
+    --inset-bg: rgba(8, 13, 24, 0.56);
+    --inset-border: rgba(148, 163, 184, 0.08);
+
+    --control-bg: rgba(255, 255, 255, 0.08);
+    --control-bg-hover: rgba(255, 255, 255, 0.14);
+    --control-border: rgba(148, 163, 184, 0.18);
+    --control-text: #f1f5f9;
+    --input-bg: rgba(7, 11, 20, 0.66);
+    --input-bg-focus: rgba(7, 11, 20, 0.92);
+
+    --hairline: rgba(148, 163, 184, 0.1);
+    --text-primary: #f8fafc;
+    --text-secondary: #d1dbe8;
+    --text-muted: #9fb0c6;
+
+    --sys-green: #6ee7b7;
+    --sys-green-bg: rgba(16, 185, 129, 0.15);
+    --sys-blue: #7dd3fc;
+    --sys-blue-bg: rgba(56, 189, 248, 0.15);
+    --sys-amber: #fcd34d;
+    --sys-amber-bg: rgba(245, 158, 11, 0.15);
+    --sys-red: #fda4af;
+    --sys-red-bg: rgba(244, 63, 94, 0.16);
+
+    --spark-stroke: #38bdf8;
+    --spark-fill: rgba(56, 189, 248, 0.18);
+  }
+}

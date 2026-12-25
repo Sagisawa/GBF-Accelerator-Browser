@@ -15,6 +15,7 @@ import {
 import {
   clampPanelFontScale,
   DEFAULT_PANEL_FONT_SCALE,
+  DEFAULT_PROFILE_NAME,
   getGameEntryUrl,
   MAX_PANEL_FONT_SCALE,
   MIN_PANEL_FONT_SCALE,
@@ -25,12 +26,18 @@ import {
   type GameEntryId,
   type GreeTouchEmulationMode,
   type HomePageMode,
+  type ProfileInfo,
   type ToolPanelAttachmentMode,
 } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
 import { useGlassTabBar } from '../composables/useGlassTabBar'
+import {
+  buildQuickSearchIndex,
+  type QuickSearchItem,
+} from '../lib/settingsSearchIndex'
 import BrandLogo from '../components/ui/BrandLogo.vue'
+import QuickSearchBox from '../components/ui/QuickSearchBox.vue'
 import UiBadge from '../components/ui/UiBadge.vue'
 import UiButton from '../components/ui/UiButton.vue'
 import UiCard from '../components/ui/UiCard.vue'
@@ -104,6 +111,82 @@ const subTabOptions = computed<
 const scrollContainerRef = ref<HTMLElement | null>(null)
 const heroUnitRef = ref<HTMLElement | null>(null)
 const subTabStickyRef = ref<HTMLElement | null>(null)
+const quickSearchRef = ref<InstanceType<typeof QuickSearchBox> | null>(null)
+
+const isMac = computed(() => store.appMeta.platform === 'darwin')
+const isEngineConnected = computed(() => store.engineInfo.mode !== 'unavailable')
+
+function displaySearchProfileName(profile: ProfileInfo): string {
+  if (profile.isDefault && profile.name === DEFAULT_PROFILE_NAME) {
+    return t('common.defaultAccount')
+  }
+  return profile.name
+}
+
+const quickSearchItems = computed(() =>
+  buildQuickSearchIndex({
+    t,
+    profiles: store.profiles,
+    currentProfileId: store.layout.profileId,
+    isMac: isMac.value,
+    isGreeEntry: isGreeEntry.value,
+    engineConnected: isEngineConnected.value,
+    displayProfileName: displaySearchProfileName,
+  }),
+)
+
+function focusQuickSearchFromShortcut(): void {
+  const container = scrollContainerRef.value
+  if (container && container.scrollTop > 0) {
+    container.scrollTop = 0
+  }
+  void nextTick(() => {
+    quickSearchRef.value?.focusAndSelect()
+  })
+}
+
+async function scrollAndFlashAnchor(anchor: string): Promise<void> {
+  await nextTick()
+  const root = scrollContainerRef.value
+  if (!root) return
+  const target = root.querySelector<HTMLElement>(`[data-settings-section="${anchor}"]`)
+  if (!target) return
+  target.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  flashSection(target)
+}
+
+function handleQuickSearchSelect(item: QuickSearchItem): void {
+  if (item.kind === 'profile') {
+    void store.switchProfile(item.profileId)
+    return
+  }
+  if (item.kind === 'action') {
+    if (item.actionId === 'toggle-theme') {
+      void store.toggleTheme()
+    } else if (item.actionId === 'open-companion') {
+      void store.openCompanionUrl()
+    } else if (item.actionId === 'clear-ram-cache') {
+      store.setActiveTab('accelerator')
+      void store.clearEngineCache(true)
+    } else if (item.actionId === 'reopen-onboarding') {
+      void store.completeOnboarding(false)
+    }
+    return
+  }
+  if (item.tab !== 'experimental') {
+    store.setActiveTab(item.tab)
+    return
+  }
+  if (item.subTab) {
+    activeSubTab.value = item.subTab
+  }
+  if (item.sectionAnchor === 'immersive') {
+    immersiveExpandTrigger.value += 1
+  }
+  if (item.sectionAnchor) {
+    void scrollAndFlashAnchor(item.sectionAnchor)
+  }
+}
 
 function getSubTabStickyThreshold(): number | null {
   const container = scrollContainerRef.value
@@ -376,11 +459,23 @@ async function scrollToPendingSection(): Promise<void> {
 
 onMounted(() => {
   void scrollToPendingSection()
+  if (store.consumePendingSettingsSearch()) {
+    focusQuickSearchFromShortcut()
+  }
 })
 
 onBeforeUnmount(() => {
   clearSectionFlash()
 })
+
+watch(
+  () => store.pendingSettingsSearchFocus,
+  (pending) => {
+    if (pending && store.consumePendingSettingsSearch()) {
+      focusQuickSearchFromShortcut()
+    }
+  },
+)
 
 watch(
   () => store.pendingExperimentalSection,
@@ -427,6 +522,13 @@ watch(
       </div>
 
       <HeroUpdateBanner v-if="activeSubTab !== 'maintenance'" />
+
+      <QuickSearchBox
+        ref="quickSearchRef"
+        :items="quickSearchItems"
+        :is-mac="isMac"
+        @select="handleQuickSearchSelect"
+      />
     </div>
 
     <!-- Settings Section Tab Bar (sticks below floating top nav-glass bar once scrolled) -->
@@ -507,7 +609,7 @@ watch(
     <!-- Sub-tab 1: General -->
     <div v-if="activeSubTab === 'general'" key="general" class="flex flex-col gap-4 animate-tab-in">
       <!-- Appearance Theme & Language Card -->
-      <UiCard>
+      <UiCard data-settings-section="appearance" class="scroll-mt-2">
         <UiCardHeader :title="t('settings.appearance.title')">
           <template #icon><Palette class="w-4 h-4 text-sys-blue" /></template>
         </UiCardHeader>
@@ -647,7 +749,7 @@ watch(
       </UiCard>
 
       <!-- GREE Touch Emulation Card (GREE entry only, sits right below Game Entry) -->
-      <UiCard v-if="isGreeEntry">
+      <UiCard v-if="isGreeEntry" data-settings-section="gree-touch">
         <UiCardHeader :title="t('settings.greeTouch.title')">
           <template #icon><MousePointerClick class="w-4 h-4 text-sys-blue" /></template>
           <template #badge><UiBadge variant="blue">{{ t('settings.greeTouch.badge') }}</UiBadge></template>
@@ -682,7 +784,7 @@ watch(
       </UiCard>
 
       <!-- GREE Background Audio Focus Emulation Card (GREE entry only, opt-in) -->
-      <UiCard v-if="isGreeEntry" data-testid="gree-focus-emulation-card">
+      <UiCard v-if="isGreeEntry" data-testid="gree-focus-emulation-card" data-settings-section="gree-focus">
         <UiCardHeader :title="t('settings.greeFocus.title')">
           <template #icon><Volume2 class="w-4 h-4 text-sys-blue" /></template>
           <template #badge><UiBadge variant="blue">{{ t('settings.greeFocus.badge') }}</UiBadge></template>
@@ -717,7 +819,7 @@ watch(
         </UiInsetPanel>
       </UiCard>
 
-      <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4 scroll-mt-2">
+      <div ref="windowBehaviorSectionRef" data-settings-section="window-behavior" class="flex flex-col gap-4 scroll-mt-2">
         <WindowBehaviorCard
           :expand-immersive-trigger="immersiveExpandTrigger"
         />
@@ -727,15 +829,15 @@ watch(
 
     <!-- Sub-tab 2: Labs & Add-ons -->
     <div v-else-if="activeSubTab === 'extensions'" key="extensions" class="flex flex-col gap-4 animate-tab-in">
-      <div ref="userscriptsSectionRef" class="scroll-mt-2">
+      <div ref="userscriptsSectionRef" data-settings-section="userscripts" class="scroll-mt-2">
         <UserscriptsCard />
       </div>
-      <div ref="extensionsSectionRef" class="scroll-mt-2">
+      <div ref="extensionsSectionRef" data-settings-section="extensions" class="scroll-mt-2">
         <CustomExtensionsCard />
       </div>
 
       <!-- Experimental Raid Animation CSS Card -->
-      <UiCard>
+      <UiCard data-settings-section="raid-anim">
         <UiCardHeader :title="t('settings.raidAnim.title')">
           <template #icon><FlaskConical class="w-4 h-4 text-sys-amber" /></template>
           <template #badge><UiBadge variant="amber">{{ t('settings.raidAnim.badge') }}</UiBadge></template>
@@ -783,12 +885,12 @@ watch(
 
     <!-- Sub-tab 3: Data & Maintenance -->
     <div v-else key="maintenance" class="flex flex-col gap-4 animate-tab-in">
-      <div ref="updateSectionRef">
+      <div ref="updateSectionRef" data-settings-section="update" class="scroll-mt-2">
         <UpdateCard />
       </div>
 
       <!-- Onboarding Card -->
-      <UiCard>
+      <UiCard data-settings-section="onboarding">
         <UiCardHeader :title="t('settings.onboarding.title')">
           <template #icon><Sparkles class="w-4 h-4 text-sys-blue" /></template>
           <template #actions>
@@ -803,7 +905,9 @@ watch(
         </p>
       </UiCard>
 
-      <DataBackupCard />
+      <div data-settings-section="data-backup" class="scroll-mt-2">
+        <DataBackupCard />
+      </div>
     </div>
   </div>
 </template>
