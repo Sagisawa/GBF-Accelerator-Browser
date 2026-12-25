@@ -55,6 +55,7 @@ import {
 } from '@main/windowOpacityController'
 import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { IPC_CHANNEL_SENDER_POLICY } from '@shared/ipcChannelPolicy'
 import { getResetWindowOpacityShortcutLabel } from '@shared/platform'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 
@@ -1582,6 +1583,66 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(setTopToastInteractive).toHaveBeenCalledWith(true)
     expect(setTopToastHover).toHaveBeenCalledWith(true)
     expect(handleTopToastAction).toHaveBeenCalledWith(LOW_WINDOW_OPACITY_RESTORE_ACTION_ID)
+
+    bridge.dispose()
+  })
+
+  it('maintains an exhaustive IPC_CHANNEL_SENDER_POLICY aligned with shell/game/overlay boundaries', async () => {
+    const allChannels = Object.values(IPC_CHANNELS)
+    const policyKeys = Object.keys(IPC_CHANNEL_SENDER_POLICY)
+    expect(policyKeys).toHaveLength(allChannels.length)
+    for (const ch of allChannels) {
+      expect(IPC_CHANNEL_SENDER_POLICY[ch]).toBeDefined()
+    }
+
+    // AGENTS.md protected game & overlay channels must never be marked shell-only.
+    const nonShellChannels = [
+      IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL,
+      IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED,
+      IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT,
+      IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION,
+      IPC_CHANNELS.FLOATING_BALL_SET_INTERACTIVE,
+      IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU,
+      IPC_CHANNELS.BOOKMARK_GET_STATE,
+      IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX,
+      IPC_CHANNELS.GAME_METRICS_CHANGED,
+      IPC_CHANNELS.GESTURE_POINTER_EVENT,
+      IPC_CHANNELS.BOOKMARK_MOUSE_INPUT,
+      IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED,
+      IPC_CHANNELS.GAME_INPUT_FOCUS_CHANGED,
+    ] as const
+    for (const ch of nonShellChannels) {
+      expect(IPC_CHANNEL_SENDER_POLICY[ch]).not.toBe('shell')
+    }
+
+    const { bridge, gameEvent, unknownEvent } = setupBridge()
+
+    // Every channel declared as 'shell' policy must be registered on ipcMain.
+    const shellPolicyChannels = allChannels.filter(
+      (ch) => IPC_CHANNEL_SENDER_POLICY[ch] === 'shell',
+    )
+    expect(shellPolicyChannels.length).toBeGreaterThan(70)
+    for (const ch of shellPolicyChannels) {
+      expect(
+        ipcHandlers.has(ch) || ipcOnListeners.has(ch),
+        `shell-policy channel "${ch}" must have a registered ipcMain handler`,
+      ).toBe(true)
+    }
+
+    // Representative shell-policy handlers must reject non-shell callers.
+    const throwingShellChannels = [
+      IPC_CHANNELS.APP_SET_THEME,
+      IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY,
+      IPC_CHANNELS.BOOKMARK_SET_LIST,
+      IPC_CHANNELS.GESTURE_UPDATE_CONFIG,
+      IPC_CHANNELS.UPDATE_CHECK,
+    ] as const
+    for (const ch of throwingShellChannels) {
+      expect(IPC_CHANNEL_SENDER_POLICY[ch]).toBe('shell')
+      const handler = ipcHandlers.get(ch)!
+      await expect(async () => handler(unknownEvent, true)).rejects.toThrow('Unauthorized IPC sender')
+      await expect(async () => handler(gameEvent, true)).rejects.toThrow('Unauthorized IPC sender')
+    }
 
     bridge.dispose()
   })
