@@ -47,6 +47,17 @@ const htmlEntries = fs
   .filter((file) => file.endsWith('.html'))
   .sort()
 
+function readCssWithImports(entryPath: string, seen = new Set<string>()): string {
+  const absPath = path.resolve(entryPath)
+  if (seen.has(absPath) || !fs.existsSync(absPath)) return ''
+  seen.add(absPath)
+  const raw = fs.readFileSync(absPath, 'utf8')
+  return raw.replace(/@import\s+["'](\.[^"']+)["']\s*;/g, (_match, relImport: string) => {
+    const childPath = path.resolve(path.dirname(absPath), relImport)
+    return readCssWithImports(childPath, seen)
+  })
+}
+
 describe('renderer entry Content-Security-Policy', () => {
   it('discovers every renderer entry html file', () => {
     expect(htmlEntries.length).toBeGreaterThanOrEqual(12)
@@ -78,7 +89,7 @@ describe('renderer entry Content-Security-Policy', () => {
   })
 
   it('keeps HarmonyOS Sans CJK fallback in Windows monospace, en UI, and diagnostics stacks', () => {
-    const mainCss = fs.readFileSync(path.join(rendererDir, 'assets', 'main.css'), 'utf8')
+    const mainCss = readCssWithImports(path.join(rendererDir, 'assets', 'main.css'))
     const winRootBlock = /html\.platform-win\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''
     const winEnBlock = /html\.platform-win\[lang="en"\]\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''
     const diagnosticsHtml = fs.readFileSync(path.join(rendererDir, 'diagnostics.html'), 'utf8')

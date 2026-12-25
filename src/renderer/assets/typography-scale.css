@@ -1,0 +1,191 @@
+/* ==========================================================================
+   Built-in Tool Panel Typography Scale & Numeric Helpers
+   Scoped to `.panel-font-scope` so top window chrome, standalone dialogs, and
+   overlays remain locked at 100% while all built-in panel pages scale cleanly
+   using whole CSS pixels (preventing fractional-pixel ClearType blur on Windows).
+   ========================================================================== */
+@layer base {
+  .tnum {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum";
+  }
+}
+
+@layer components {
+  html.platform-win {
+    --panel-fs-105: 11px;
+    --panel-fs-115: 12px;
+    --panel-fs-125: 13px;
+    --panel-fs-145: 14px;
+    --panel-fs-tab: 12px;
+    --panel-fs-subtab: 12px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="90"] {
+    --panel-fs-10: 9px;
+    --panel-fs-105: 10px;
+    --panel-fs-11: 10px;
+    --panel-fs-115: 10px;
+    --panel-fs-12: 11px;
+    --panel-fs-125: 11px;
+    --panel-fs-13: 12px;
+    --panel-fs-14: 13px;
+    --panel-fs-145: 13px;
+    --panel-fs-15: 14px;
+    --panel-fs-22: 20px;
+    --panel-fs-tab: 11px;
+    --panel-fs-subtab: 10px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="110"] {
+    --panel-fs-10: 11px;
+    --panel-fs-105: 12px;
+    --panel-fs-11: 12px;
+    --panel-fs-115: 13px;
+    --panel-fs-12: 13px;
+    --panel-fs-125: 14px;
+    --panel-fs-13: 14px;
+    --panel-fs-14: 15px;
+    --panel-fs-145: 16px;
+    --panel-fs-15: 17px;
+    --panel-fs-22: 24px;
+    --panel-fs-tab: 13px;
+    --panel-fs-subtab: 13px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="120"] {
+    --panel-fs-10: 12px;
+    --panel-fs-105: 13px;
+    --panel-fs-11: 13px;
+    --panel-fs-115: 14px;
+    --panel-fs-12: 14px;
+    --panel-fs-125: 15px;
+    --panel-fs-13: 16px;
+    --panel-fs-14: 17px;
+    --panel-fs-145: 17px;
+    --panel-fs-15: 18px;
+    --panel-fs-22: 26px;
+    --panel-fs-tab: 13px;
+    --panel-fs-subtab: 14px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="130"] {
+    --panel-fs-10: 13px;
+    --panel-fs-105: 14px;
+    --panel-fs-11: 14px;
+    --panel-fs-115: 15px;
+    --panel-fs-12: 16px;
+    --panel-fs-125: 16px;
+    --panel-fs-13: 17px;
+    --panel-fs-14: 18px;
+    --panel-fs-145: 19px;
+    --panel-fs-15: 20px;
+    --panel-fs-22: 29px;
+    --panel-fs-tab: 14px;
+    --panel-fs-subtab: 15px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="140"] {
+    --panel-fs-10: 14px;
+    --panel-fs-105: 15px;
+    --panel-fs-11: 15px;
+    --panel-fs-115: 16px;
+    --panel-fs-12: 17px;
+    --panel-fs-125: 18px;
+    --panel-fs-13: 18px;
+    --panel-fs-14: 20px;
+    --panel-fs-145: 20px;
+    --panel-fs-15: 21px;
+    --panel-fs-22: 31px;
+    --panel-fs-tab: 14px;
+    --panel-fs-subtab: 16px;
+  }
+
+  .panel-font-scope[data-panel-font-scale="150"] {
+    --panel-fs-10: 15px;
+    --panel-fs-105: 16px;
+    --panel-fs-11: 17px;
+    --panel-fs-115: 17px;
+    --panel-fs-12: 18px;
+    --panel-fs-125: 19px;
+    --panel-fs-13: 20px;
+    --panel-fs-14: 21px;
+    --panel-fs-145: 22px;
+    --panel-fs-15: 23px;
+    --panel-fs-22: 33px;
+    --panel-fs-tab: 15px;
+    --panel-fs-subtab: 17px;
+  }
+}
+
+@utility text-fs-10 {
+  font-size: var(--panel-fs-10, 10px);
+}
+
+@utility text-fs-105 {
+  font-size: var(--panel-fs-105, 10.5px);
+}
+
+@utility text-fs-11 {
+  font-size: var(--panel-fs-11, 11px);
+}
+
+@utility text-fs-115 {
+  font-size: var(--panel-fs-115, 11.5px);
+}
+
+@utility text-fs-12 {
+  font-size: var(--panel-fs-12, 12px);
+}
+
+@utility text-fs-125 {
+  font-size: var(--panel-fs-125, 12.5px);
+}
+
+@utility text-fs-13 {
+  font-size: var(--panel-fs-13, 13px);
+}
+
+@utility text-fs-14 {
+  font-size: var(--panel-fs-14, 14px);
+}
+
+@utility text-fs-145 {
+  font-size: var(--panel-fs-145, 14.5px);
+}
+
+@utility text-fs-15 {
+  font-size: var(--panel-fs-15, 15px);
+}
+
+@utility text-fs-22 {
+  font-size: var(--panel-fs-22, 22px);
+}
+
+@utility text-fs-tab {
+  font-size: var(--panel-fs-tab, 11.5px);
+}
+
+@utility text-fs-subtab {
+  font-size: var(--panel-fs-subtab, 11.5px);
+}
+
+@layer utilities {
+  /* Snap fractional .5px font sizes to whole CSS pixels on Windows so glyphs
+     do not straddle device pixel rows at 100%/125%/150% display scaling. */
+  html.platform-win .text-\[10\.5px\] {
+    font-size: 11px;
+  }
+
+  html.platform-win .text-\[11\.5px\] {
+    font-size: 12px;
+  }
+
+  html.platform-win .text-\[12\.5px\] {
+    font-size: 13px;
+  }
+
+  html.platform-win .text-\[14\.5px\] {
+    font-size: 14px;
+  }
+}

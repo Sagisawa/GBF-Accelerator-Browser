@@ -1,0 +1,222 @@
+/* ==========================================================================
+   Materials & Shared Surfaces
+   ========================================================================== */
+@layer components {
+  .app-canvas {
+    background-color: var(--bg-canvas);
+    background-image:
+      radial-gradient(38rem 24rem at -12% -12%, var(--mesh-1), transparent 62%),
+      radial-gradient(32rem 24rem at 112% 112%, var(--mesh-2), transparent 64%),
+      radial-gradient(24rem 18rem at 78% -12%, var(--mesh-3), transparent 66%);
+  }
+
+  .liquid-glass {
+    background: var(--glass-sheen), var(--glass-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 0 0 0.5px var(--glass-edge),
+      var(--glass-shadow);
+  }
+
+  .top-chrome-bar {
+    background-color: var(--glass-bg-solid);
+    border-bottom: 1px solid var(--hairline);
+    color: var(--text-primary);
+  }
+
+  .titlebar-drag {
+    -webkit-app-region: drag;
+  }
+
+  .titlebar-no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .liquid-pill {
+    background: var(--glass-sheen), var(--pill-bg);
+    border: 1px solid var(--pill-border);
+    box-shadow: inset 0 1px 0 var(--glass-highlight), var(--pill-shadow);
+  }
+
+  /* Floating navigation bar. Thinner glass than .liquid-glass and a much tighter
+     shadow: at 34px tall the modal shadow reads as grime rather than lift.
+     A smaller blur radius keeps the edges of passing content legible as motion. */
+  .nav-glass {
+    background-color: var(--nav-glass-bg);
+    text-shadow: var(--nav-text-shadow);
+    -webkit-backdrop-filter: blur(14px) saturate(180%);
+    backdrop-filter: blur(14px) saturate(180%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 0 0 0.5px var(--glass-edge),
+      0 2px 10px -4px var(--glass-edge);
+  }
+
+  /* Windows' CJK UI face (Microsoft YaHei UI) has no 500 weight, so the
+     medium labels fall back to regular and read thinner than PingFang SC on
+     macOS. Dropping the white halo and giving the trough more body keeps
+     contrast balanced without changing the macOS material. */
+  html.platform-win:not(.dark) .nav-glass {
+    --nav-glass-bg: rgba(250, 252, 255, 0.52);
+    --nav-text-shadow: none;
+  }
+
+  /* Small glass sphere for single-icon controls that float on scrolled content.
+     Reuses the shared glass tokens so it sits in the same material family. */
+  .glass-orb {
+    background-color: var(--glass-bg);
+    -webkit-backdrop-filter: blur(18px) saturate(170%);
+    backdrop-filter: blur(18px) saturate(170%);
+    border: 1px solid var(--glass-border);
+    box-shadow:
+      inset 0 1px 0 var(--glass-highlight),
+      0 2px 8px -4px var(--glass-edge);
+  }
+
+  /* Pointer-following specular sweep for the floating bar. Only opacity and
+     background-position change, never layout: the host writes --specular-x/y
+     per animation frame and nothing reflows. */
+  .nav-specular {
+    position: relative;
+  }
+
+  .nav-specular::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: var(--specular-opacity, 0);
+    transition: opacity 220ms var(--ease-fluid);
+    background-image: radial-gradient(
+      104px 44px at var(--specular-x, 50%) var(--specular-y, 50%),
+      var(--specular),
+      transparent 72%
+    );
+  }
+
+  /* Raised glass float: bright 1px top rim + dark bottom lip sells thickness
+     at 26px height, where a real bevel has no room to exist. */
+  .glass-float {
+    background-color: var(--float-bg);
+    border: 1px solid var(--float-border);
+    box-shadow:
+      inset 0 1px 0 var(--float-rim-top),
+      inset 0 -1px 0 var(--float-rim-bottom),
+      var(--float-shadow);
+  }
+
+  .frosted-card {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    box-shadow: inset 0 1px 0 var(--card-highlight), var(--card-shadow);
+  }
+
+  /* Fully opaque elevated popover surface so underlying text/controls never
+     bleed through floating dropdown menus without needing extra backdrop blur. */
+  .surface-popover {
+    background: #ffffff;
+    border: 1px solid var(--card-border);
+    box-shadow: inset 0 1px 0 var(--card-highlight), var(--glass-shadow);
+  }
+
+  html.dark .surface-popover {
+    background: linear-gradient(180deg, #172135 0%, #111929 100%);
+  }
+
+  .inset-panel {
+    background: var(--inset-bg);
+    border: 1px solid var(--inset-border);
+  }
+
+  .soft-tile {
+    background: var(--inset-bg);
+  }
+
+  .surface-tile {
+    border-radius: 0.75rem;
+    border: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.75);
+  }
+
+  html.dark .surface-tile {
+    background: rgba(255, 255, 255, 0.04);
+  }
+
+  html.platform-win:not(.dark) .surface-tile {
+    background: #ffffff;
+  }
+
+  html.platform-win.dark .surface-tile {
+    background: rgba(255, 255, 255, 0.045);
+  }
+
+  /* Subtle top edge mask behind the floating nav-glass header so scrolled content
+     fades gently at the window rim while still flowing visibly behind the glass bar. */
+  .panel-top-fade {
+    background: linear-gradient(
+      180deg,
+      var(--bg-canvas) 0%,
+      color-mix(in srgb, var(--bg-canvas) 76%, transparent) 42%,
+      transparent 100%
+    );
+  }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass {
+    background: var(--glass-bg-solid);
+  }
+
+  .glass-orb {
+    background-color: var(--glass-bg-solid);
+  }
+
+  .nav-glass {
+    background-color: var(--glass-bg-solid);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass {
+    background: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .glass-orb {
+    background-color: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .nav-glass {
+    background-color: var(--glass-bg-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-specular::after {
+    transition: none;
+  }
+}
+
+html.window-blurred .liquid-glass,
+html.window-blurred .glass-orb,
+html.window-blurred .nav-glass {
+  background: var(--glass-bg-solid);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html.window-blurred .nav-specular::after {
+  opacity: 0 !important;
+  transition: none;
+}
