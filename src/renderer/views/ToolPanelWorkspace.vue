@@ -37,11 +37,11 @@ import TarouHostPanel from './TarouHostPanel.vue'
 const AcceleratorTab = defineAsyncComponent(() => import('./AcceleratorTab.vue'))
 const AccountsTab = defineAsyncComponent(() => import('./AccountsTab.vue'))
 const BookmarksTab = defineAsyncComponent(() => import('./BookmarksTab.vue'))
-const ExperimentalTab = defineAsyncComponent(() => import('./ExperimentalTab.vue'))
+const SettingsCenterTab = defineAsyncComponent(() => import('./SettingsCenterTab.vue'))
 const FloatingBallSettingsPanel = defineAsyncComponent(
   () => import('./FloatingBallSettingsPanel.vue'),
 )
-const SettingsTab = defineAsyncComponent(() => import('./SettingsTab.vue'))
+const GesturesTab = defineAsyncComponent(() => import('./GesturesTab.vue'))
 
 const props = withDefaults(
   defineProps<{
@@ -90,7 +90,7 @@ function finishMainWindowDrag(): void {
       // Ignore pointer capture release failures
     }
   }
-  window.gbfShell?.endWindowDrag?.()
+  store.endWindowDrag()
 }
 
 function onHeaderPointerDown(event: PointerEvent): void {
@@ -112,7 +112,7 @@ function onHeaderPointerDown(event: PointerEvent): void {
       // Ignore pointer capture failures
     }
   }
-  window.gbfShell?.startWindowDrag?.()
+  store.startWindowDrag()
 }
 
 function onHeaderPointerMove(event: PointerEvent): void {
@@ -124,7 +124,7 @@ function onHeaderPointerMove(event: PointerEvent): void {
     finishMainWindowDrag()
     return
   }
-  window.gbfShell?.moveWindowDrag?.()
+  store.moveWindowDrag()
 }
 
 function onHeaderPointerEnd(event: PointerEvent): void {
@@ -288,7 +288,7 @@ const hiddenTabs = computed(() => {
 const hasOverflowTabs = computed(() => hiddenTabs.value.length > 0)
 
 watch(hasOverflowTabs, (available) => {
-  window.gbfShell?.setTabOverflowAvailable?.(available)
+  store.setTabOverflowAvailable(available)
 })
 
 const overflowButtonRef = ref<HTMLButtonElement | null>(null)
@@ -363,7 +363,7 @@ function openOverflowMenu(): void {
   if (!anchor || hiddenTabs.value.length === 0) return
   const rect = anchor.getBoundingClientRect()
   const dark = document.documentElement.classList.contains('dark')
-  void window.gbfShell.openTabOverflowMenu(
+  void store.openTabOverflowMenu(
     hiddenTabs.value.map((tab) => ({ id: tab.id, label: tab.label })),
     { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     dark ? 'dark' : 'light',
@@ -381,7 +381,7 @@ function openTarouActionMenu(): void {
       ? { id: 'backToTarou', label: t('tabs.backToTarou') }
       : { id: 'manageTarou', label: t('tabs.manageTarou') },
   ]
-  void window.gbfShell.openTarouActionMenu(
+  void store.openTarouActionMenu(
     items,
     { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom },
     dark ? 'dark' : 'light',
@@ -418,7 +418,7 @@ watch(
 
 onBeforeUnmount(() => {
   if (hasOverflowTabs.value) {
-    window.gbfShell?.setTabOverflowAvailable?.(false)
+    store.setTabOverflowAvailable(false)
   }
   window.removeEventListener('blur', onWindowBlur)
   window.removeEventListener('keydown', onPanelTabShortcutKeyDown)
@@ -657,12 +657,12 @@ onBeforeUnmount(() => {
         key="accounts"
         class="animate-tab-in"
       />
-      <ExperimentalTab
+      <SettingsCenterTab
         v-else-if="store.layout.activeTab === 'experimental'"
         key="experimental"
         class="animate-tab-in"
       />
-      <SettingsTab
+      <GesturesTab
         v-else
         key="settings"
         class="animate-tab-in"

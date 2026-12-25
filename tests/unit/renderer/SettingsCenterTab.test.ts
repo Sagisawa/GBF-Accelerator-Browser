@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { translate } from '@shared/i18n'
 import { useShellStore } from '@renderer/stores/shellStore'
-import ExperimentalTab from '@renderer/views/ExperimentalTab.vue'
+import SettingsCenterTab from '@renderer/views/SettingsCenterTab.vue'
 
 vi.mock('@renderer/i18n', () => ({
   useI18n: () => ({
@@ -30,7 +30,7 @@ async function selectSubTab(wrapper: VueWrapper, label: string): Promise<void> {
   await nextTick()
 }
 
-describe('ExperimentalTab.vue', () => {
+describe('SettingsCenterTab.vue', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -41,7 +41,7 @@ describe('ExperimentalTab.vue', () => {
     const store = useShellStore(pinia)
     store.appMeta = { ...store.appMeta, shortName: 'GBF Accel Browser', version: '1.2.3', platform: 'darwin' }
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: {
         plugins: [pinia],
         stubs: {
@@ -68,7 +68,7 @@ describe('ExperimentalTab.vue', () => {
     expect(wrapper.find('[data-testid="stub-ext-notify"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="stub-userscripts"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="stub-data-backup"]').exists()).toBe(false)
-    // TrackpadSwipeCard is no longer rendered inside ExperimentalTab (moved to SettingsTab)
+    // TrackpadSwipeCard is no longer rendered inside SettingsCenterTab (moved to GesturesTab)
     expect(wrapper.text()).not.toContain(translate('zh', 'settings.trackpadSwipe.title'))
 
     // When an update becomes available, compact hero banner appears on non-maintenance tabs
@@ -109,21 +109,21 @@ describe('ExperimentalTab.vue', () => {
     const extensionsLabel = translate('zh', 'settings.subTabs.extensions')
 
     store.layout.gameEntry = 'web'
-    const webWrapper = mount(ExperimentalTab, {
+    const webWrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
     expect(webWrapper.text()).not.toContain('GREE 触摸仿真')
     webWrapper.unmount()
 
     store.layout.gameEntry = 'steam'
-    const steamWrapper = mount(ExperimentalTab, {
+    const steamWrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
     expect(steamWrapper.text()).not.toContain('GREE 触摸仿真')
     steamWrapper.unmount()
 
     store.layout.gameEntry = 'gree'
-    const greeWrapper = mount(ExperimentalTab, {
+    const greeWrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
     expect(greeWrapper.text()).toContain('GREE 触摸仿真')
@@ -143,7 +143,7 @@ describe('ExperimentalTab.vue', () => {
       store.layout.greeTouchEmulation = mode
     })
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
     await nextTick()
@@ -177,12 +177,12 @@ describe('ExperimentalTab.vue', () => {
     const extensionsLabel = translate('zh', 'settings.subTabs.extensions')
 
     store.layout.gameEntry = 'web'
-    const webWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs: cardStubs } })
+    const webWrapper = mount(SettingsCenterTab, { global: { plugins: [pinia], stubs: cardStubs } })
     expect(webWrapper.find('[data-testid="gree-focus-emulation-card"]').exists()).toBe(false)
     webWrapper.unmount()
 
     store.layout.gameEntry = 'steam'
-    const steamWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs: cardStubs } })
+    const steamWrapper = mount(SettingsCenterTab, { global: { plugins: [pinia], stubs: cardStubs } })
     expect(steamWrapper.find('[data-testid="gree-focus-emulation-card"]').exists()).toBe(false)
     steamWrapper.unmount()
 
@@ -193,7 +193,7 @@ describe('ExperimentalTab.vue', () => {
       store.layout.greeFocusEmulation = enabled
     })
 
-    const greeWrapper = mount(ExperimentalTab, { global: { plugins: [pinia], stubs: cardStubs } })
+    const greeWrapper = mount(SettingsCenterTab, { global: { plugins: [pinia], stubs: cardStubs } })
     expect(greeWrapper.find('[data-testid="gree-focus-emulation-card"]').exists()).toBe(true)
     expect(greeWrapper.text()).toContain(translate('zh', 'settings.greeFocus.onNote'))
     expect(greeWrapper.find('[data-testid="gree-focus-bg-throttle-warning"]').exists()).toBe(true)
@@ -223,7 +223,7 @@ describe('ExperimentalTab.vue', () => {
     HTMLElement.prototype.scrollIntoView = scrollSpy
 
     try {
-      const wrapper = mount(ExperimentalTab, {
+      const wrapper = mount(SettingsCenterTab, {
         global: {
           plugins: [pinia],
           stubs: {
@@ -273,7 +273,7 @@ describe('ExperimentalTab.vue', () => {
     HTMLElement.prototype.scrollIntoView = scrollSpy
 
     try {
-      const wrapper = mount(ExperimentalTab, {
+      const wrapper = mount(SettingsCenterTab, {
         global: {
           plugins: [pinia],
           stubs: {
@@ -310,7 +310,7 @@ describe('ExperimentalTab.vue', () => {
     HTMLElement.prototype.scrollIntoView = scrollSpy
 
     try {
-      const wrapper = mount(ExperimentalTab, {
+      const wrapper = mount(SettingsCenterTab, {
         global: {
           plugins: [pinia],
           stubs: {
@@ -348,7 +348,7 @@ describe('ExperimentalTab.vue', () => {
     HTMLElement.prototype.scrollIntoView = scrollSpy
 
     try {
-      const wrapper = mount(ExperimentalTab, {
+      const wrapper = mount(SettingsCenterTab, {
         global: {
           plugins: [pinia],
           stubs: {
@@ -400,7 +400,7 @@ describe('ExperimentalTab.vue', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: {
         plugins: [pinia],
         stubs: cardStubs,
@@ -436,7 +436,7 @@ describe('ExperimentalTab.vue', () => {
       availableVersion: '2.0.0',
     }
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: {
         plugins: [pinia],
         stubs: cardStubs,
@@ -508,7 +508,7 @@ describe('ExperimentalTab.vue', () => {
       return { ...store.appSettings }
     })
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
 
@@ -552,7 +552,7 @@ describe('ExperimentalTab.vue', () => {
       return { ...store.appSettings }
     })
 
-    const wrapper = mount(ExperimentalTab, {
+    const wrapper = mount(SettingsCenterTab, {
       global: { plugins: [pinia], stubs: cardStubs },
     })
 

@@ -14,7 +14,7 @@ import { installWindowFocusClass } from '@renderer/lib/windowFocusClass'
 import { useGlassTabBar } from '@renderer/composables/useGlassTabBar'
 import { useShellStore } from '@renderer/stores/shellStore'
 import QuickSearchBox from '@renderer/components/ui/QuickSearchBox.vue'
-import ExperimentalTab from '@renderer/views/ExperimentalTab.vue'
+import SettingsCenterTab from '@renderer/views/SettingsCenterTab.vue'
 
 vi.mock('@renderer/i18n', () => ({
   useI18n: () => ({
@@ -169,7 +169,7 @@ describe('installWindowFocusClass', () => {
     }
   })
 
-  it('consumes pendingSettingsSearchFocus once so remounting ExperimentalTab never reopens search', async () => {
+  it('consumes pendingSettingsSearchFocus once so remounting SettingsCenterTab never reopens search', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -185,7 +185,7 @@ describe('installWindowFocusClass', () => {
     store.requestSettingsSearch()
     expect(store.pendingSettingsSearchFocus).toBe(true)
 
-    const first = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    const first = mount(SettingsCenterTab, { global: { plugins: [pinia], stubs } })
     await nextTick()
     await nextTick()
     expect(store.pendingSettingsSearchFocus).toBe(false)
@@ -193,7 +193,7 @@ describe('installWindowFocusClass', () => {
     first.unmount()
 
     // Normal remount without pressing Cmd/Ctrl+K must keep search closed.
-    const second = mount(ExperimentalTab, { global: { plugins: [pinia], stubs } })
+    const second = mount(SettingsCenterTab, { global: { plugins: [pinia], stubs } })
     await nextTick()
     await nextTick()
     expect(second.find('[data-testid="settings-quick-search-results"]').exists()).toBe(false)

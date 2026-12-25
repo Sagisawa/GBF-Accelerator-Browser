@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { translate } from '@shared/i18n'
 import { useShellStore } from '@renderer/stores/shellStore'
-import SettingsTab from '@renderer/views/SettingsTab.vue'
+import GesturesTab from '@renderer/views/GesturesTab.vue'
 
 vi.mock('@renderer/i18n', () => ({
   useI18n: () => ({
@@ -13,7 +13,7 @@ vi.mock('@renderer/i18n', () => ({
   }),
 }))
 
-describe('SettingsTab.vue', () => {
+describe('GesturesTab.vue', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -25,7 +25,7 @@ describe('SettingsTab.vue', () => {
     const title = translate('zh', 'settings.trackpadSwipe.title')
 
     const mountTab = () =>
-      mount(SettingsTab, {
+      mount(GesturesTab, {
         global: {
           plugins: [pinia],
         },
@@ -52,7 +52,7 @@ describe('SettingsTab.vue', () => {
     store.appSettings = { ...store.appSettings, trackpadSwipeEnabled: true }
     store.trackpadSwipeSystemEnabled = false
 
-    const wrapper = mount(SettingsTab, {
+    const wrapper = mount(GesturesTab, {
       global: {
         plugins: [pinia],
       },
@@ -78,7 +78,7 @@ describe('SettingsTab.vue', () => {
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     const mountTab = () =>
-      mount(SettingsTab, {
+      mount(GesturesTab, {
         global: {
           plugins: [pinia],
         },
@@ -123,7 +123,7 @@ describe('SettingsTab.vue', () => {
     store.appMeta = { ...store.appMeta, platform: 'darwin' }
     store.gestureConfig = { ...store.gestureConfig, modifierTrigger: 'alt' }
 
-    const wrapper = mount(SettingsTab, { global: { plugins: [pinia] } })
+    const wrapper = mount(GesturesTab, { global: { plugins: [pinia] } })
     await nextTick()
     const canvas = wrapper.find('canvas')
 
@@ -168,7 +168,7 @@ describe('SettingsTab.vue', () => {
     const resetSpy = vi.spyOn(store, 'resetGestureConfig').mockResolvedValue(store.gestureConfig)
     const updateSpy = vi.spyOn(store, 'updateGestureConfig').mockResolvedValue(store.gestureConfig)
 
-    const wrapper = mount(SettingsTab, { global: { plugins: [pinia] } })
+    const wrapper = mount(GesturesTab, { global: { plugins: [pinia] } })
     await nextTick()
 
     await wrapper.get('[data-testid="gestures-reset-defaults-btn"]').trigger('click')

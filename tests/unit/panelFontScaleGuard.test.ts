@@ -58,9 +58,20 @@ function collectVueFiles(relDir: string): string[] {
   return out
 }
 
+function readCssWithImports(entryPath: string, seen = new Set<string>()): string {
+  const absPath = path.resolve(entryPath)
+  if (seen.has(absPath) || !fs.existsSync(absPath)) return ''
+  seen.add(absPath)
+  const raw = fs.readFileSync(absPath, 'utf8')
+  return raw.replace(/@import\s+["'](\.[^"']+)["']\s*;/g, (_match, relImport: string) => {
+    const childPath = path.resolve(path.dirname(absPath), relImport)
+    return readCssWithImports(childPath, seen)
+  })
+}
+
 describe('panelFontScale CSS tokens and view coverage guards', () => {
   it('defines whole-pixel font tokens in main.css for every non-100% preset tier', () => {
-    const css = fs.readFileSync(path.join(REPO_ROOT, 'src/renderer/assets/main.css'), 'utf8')
+    const css = readCssWithImports(path.join(REPO_ROOT, 'src/renderer/assets/main.css'))
     const nonDefaultPercents = PANEL_FONT_SCALE_PRESETS.map((v) => Math.round(v * 100)).filter(
       (pct) => pct !== 100,
     )
@@ -100,7 +111,7 @@ describe('panelFontScale CSS tokens and view coverage guards', () => {
 
     expect(discoveredFiles.length).toBeGreaterThanOrEqual(27)
     expect(discoveredFiles).toContain('src/renderer/views/ToolPanelWorkspace.vue')
-    expect(discoveredFiles).toContain('src/renderer/views/ExperimentalTab.vue')
+    expect(discoveredFiles).toContain('src/renderer/views/SettingsCenterTab.vue')
 
     for (const relPath of discoveredFiles) {
       const source = fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8')
