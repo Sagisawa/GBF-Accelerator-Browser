@@ -73,6 +73,7 @@ const { t } = useI18n()
 const activeSubTab = ref<SettingsSubTab>(
   store.pendingExperimentalSection ? SECTION_TO_SUBTAB[store.pendingExperimentalSection] : 'general',
 )
+const topBarOptionsExpandTrigger = ref(0)
 const immersiveExpandTrigger = ref(0)
 const companionExpandTrigger = ref(0)
 const topToolbarEditorOpen = ref(false)
@@ -199,7 +200,9 @@ function handleQuickSearchSelect(item: QuickSearchItem): void {
   if (item.subTab) {
     activeSubTab.value = item.subTab
   }
-  if (item.sectionAnchor === 'immersive') {
+  if (item.sectionAnchor === 'top-bar') {
+    topBarOptionsExpandTrigger.value += 1
+  } else if (item.sectionAnchor === 'immersive') {
     immersiveExpandTrigger.value += 1
   } else if (item.sectionAnchor === 'companion') {
     companionExpandTrigger.value += 1
@@ -854,8 +857,9 @@ watch(
         </UiInsetPanel>
       </UiCard>
 
-      <div ref="windowBehaviorSectionRef" data-settings-section="window-behavior" class="flex flex-col gap-4 scroll-mt-2">
+      <div ref="windowBehaviorSectionRef" class="flex flex-col gap-4">
         <WindowBehaviorCard
+          :expand-top-bar-options-trigger="topBarOptionsExpandTrigger"
           :expand-immersive-trigger="immersiveExpandTrigger"
           :expand-companion-trigger="companionExpandTrigger"
           @open-top-toolbar-editor="topToolbarEditorOpen = true"

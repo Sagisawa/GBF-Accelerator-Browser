@@ -61,6 +61,15 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
     const opacityHits = filterQuickSearchItems(items, '透明')
     expect(opacityHits.some((item) => item.id === 'sec-window')).toBe(true)
 
+    const unfocusedHits = filterQuickSearchItems(items, '失焦')
+    expect(unfocusedHits.some((item) => item.id === 'sec-window')).toBe(true)
+
+    const addressBarHits = filterQuickSearchItems(items, '地址栏')
+    expect(addressBarHits.some((item) => item.id === 'sec-top-bar')).toBe(true)
+
+    const bossKeyHits = filterQuickSearchItems(items, '老板键')
+    expect(bossKeyHits.some((item) => item.id === 'sec-interaction')).toBe(true)
+
     const greeHits = filterQuickSearchItems(items, 'gree')
     expect(greeHits.some((item) => item.id === 'sec-gree-touch')).toBe(true)
     expect(greeHits.some((item) => item.id === 'sec-gree-focus')).toBe(true)

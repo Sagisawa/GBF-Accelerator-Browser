@@ -622,4 +622,96 @@ describe('WindowBehaviorCard.vue', () => {
     expect(setOpacitySpy).toHaveBeenCalledWith(1)
     expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
   })
+
+  it('splits window settings into focused cards and hides unfocused-opacity and address-bar details by default', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const windowCard = wrapper.get('[data-testid="settings-window-card"]')
+    const topBarCard = wrapper.get('[data-testid="settings-top-bar-card"]')
+    const multiWindowCard = wrapper.get('[data-testid="settings-multi-window-card"]')
+    const interactionCard = wrapper.get('[data-testid="settings-interaction-card"]')
+
+    // Domain separation across cards
+    expect(windowCard.text()).toContain(translate('zh', 'settings.window.gameZoomLabel'))
+    expect(windowCard.text()).not.toContain('游戏画面缩放 (100%)')
+    expect(windowCard.find('[data-testid="top-chrome-tier-row"]').exists()).toBe(false)
+    expect(windowCard.find('[data-testid="window-auto-snap-row"]').exists()).toBe(false)
+
+    expect(topBarCard.text()).toContain(translate('zh', 'settings.window.topBarCardTitle'))
+    expect(topBarCard.find('[data-testid="top-chrome-tier-row"]').exists()).toBe(true)
+    expect(topBarCard.find('[data-testid="top-toolbar-curation-row"]').exists()).toBe(true)
+    expect(topBarCard.find('[data-testid="immersive-details-section"]').exists()).toBe(true)
+
+    expect(multiWindowCard.text()).toContain(translate('zh', 'settings.window.multiWindowCardTitle'))
+    expect(multiWindowCard.find('[data-testid="window-auto-snap-row"]').exists()).toBe(true)
+    expect(multiWindowCard.find('[data-testid="companion-details-section"]').exists()).toBe(true)
+
+    expect(interactionCard.text()).toContain(translate('zh', 'settings.interaction.title'))
+
+    // Default 100% opacity keeps the unfocused-only sub-panel hidden until dimmed or enabled
+    const setOnlyUnfocusedSpy = vi
+      .spyOn(store, 'setWindowOpacityOnlyWhenUnfocused')
+      .mockImplementation(async (enabled) => {
+        store.appSettings.windowOpacityOnlyWhenUnfocused = enabled
+        return { ...store.appSettings }
+      })
+    expect(windowCard.find('[data-testid="window-opacity-unfocused-panel"]').exists()).toBe(false)
+    store.appSettings.windowOpacity = 0.85
+    await wrapper.vm.$nextTick()
+    const unfocusedPanel = windowCard.get('[data-testid="window-opacity-unfocused-panel"]')
+    expect(
+      unfocusedPanel.get('[data-testid="window-opacity-unfocused-toggle"]').attributes('aria-label'),
+    ).toBe(translate('zh', 'settings.window.windowOpacityOnlyWhenUnfocused'))
+    await unfocusedPanel.get('.cursor-pointer').trigger('click')
+    expect(setOnlyUnfocusedSpy).toHaveBeenLastCalledWith(true)
+    await unfocusedPanel.get('.cursor-pointer').trigger('click')
+    expect(setOnlyUnfocusedSpy).toHaveBeenLastCalledWith(false)
+
+    // Restoring 100% while unfocused-only is still off hides the sub-panel again
+    store.appSettings.windowOpacity = 1
+    await wrapper.vm.$nextTick()
+    expect(windowCard.find('[data-testid="window-opacity-unfocused-panel"]').exists()).toBe(false)
+
+    // If unfocused-only was already enabled, keep it accessible even at 100%
+    store.appSettings.windowOpacityOnlyWhenUnfocused = true
+    await wrapper.vm.$nextTick()
+    expect(windowCard.find('[data-testid="window-opacity-unfocused-panel"]').exists()).toBe(true)
+
+    // Address bar & search options start collapsed with live summary badge and expand on click or trigger
+    const addrOptions = topBarCard.get('[data-testid="address-bar-options-section"]')
+    const addrTrigger = addrOptions.get('[data-testid="collapsible-trigger"]')
+    const addrBody = addrOptions.get('[data-testid="collapsible-body"]')
+    expect(addrTrigger.attributes('aria-expanded')).toBe('false')
+    expect(addrTrigger.text()).toContain('Google')
+    expect((addrBody.element as HTMLElement).style.display).toBe('none')
+
+    store.appSettings.addressBarVisible = true
+    await wrapper.vm.$nextTick()
+    expect(addrTrigger.text()).toContain('内嵌 · Google')
+
+    await addrTrigger.trigger('click')
+    expect(addrTrigger.attributes('aria-expanded')).toBe('true')
+    expect((addrBody.element as HTMLElement).style.display).not.toBe('none')
+
+    // Collapsing again and firing expandTopBarOptionsTrigger re-expands for quick-search jumps
+    await addrTrigger.trigger('click')
+    expect(addrTrigger.attributes('aria-expanded')).toBe('false')
+    await wrapper.setProps({ expandTopBarOptionsTrigger: 1 })
+    expect(addrTrigger.attributes('aria-expanded')).toBe('true')
+  })
 })

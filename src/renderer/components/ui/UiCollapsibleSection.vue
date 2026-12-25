@@ -13,6 +13,7 @@ const props = withDefaults(
     tone?: 'neutral' | 'danger'
     disabled?: boolean
     keepMounted?: boolean
+    triggerTestId?: string
   }>(),
   {
     modelValue: undefined,
@@ -22,6 +23,7 @@ const props = withDefaults(
     tone: 'neutral',
     disabled: false,
     keepMounted: true,
+    triggerTestId: 'collapsible-trigger',
   },
 )
 
@@ -56,7 +58,7 @@ const wrapperClass = computed(() =>
   <div :class="wrapperClass" class="transition-colors duration-150">
     <button
       type="button"
-      data-testid="collapsible-trigger"
+      :data-testid="triggerTestId"
       :aria-expanded="isOpen"
       :aria-controls="panelId"
       :disabled="disabled"
