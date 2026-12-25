@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions } from 'electron'
+import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
@@ -26,6 +26,7 @@ import {
 } from '@shared/types'
 import { getSemanticBookmarkMenuIcon } from '../bookmarkMenuIcons'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
+import { createToolbarMenuIconHelpers } from '../toolbarMenuIcons'
 import {
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
@@ -75,10 +76,12 @@ function buildMainQuickSitesMenuItems(
   if (sites.length > 0) {
     void ctx.quickSiteFaviconService?.ensureMissingForSites(sites)
   }
+  const { quickSitesActionIcon } = createToolbarMenuIconHelpers(settings?.theme)
   return buildQuickSitesMenuItems({
     sites,
     language: settings?.language ?? 'zh',
     getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
+    getActionIcon: quickSitesActionIcon,
     onOpenSite: (url) => {
       if (isExternalBrowsingUrl(url)) {
         runtime.companionWindows?.open?.({ url })
@@ -104,7 +107,8 @@ function buildMainQuickSitesMenuItems(
 function buildWindowOpacityMenuItems(
   ctx: IpcContext,
   runtime: ProfileRuntime,
-): { label: string; submenu: MenuItemConstructorOptions[] } {
+  icon?: NativeImage,
+): { label: string; icon?: NativeImage; submenu: MenuItemConstructorOptions[] } {
   const settings = ctx.appSettingsManager?.getSettings?.()
   const currentOpacity = settings?.windowOpacity ?? 1
   const onlyWhenUnfocused = Boolean(settings?.windowOpacityOnlyWhenUnfocused)
@@ -114,6 +118,7 @@ function buildWindowOpacityMenuItems(
       opacityPercent < 100
         ? ctx.t('menus.toolbar.windowOpacityMenuActive', { percent: opacityPercent })
         : ctx.t('menus.toolbar.windowOpacityMenu'),
+    ...(icon ? { icon } : {}),
     submenu: [
       ...[...WINDOW_OPACITY_PRESETS].reverse().map((preset) => {
         const pct = Math.round(preset * 100)
@@ -439,6 +444,8 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX, options) => {
     const runtime = requireShellRuntime(event.sender)
     const layout = runtime.windowManager.getLayoutState()
+    const settings = ctx.appSettingsManager?.getSettings?.()
+    const { menuIcon, dotIcon } = createToolbarMenuIconHelpers(settings?.theme)
     const contentWidth = runtime.getMainWindow()?.getContentSize()[0] ?? 0
     const template: MenuItemConstructorOptions[] = []
 
@@ -461,28 +468,33 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       if (id === 'back') {
         overflowTopItems.push({
           label: ctx.t('toolbar.back'),
+          ...menuIcon('back'),
           click: () => runtime.windowManager.goBack(),
         })
       } else if (id === 'reload') {
         overflowTopItems.push({
           label: ctx.t('toolbar.reload'),
+          ...menuIcon('reload'),
           click: () => runtime.windowManager.reload(),
         })
       } else if (id === 'home') {
         overflowTopItems.push({
           label: ctx.t('toolbar.home'),
+          ...menuIcon('home'),
           click: () =>
             runtime.windowManager.navigate(getGameEntryUrl(layout.gameEntry, '#mypage')),
         })
       } else if (id === 'companion') {
         overflowTopItems.push({
           label: ctx.t('toolbar.companion'),
+          ...menuIcon('companion'),
           click: () => runtime.companionWindows?.open?.(),
         })
       } else if (id === 'primaryExtensionPanel') {
         if (runtime.tarouHost?.getStatus?.().loaded) {
           overflowTopItems.push({
             label: ctx.t('tabs.openWindowPanel'),
+            ...menuIcon('extension-panel'),
             click: () => {
               const gameTabId = runtime.windowManager.getGameTabInfo().id
               const viewPath = runtime.extensionBridge?.resolveQuickViewPath?.(
@@ -499,6 +511,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         if (typeof ctx.buildToolbarUserscriptsMenuTemplate === 'function') {
           overflowTopItems.push({
             label: ctx.t('toolbar.userscriptsMenuLabel'),
+            ...menuIcon('userscripts'),
             submenu: ctx.buildToolbarUserscriptsMenuTemplate(runtime),
           })
         }
@@ -506,21 +519,24 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         if (typeof ctx.buildToolbarCustomExtensionsMenuTemplate === 'function') {
           overflowTopItems.push({
             label: ctx.t('toolbar.customExtensionsMenuLabel'),
+            ...menuIcon('extensions'),
             submenu: ctx.buildToolbarCustomExtensionsMenuTemplate(runtime),
           })
         }
       } else if (id === 'devtools') {
+        const devToolsOpen = Boolean(layout.isDevToolsOpen)
         overflowTopItems.push({
-          label: ctx.t('toolbar.devtools'),
-          type: 'checkbox',
-          checked: Boolean(layout.isDevToolsOpen),
+          label: devToolsOpen
+            ? ctx.t('menus.toolbar.closeDevtools')
+            : ctx.t('menus.toolbar.openDevtools'),
+          ...menuIcon('devtools', devToolsOpen ? 'accent' : 'default'),
           click: () => {
             runtime.windowManager.toggleDevTools()
           },
         })
       }
     }
-    const topToolbarConfig = ctx.appSettingsManager?.getSettings?.()?.topToolbar
+    const topToolbarConfig = settings?.topToolbar
     // If the user explicitly hid Reload from the top toolbar, keep a 1-click Reload entry in `...`
     // (avoiding duplicates if it already overflowed due to narrow width).
     if (
@@ -529,12 +545,14 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     ) {
       overflowTopItems.push({
         label: ctx.t('toolbar.reload'),
+        ...menuIcon('reload'),
         click: () => runtime.windowManager.reload(),
       })
     }
     if (options?.floatingBallsOverflowed) {
       overflowTopItems.push({
         label: ctx.t('tabs.floatingBall'),
+        ...menuIcon('floating-ball'),
         submenu: buildOverflowFloatingBallsSubmenu(ctx, runtime),
       })
     }
@@ -559,6 +577,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       template.push(
         {
           label: ctx.t('menus.toolbar.currentAccount', { name: profileName }),
+          ...dotIcon(layout.profileColor),
           submenu: ctx.buildProfileMenuTemplate(runtime),
         },
         { type: 'separator' },
@@ -582,55 +601,70 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       template.push(
         {
           label: downloadsLabel,
+          ...menuIcon('download', active ? 'accent' : 'default'),
           submenu: ctx.buildDownloadsMenuTemplate(runtime),
         },
         { type: 'separator' },
       )
     }
+    const opacityPercent = Math.round((settings?.windowOpacity ?? 1) * 100)
+    const opacityIcon = menuIcon('window-opacity', opacityPercent < 100 ? 'accent' : 'default').icon
+    const alwaysOnTopShortcut = getAlwaysOnTopShortcutLabel(process.platform)
+    const immersiveShortcut = getImmersiveModeShortcutLabel(process.platform)
+    const immersiveActive = Boolean(layout.immersiveMode)
     template.push(
       {
         label: ctx.t('menus.toolbar.goToUrl', {
           shortcut: getAddressBarShortcutLabel(process.platform),
         }),
+        ...menuIcon('go-to-url'),
         click: () => {
           runtime.windowManager.focusAddressBar()
         },
       },
       {
         label: ctx.t('menus.quickSites.menuLabel'),
+        ...menuIcon('quick-sites'),
         submenu: buildMainQuickSitesMenuItems(ctx, runtime),
       },
       {
         label: ctx.t('menus.toolbar.copyUrl'),
+        ...menuIcon('copy-url'),
         click: () => {
           runtime.windowManager.copyCurrentUrl()
         },
       },
       {
-        label: ctx.t('menus.toolbar.mute'),
-        type: 'checkbox',
-        checked: layout.isMuted,
+        label: layout.isMuted ? ctx.t('menus.toolbar.unmute') : ctx.t('menus.toolbar.mute'),
+        ...menuIcon(
+          layout.isMuted ? 'volume-on' : 'volume-off',
+          layout.isMuted ? 'warning' : 'default',
+        ),
         click: () => {
           runtime.windowManager.toggleMute()
         },
       },
       {
-        label: ctx.t('menus.toolbar.alwaysOnTop', {
-          shortcut: getAlwaysOnTopShortcutLabel(process.platform),
-        }),
-        type: 'checkbox',
-        checked: layout.alwaysOnTop,
+        label: layout.alwaysOnTop
+          ? ctx.t('menus.toolbar.unpinAlwaysOnTop', { shortcut: alwaysOnTopShortcut })
+          : ctx.t('menus.toolbar.alwaysOnTop', { shortcut: alwaysOnTopShortcut }),
+        ...menuIcon(
+          layout.alwaysOnTop ? 'pin-off' : 'pin',
+          layout.alwaysOnTop ? 'accent' : 'default',
+        ),
         click: () => {
           runtime.windowManager.toggleAlwaysOnTop()
         },
       },
-      buildWindowOpacityMenuItems(ctx, runtime),
+      buildWindowOpacityMenuItems(ctx, runtime, opacityIcon),
       {
-        label: ctx.t('menus.toolbar.immersiveMode', {
-          shortcut: getImmersiveModeShortcutLabel(process.platform),
-        }),
-        type: 'checkbox',
-        checked: Boolean(layout.immersiveMode),
+        label: immersiveActive
+          ? ctx.t('menus.toolbar.exitImmersiveMode', { shortcut: immersiveShortcut })
+          : ctx.t('menus.toolbar.immersiveMode', { shortcut: immersiveShortcut }),
+        ...menuIcon(
+          immersiveActive ? 'immersive-exit' : 'immersive-enter',
+          immersiveActive ? 'accent' : 'default',
+        ),
         click: () => {
           runtime.windowManager.toggleImmersiveMode()
         },
@@ -639,11 +673,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const buildTopChromeTierSubmenu = (): MenuItemConstructorOptions[] =>
       buildMainTopChromeSubmenu(ctx)
 
-    if (layout.immersiveMode) {
-      const currentTrigger =
-        ctx.appSettingsManager?.getSettings?.().immersiveToolbarTrigger ?? 'handle'
+    if (immersiveActive) {
+      const currentTrigger = settings?.immersiveToolbarTrigger ?? 'handle'
       template.push({
         label: ctx.t('menus.toolbar.immersiveTriggerMenu'),
+        ...menuIcon('immersive-trigger'),
         submenu: [
           {
             label: ctx.t('settings.window.immersiveTriggerHandle'),
@@ -682,6 +716,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     template.push(
       {
         label: ctx.t('menus.toolbar.topChromeTierMenu'),
+        ...menuIcon('top-chrome'),
         submenu: buildTopChromeTierSubmenu(),
       },
       { type: 'separator' },
@@ -689,6 +724,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         label: layout.rightCollapsed
           ? ctx.t('menus.toolbar.expandPanel')
           : ctx.t('menus.toolbar.collapsePanel'),
+        ...menuIcon('tool-panel'),
         click: () => {
           runtime.windowManager.toggleRightCollapse()
         },
@@ -697,17 +733,25 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     if (!isMobileGameEntry(layout.gameEntry)) {
       template.push(
         {
-          label: ctx.t('menus.toolbar.showMobageBar'),
-          type: 'checkbox',
-          checked: layout.mobageBarVisible,
+          label: layout.mobageBarVisible
+            ? ctx.t('menus.toolbar.hideMobageBar')
+            : ctx.t('menus.toolbar.showMobageBar'),
+          ...menuIcon(
+            layout.mobageBarVisible ? 'panel-left-close' : 'panel-left',
+            layout.mobageBarVisible ? 'accent' : 'default',
+          ),
           click: () => {
             runtime.windowManager.toggleMobageBar()
           },
         },
         {
-          label: ctx.t('menus.toolbar.showGbfSubmenu'),
-          type: 'checkbox',
-          checked: layout.gbfSubmenuVisible,
+          label: layout.gbfSubmenuVisible
+            ? ctx.t('menus.toolbar.hideGbfSubmenu')
+            : ctx.t('menus.toolbar.showGbfSubmenu'),
+          ...menuIcon(
+            layout.gbfSubmenuVisible ? 'panel-right-close' : 'panel-right',
+            layout.gbfSubmenuVisible ? 'accent' : 'default',
+          ),
           click: () => {
             runtime.windowManager.toggleGbfSubmenu()
           },
@@ -720,6 +764,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         { type: 'separator' },
         {
           label: ctx.t('menus.toolbar.userscriptCommands'),
+          ...menuIcon('userscripts'),
           submenu: ctx.buildUserscriptMenuTemplate(runtime, userscriptCommands),
         },
       )
@@ -728,6 +773,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       { type: 'separator' },
       {
         label: ctx.t('menus.toolbar.customizeTopToolbar'),
+        ...menuIcon('customize-toolbar'),
         click: () => {
           runtime.windowManager.openTopToolbarSettings?.()
         },

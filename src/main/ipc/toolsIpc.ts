@@ -6,6 +6,7 @@ import { formatDownloadBytes } from '@shared/downloads'
 import { setModifierGestureInputFocused } from '../macModifierGesture'
 import type { ProfileRuntime } from '../profileRuntime'
 import { isPlainTextOnlyClipboardItems } from '../raidIdAutoPaste'
+import { createToolbarMenuIconHelpers } from '../toolbarMenuIcons'
 import type { IpcContext } from './context'
 import { handleTypedIpc, onTypedIpc } from './typedRegister'
 
@@ -18,6 +19,7 @@ export function buildDownloadsMenuTemplate(
   ctx: IpcContext,
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
+  const { menuIcon } = createToolbarMenuIconHelpers(ctx.appSettingsManager?.getSettings?.()?.theme)
   const items = runtime.downloadManager.getDownloads().slice(0, 10)
   const template: MenuItemConstructorOptions[] = []
   if (items.length === 0) {
@@ -33,9 +35,11 @@ export function buildDownloadsMenuTemplate(
         item.speedBytesPerSec > 0 ? ` · ${formatDownloadBytes(item.speedBytesPerSec)}/s` : ''
       template.push({
         label: escapeMenuLabel(`${item.filename} — ${pctText}${speedText}`),
+        ...menuIcon('download', 'accent'),
         submenu: [
           {
             label: ctx.t('menus.downloads.cancelDownload'),
+            ...menuIcon('x-circle', 'warning'),
             click: () => {
               runtime.downloadManager.cancel(item.id)
             },
@@ -46,15 +50,18 @@ export function buildDownloadsMenuTemplate(
       const sizeText = formatDownloadBytes(item.totalBytes || item.receivedBytes)
       template.push({
         label: escapeMenuLabel(`${item.filename} — ${ctx.t('menus.downloads.completed')} (${sizeText})`),
+        ...menuIcon('check-circle', 'success'),
         submenu: [
           {
             label: ctx.t('menus.downloads.openFile'),
+            ...menuIcon('external-window'),
             click: () => {
               void runtime.downloadManager.openFile(item.id)
             },
           },
           {
             label: ctx.t('menus.downloads.showInFolder'),
+            ...menuIcon('folder-open'),
             click: () => {
               runtime.downloadManager.showInFolder(item.id)
             },
@@ -68,6 +75,7 @@ export function buildDownloadsMenuTemplate(
           : ctx.t('menus.downloads.interrupted')
       template.push({
         label: escapeMenuLabel(`${item.filename} — ${stateLabel}`),
+        ...menuIcon('alert-circle'),
         enabled: false,
       })
     }
@@ -77,6 +85,7 @@ export function buildDownloadsMenuTemplate(
       { type: 'separator' },
       {
         label: ctx.t('menus.downloads.clearFinished'),
+        ...menuIcon('trash'),
         click: () => {
           runtime.downloadManager.clearFinished()
         },

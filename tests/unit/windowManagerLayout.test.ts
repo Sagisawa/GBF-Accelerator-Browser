@@ -5984,7 +5984,7 @@ describe('External browsing companion window sizing and GBF restore', () => {
       ).toBe(true)
       expect(compEntry.win.isAlwaysOnTop()).toBe(true)
 
-      // Companion more menu includes checked always-on-top item with platform shortcut
+      // Companion more menu includes active unpin always-on-top item with platform shortcut
       const menuMock = vi.mocked(Menu.buildFromTemplate)
       menuMock.mockClear()
       companionMgr.handleTitlebarAction(sender, { action: 'popupMenu', anchorX: 80 })
@@ -5992,13 +5992,14 @@ describe('External browsing companion window sizing and GBF restore', () => {
       const pinMenuItem = template.find(
         (item) =>
           item.label ===
-          translate('zh', 'menus.toolbar.alwaysOnTop', {
+          translate('zh', 'menus.toolbar.unpinAlwaysOnTop', {
             shortcut: getAlwaysOnTopShortcutLabel(process.platform),
           }),
       )
       expect(pinMenuItem).toBeDefined()
-      expect(pinMenuItem?.type).toBe('checkbox')
-      expect(pinMenuItem?.checked).toBe(true)
+      expect(pinMenuItem?.type).toBeUndefined()
+      pinMenuItem?.click?.({} as never, undefined, {} as never)
+      expect(compEntry.win.isAlwaysOnTop()).toBe(false)
     } finally {
       companionMgr.closeAll()
       dockManager.dispose()

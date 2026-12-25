@@ -6,6 +6,12 @@ export function escapeMenuLabel(text: string): string {
   return text.replace(/&/g, '&&')
 }
 
+export type QuickSitesMenuActionIcon =
+  | 'save-current'
+  | 'remove-current'
+  | 'fill-presets'
+  | 'manage'
+
 export interface BuildQuickSitesMenuItemsOptions {
   sites: ReadonlyArray<QuickSiteItem>
   language: AppLanguage
@@ -17,6 +23,8 @@ export interface BuildQuickSitesMenuItemsOptions {
    * are built on the main thread and any disk/network work here would stall the menu.
    */
   getSiteIcon?: (url: string) => NativeImage | undefined
+  /** Synchronous, memory-only vector icon lookup for menu action items (star / presets / manage). */
+  getActionIcon?: (action: QuickSitesMenuActionIcon) => NativeImage | undefined
   currentPageToggle?: {
     canSave: boolean
     isSaved: boolean
@@ -37,8 +45,13 @@ export function buildQuickSitesMenuItems(
     onApplyPresets,
     onManageQuickSites,
     getSiteIcon,
+    getActionIcon,
     currentPageToggle,
   } = options
+  const actionIcon = (action: QuickSitesMenuActionIcon): { icon?: NativeImage } => {
+    const icon = getActionIcon?.(action)
+    return icon ? { icon } : {}
+  }
   const items: MenuItemConstructorOptions[] = []
 
   if (currentPageToggle?.canSave) {
@@ -47,6 +60,7 @@ export function buildQuickSitesMenuItems(
         language,
         currentPageToggle.isSaved ? 'menus.quickSites.removeCurrent' : 'menus.quickSites.saveCurrent',
       ),
+      ...actionIcon(currentPageToggle.isSaved ? 'remove-current' : 'save-current'),
       click: () => currentPageToggle.onToggle(),
     })
     items.push({ type: 'separator' })
@@ -72,6 +86,7 @@ export function buildQuickSitesMenuItems(
     if (onApplyPresets) {
       items.push({
         label: translate(language, 'menus.quickSites.fillPresets'),
+        ...actionIcon('fill-presets'),
         click: () => onApplyPresets(),
       })
     }
@@ -81,6 +96,7 @@ export function buildQuickSitesMenuItems(
     items.push({ type: 'separator' })
     items.push({
       label: translate(language, 'menus.quickSites.manage'),
+      ...actionIcon('manage'),
       click: () => onManageQuickSites(),
     })
   }

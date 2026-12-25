@@ -187,6 +187,7 @@ import {
 } from './companion/types'
 import { buildExternalTabContextMenuTemplate } from './companion/menus'
 import { getSemanticBookmarkMenuIcon } from './bookmarkMenuIcons'
+import { getToolbarMenuIcon } from './toolbarMenuIcons'
 import {
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
@@ -2732,6 +2733,7 @@ export class CompanionWindowManager {
           }
         : undefined,
       getQuickSiteIcon: this.getQuickSiteIcon,
+      getToolbarMenuIcon: (kind, tone) => getToolbarMenuIcon(kind, this.getTheme(), { tone }),
       ensureQuickSiteFavicons: this.ensureQuickSiteFavicons,
       setZoomFactor: (rawZoom) => this.setEntryZoomFactor(entry, rawZoom),
       setDockSide: (side) => this.dockManager.setWindowDockSide(entry.windowKey, side),

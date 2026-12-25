@@ -1,7 +1,12 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import type { AppLanguage, CompanionWindowKind, QuickSiteItem } from '@shared/types'
 import { DEFAULT_GAME_ZOOM_FACTOR } from '@shared/types'
+import type { MenuIconTone } from '../menuIconRasterizer'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
+import {
+  resolveQuickSitesActionIconSpec,
+  type ToolbarMenuIconKind,
+} from '../toolbarMenuIcons'
 import { ZOOM_PRESETS, type CompanionWindowEntry } from './types'
 
 /** Host services the companion menu templates need; keeps templates free of the window manager. */
@@ -123,6 +128,8 @@ export interface CompanionMenuModel extends CompanionMenuContext {
   onOpenQuickSitesSettings?(): void
   /** Synchronous, memory-only icon lookup for the native quick-sites submenu. */
   getQuickSiteIcon?: (url: string) => NativeImage | undefined
+  /** Synchronous, memory-only vector icon lookup for the native More toolbar menu. */
+  getToolbarMenuIcon?: (kind: ToolbarMenuIconKind, tone?: MenuIconTone) => NativeImage | undefined
   /** Fire-and-forget background fill for missing icons. */
   ensureQuickSiteFavicons?: (sites: readonly QuickSiteItem[]) => void
 }
@@ -203,6 +210,10 @@ export function buildQuickSitesItems(model: CompanionMenuModel): MenuItemConstru
     sites: model.quickSites,
     language: model.language,
     getSiteIcon: model.getQuickSiteIcon,
+    getActionIcon: (action) => {
+      const spec = resolveQuickSitesActionIconSpec(action)
+      return model.getToolbarMenuIcon?.(spec.kind, spec.tone)
+    },
     currentPageToggle: model.canSaveQuickSite
       ? {
           canSave: true,
@@ -220,38 +231,85 @@ export function buildToolbarMenuTemplate(
   model: CompanionMenuModel,
 ): MenuItemConstructorOptions[] {
   const { entry, t } = model
+  const menuIcon = (
+    kind: ToolbarMenuIconKind,
+    tone: MenuIconTone = 'default',
+  ): { icon?: NativeImage } => {
+    const icon = model.getToolbarMenuIcon?.(kind, tone)
+    return icon ? { icon } : {}
+  }
+  const hasCustomZoom = Math.abs(entry.zoomFactor - DEFAULT_GAME_ZOOM_FACTOR) > 0.01
+  const hasPageBarVisible = entry.mobageBarVisible || entry.gbfSubmenuVisible
   return [
-    { label: t('menus.companionWindow.back'), enabled: model.canGoBack, click: () => model.onBack() },
-    { label: t('menus.companionWindow.forward'), enabled: model.canGoForward, click: () => model.onForward() },
-    { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+    {
+      label: t('menus.companionWindow.back'),
+      enabled: model.canGoBack,
+      ...menuIcon('back'),
+      click: () => model.onBack(),
+    },
+    {
+      label: t('menus.companionWindow.forward'),
+      enabled: model.canGoForward,
+      ...menuIcon('forward'),
+      click: () => model.onForward(),
+    },
+    {
+      label: t('menus.companionWindow.reload'),
+      ...menuIcon('reload'),
+      click: () => model.onReload(),
+    },
     {
       label: entry.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute'),
-      type: 'checkbox',
-      checked: entry.isMuted,
+      ...menuIcon(
+        entry.isMuted ? 'volume-on' : 'volume-off',
+        entry.isMuted ? 'warning' : 'default',
+      ),
       click: () => model.toggleMute(),
     },
     {
-      label: t('menus.toolbar.alwaysOnTop', { shortcut: model.shortcutAlwaysOnTop }),
-      type: 'checkbox',
-      checked: model.alwaysOnTop,
+      label: model.alwaysOnTop
+        ? t('menus.toolbar.unpinAlwaysOnTop', { shortcut: model.shortcutAlwaysOnTop })
+        : t('menus.toolbar.alwaysOnTop', { shortcut: model.shortcutAlwaysOnTop }),
+      ...menuIcon(
+        model.alwaysOnTop ? 'pin-off' : 'pin',
+        model.alwaysOnTop ? 'accent' : 'default',
+      ),
       click: () => model.onToggleAlwaysOnTop(),
     },
     { type: 'separator' },
     {
       label: t('menus.companionWindow.zoomLabel', { percent: Math.round(entry.zoomFactor * 100) }),
+      ...menuIcon('zoom', hasCustomZoom ? 'accent' : 'default'),
       submenu: buildZoomMenuItems(model),
     },
-    { label: t('menus.companionWindow.dock'), submenu: buildDockMenuItems(model) },
+    {
+      label: t('menus.companionWindow.dock'),
+      ...menuIcon('dock', entry.dockSide !== 'none' ? 'accent' : 'default'),
+      submenu: buildDockMenuItems(model),
+    },
     ...(!model.isMobileEntry && model.windowKind !== 'external'
-      ? [{ label: t('menus.companionWindow.pageBars'), submenu: buildPageBarsMenuItems(model) }]
+      ? [
+          {
+            label: t('menus.companionWindow.pageBars'),
+            ...menuIcon('page-bars', hasPageBarVisible ? 'accent' : 'default'),
+            submenu: buildPageBarsMenuItems(model),
+          },
+        ]
       : []),
     ...(model.windowKind !== 'external' && model.topChromeSubmenu?.length
-      ? [{ label: t('menus.toolbar.topChromeTierMenu'), submenu: model.topChromeSubmenu }]
+      ? [
+          {
+            label: t('menus.toolbar.topChromeTierMenu'),
+            ...menuIcon('top-chrome'),
+            submenu: model.topChromeSubmenu,
+          },
+        ]
       : []),
     ...(model.windowKind === 'external' && model.onOpenNewExternalWindow
       ? [
           {
             label: t('menus.companionWindow.newExternalWindow'),
+            ...menuIcon('external-window'),
             click: () => model.onOpenNewExternalWindow?.(),
           } satisfies MenuItemConstructorOptions,
         ]
@@ -261,6 +319,7 @@ export function buildToolbarMenuTemplate(
       ? [
           {
             label: t('menus.companionWindow.openCurrentInMain'),
+            ...menuIcon('open-in-main'),
             click: () => {
               const url = model.getCurrentUrl()
               if (url) model.onNavigateMain?.(url)
@@ -270,11 +329,17 @@ export function buildToolbarMenuTemplate(
       : []),
     {
       label: t('menus.toolbar.goToUrl', { shortcut: model.shortcutFocusAddressBar }),
+      ...menuIcon('go-to-url'),
       click: () => model.onFocusAddressBar(),
     },
-    { label: t('menus.quickSites.menuLabel'), submenu: buildQuickSitesItems(model) },
+    {
+      label: t('menus.quickSites.menuLabel'),
+      ...menuIcon('quick-sites'),
+      submenu: buildQuickSitesItems(model),
+    },
     {
       label: t('menus.companionWindow.copyCurrentUrl'),
+      ...menuIcon('copy-url'),
       click: () => model.onCopy(model.getCurrentUrl()),
     },
   ]

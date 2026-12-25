@@ -5,6 +5,7 @@ import { translate } from '@shared/i18n'
 import {
   getAddressBarShortcutLabel,
   getAlwaysOnTopShortcutLabel,
+  getImmersiveModeShortcutLabel,
   getResetWindowOpacityShortcutLabel,
 } from '@shared/platform'
 import {
@@ -27,6 +28,22 @@ vi.mock('electron', () => ({
       ipcOnListeners.set(channel, listener)
     }),
   },
+  nativeImage: {
+    createFromBitmap: vi.fn((_buf: Buffer, opts: { width: number; height: number }) => ({
+      isEmpty: () => false,
+      toPNG: () => Buffer.from(`png-${opts.width}x${opts.height}`),
+    })),
+    createEmpty: vi.fn(() => {
+      const reps: Array<{ scaleFactor: number; buffer: Buffer }> = []
+      return {
+        isEmpty: () => reps.length === 0,
+        addRepresentation: (rep: { scaleFactor: number; buffer: Buffer }) => {
+          reps.push(rep)
+        },
+        setTemplateImage: vi.fn(),
+      }
+    }),
+  },
 }))
 
 import { registerLayoutNavIpc } from '@main/ipc/layoutNavIpc'
@@ -42,7 +59,13 @@ import type {
 
 describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
   let currentEntry: GameEntryId
+  let currentMuted: boolean
+  let currentAlwaysOnTop: boolean
   let currentImmersiveMode: boolean
+  let currentMobageBarVisible: boolean
+  let currentGbfSubmenuVisible: boolean
+  let currentDevToolsOpen: boolean
+  let currentProfileColor: string
   let currentTriggerMode: ImmersiveToolbarTriggerMode
   let currentTopChromeTier: 0 | 1 | 2
   let currentTopChromeOrder: 'address-first' | 'bookmarks-first'
@@ -95,7 +118,13 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     ipcHandlers.clear()
     ipcOnListeners.clear()
     currentEntry = 'web'
+    currentMuted = false
+    currentAlwaysOnTop = false
     currentImmersiveMode = false
+    currentMobageBarVisible = false
+    currentGbfSubmenuVisible = false
+    currentDevToolsOpen = false
+    currentProfileColor = '#38bdf8'
     currentTriggerMode = 'handle'
     currentTopChromeTier = 0
     currentTopChromeOrder = 'address-first'
@@ -192,13 +221,15 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
         getLayoutState: () => ({
           profileId: 'default',
           profileName: '默认账号',
+          profileColor: currentProfileColor,
           gameEntry: currentEntry,
-          isMuted: false,
-          alwaysOnTop: false,
+          isMuted: currentMuted,
+          alwaysOnTop: currentAlwaysOnTop,
           immersiveMode: currentImmersiveMode,
           rightCollapsed: true,
-          mobageBarVisible: false,
-          gbfSubmenuVisible: false,
+          mobageBarVisible: currentMobageBarVisible,
+          gbfSubmenuVisible: currentGbfSubmenuVisible,
+          isDevToolsOpen: currentDevToolsOpen,
         }),
         popupToolbarMenu: (
           template: MenuItemConstructorOptions[],
@@ -662,7 +693,8 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
     })
     const alwaysOnTopItem = capturedTemplate.find((item) => item.label === alwaysOnTopLabel)
     expect(alwaysOnTopItem).toBeDefined()
-    expect(alwaysOnTopItem?.type).toBe('checkbox')
+    expect(alwaysOnTopItem?.type).toBeUndefined()
+    expect(alwaysOnTopItem?.icon).toBeDefined()
 
     const onFocusGameView = ipcOnListeners.get(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW)!
     const onSetAddressBarFocused = ipcOnListeners.get(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED)!
@@ -895,5 +927,60 @@ describe('layoutNavIpc TOOLBAR_POPUP_MORE_MENU', () => {
       .click?.({} as never, undefined, {} as never)
     expect(setWindowOpacity).toHaveBeenLastCalledWith(1)
     expect(dismissToolbarToast).toHaveBeenCalledTimes(2)
+  })
+
+  it('attaches icons to every top-level More menu item and switches toggle items to active labels without checkbox conflicts', () => {
+    const handler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU)!
+    const alwaysOnTopShortcut = getAlwaysOnTopShortcutLabel(process.platform)
+    const immersiveShortcut = getImmersiveModeShortcutLabel(process.platform)
+
+    handler({ sender: mainShellSender }, 120, {
+      overflowIds: ['back', 'reload', 'home', 'companion', 'profile', 'devtools'],
+    })
+    const inactiveActionItems = capturedTemplate.filter((item) => item.type !== 'separator')
+    expect(inactiveActionItems.length).toBeGreaterThanOrEqual(15)
+    for (const item of inactiveActionItems) {
+      expect(item.type, `item "${item.label}" should not use checkbox`).not.toBe('checkbox')
+      expect(item.icon, `item "${item.label}" should have an icon`).toBeDefined()
+    }
+    const inactiveLabels = inactiveActionItems.map((item) => item.label)
+    expect(inactiveLabels).toContain(translate('zh', 'menus.toolbar.mute'))
+    expect(inactiveLabels).toContain(
+      translate('zh', 'menus.toolbar.alwaysOnTop', { shortcut: alwaysOnTopShortcut }),
+    )
+    expect(inactiveLabels).toContain(
+      translate('zh', 'menus.toolbar.immersiveMode', { shortcut: immersiveShortcut }),
+    )
+    expect(inactiveLabels).toContain(translate('zh', 'menus.toolbar.showMobageBar'))
+    expect(inactiveLabels).toContain(translate('zh', 'menus.toolbar.showGbfSubmenu'))
+    expect(inactiveLabels).toContain(translate('zh', 'menus.toolbar.openDevtools'))
+
+    // Flip all toggles to active state and confirm labels & icons switch cleanly
+    currentMuted = true
+    currentAlwaysOnTop = true
+    currentImmersiveMode = true
+    currentMobageBarVisible = true
+    currentGbfSubmenuVisible = true
+    currentDevToolsOpen = true
+    currentProfileColor = '#f43f5e'
+    handler({ sender: mainShellSender }, 120, {
+      overflowIds: ['profile', 'devtools'],
+    })
+    const activeActionItems = capturedTemplate.filter((item) => item.type !== 'separator')
+    for (const item of activeActionItems) {
+      expect(item.type, `active item "${item.label}" should not use checkbox`).not.toBe('checkbox')
+      expect(item.icon, `active item "${item.label}" should have an icon`).toBeDefined()
+    }
+    const activeLabels = activeActionItems.map((item) => item.label)
+    expect(activeLabels).toContain(translate('zh', 'menus.toolbar.unmute'))
+    expect(activeLabels).toContain(
+      translate('zh', 'menus.toolbar.unpinAlwaysOnTop', { shortcut: alwaysOnTopShortcut }),
+    )
+    expect(activeLabels).toContain(
+      translate('zh', 'menus.toolbar.exitImmersiveMode', { shortcut: immersiveShortcut }),
+    )
+    expect(activeLabels).toContain(translate('zh', 'menus.toolbar.hideMobageBar'))
+    expect(activeLabels).toContain(translate('zh', 'menus.toolbar.hideGbfSubmenu'))
+    expect(activeLabels).toContain(translate('zh', 'menus.toolbar.closeDevtools'))
   })
 })

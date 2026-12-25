@@ -2,6 +2,7 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { DEFAULT_PROFILE_NAME, type WindowDockSide } from '@shared/types'
 import type { ProfileRuntime } from '../profileRuntime'
+import { createToolbarMenuIconHelpers } from '../toolbarMenuIcons'
 import type { IpcContext } from './context'
 import { handleTypedIpc } from './typedRegister'
 
@@ -10,6 +11,9 @@ export function buildProfileMenuTemplate(
   runtime: ProfileRuntime,
 ): MenuItemConstructorOptions[] {
   const layout = runtime.windowManager.getLayoutState()
+  const { menuIcon, dotIcon } = createToolbarMenuIconHelpers(
+    ctx.appSettingsManager?.getSettings?.()?.theme,
+  )
   const profiles = ctx.profileManager.listProfiles()
   const dockState = ctx.coordinator.getEffectiveDockState(runtime)
   const displayName = (p: { isDefault: boolean; name: string }) =>
@@ -20,8 +24,7 @@ export function buildProfileMenuTemplate(
     if (p.id === layout.profileId) {
       return {
         label: ctx.t('menus.profileMenu.currentSuffix', { name }),
-        type: 'radio',
-        checked: true,
+        ...dotIcon(p.color),
         enabled: false,
       }
     }
@@ -29,6 +32,7 @@ export function buildProfileMenuTemplate(
       label: p.isRunning
         ? ctx.t('menus.profileMenu.focusSuffix', { name })
         : ctx.t('menus.profileMenu.switchPrefix', { name }),
+      ...dotIcon(p.color),
       click: () => {
         if (p.isRunning) {
           void ctx.coordinator.openProfile(p.id)
@@ -45,8 +49,10 @@ export function buildProfileMenuTemplate(
       { type: 'separator' },
       {
         label: ctx.t('menus.profileMenu.openInNewWindow'),
+        ...menuIcon('external-window'),
         submenu: inactiveOthers.map((p) => ({
           label: displayName(p),
+          ...dotIcon(p.color),
           click: () => {
             void ctx.coordinator.openProfile(p.id)
           },
@@ -73,6 +79,7 @@ export function buildProfileMenuTemplate(
       { type: 'separator' },
       {
         label: ctx.t('menus.profileMenu.dockDirection'),
+        ...menuIcon('dock', currentSide !== 'none' ? 'accent' : 'default'),
         submenu: dockOptions.map((opt) => ({
           label: opt.label,
           type: 'radio',
@@ -92,6 +99,7 @@ export function buildProfileMenuTemplate(
     { type: 'separator' },
     {
       label: ctx.t('menus.profileMenu.manageProfiles'),
+      ...menuIcon('users'),
       click: () => {
         runtime.windowManager.setActiveTab('accounts')
       },
