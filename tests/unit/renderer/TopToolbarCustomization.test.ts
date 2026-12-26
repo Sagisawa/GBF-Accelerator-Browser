@@ -477,7 +477,8 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
     // Steady-state 480px (GBF medium) default preview shows profile color dot (not dimmed inactive mute/pin)
     expect(wrapper.find('[data-testid="top-toolbar-preview-profile-dot"]').exists()).toBe(true)
     const initialDragLabel = wrapper.get('[data-testid="top-toolbar-preview-drag-zone"]').text()
-    expect(initialDragLabel).toContain('159px')
+    const expectedDragPx = store.appMeta.platform === 'darwin' ? '180px' : '159px'
+    expect(initialDragLabel).toContain(expectedDragPx)
 
     // Preview width switcher: 320px hides profile dot without false overflow; 640px (GBF large) shows profile pill
     const previewTabs = wrapper.get('[data-testid="top-toolbar-preview-width-tabs"]').findAll('button')
