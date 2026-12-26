@@ -17,6 +17,7 @@ export type IpcSenderPolicy =
 export const IPC_CHANNEL_SENDER_POLICY = {
   // Engine & Control Plane
   [IPC_CHANNELS.ENGINE_GET_INFO]: 'public-read',
+  [IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN]: 'shell',
   [IPC_CHANNELS.ENGINE_INFO_CHANGED]: 'push',
   [IPC_CHANNELS.ENGINE_CONTROL_REQUEST]: 'shell',
   [IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR]: 'shell',

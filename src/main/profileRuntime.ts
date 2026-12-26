@@ -91,6 +91,7 @@ export interface ProfileRuntimeOptions {
   onToolPanelHidden?: (win: BrowserWindow) => void
   getEffectiveWindowOpacity?: () => number
   onWindowFocusChanged?: (focused: boolean) => void
+  onSessionConfigureFailed?: (error: unknown) => void
   diagnosticsSink?: DiagnosticsSink
   /**
    * Resolves once the engine is settled and startup proxies are applied.
@@ -129,6 +130,7 @@ export class ProfileRuntime {
   private readonly onClosed?: (profileId: string, closedByDispose: boolean) => void
   private readonly getEffectiveWindowOpacity?: () => number
   private readonly onWindowFocusChanged?: (focused: boolean) => void
+  private readonly onSessionConfigureFailed?: (error: unknown) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly engineReadyForSession?: Promise<void>
   private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
@@ -161,6 +163,7 @@ export class ProfileRuntime {
     this.onClosed = options.onClosed
     this.getEffectiveWindowOpacity = options.getEffectiveWindowOpacity
     this.onWindowFocusChanged = options.onWindowFocusChanged
+    this.onSessionConfigureFailed = options.onSessionConfigureFailed
     this.diagnosticsSink = options.diagnosticsSink
     this.engineReadyForSession = options.engineReadyForSession
 
@@ -567,13 +570,19 @@ export class ProfileRuntime {
     )
   }
 
-  private async configureSession(navigate?: () => void): Promise<void> {
-    await configureGameSession({
+  private async configureSession(
+    navigate?: () => void,
+    options?: { notifyFailure?: boolean },
+  ): Promise<boolean> {
+    const result = await configureGameSession({
       sessionCtrl: this.sessionCtrl,
       engineManager: this.engineManager,
       navigate,
       onError: (error) => {
         console.error(`[ProfileRuntime:${this.profileId}] Session configure failed:`, error)
+        if (!this.disposed && options?.notifyFailure !== false) {
+          this.onSessionConfigureFailed?.(error)
+        }
       },
       onDiagnostics: (event, data) => {
         this.diagnosticsSink?.({
@@ -583,17 +592,19 @@ export class ProfileRuntime {
         })
       },
     })
+    return result.configured
   }
 
   /** Called after the engine was restarted: re-apply proxy and CA in place. */
-  async handleEngineRecovered(): Promise<void> {
-    if (this.disposed) return
-    await this.configureSession()
+  async handleEngineRecovered(): Promise<boolean> {
+    if (this.disposed) return false
+    const configured = await this.configureSession(undefined, { notifyFailure: false })
     this.diagnosticsSink?.({
       category: 'engine',
       event: 'session-recovered',
-      data: { engineMode: this.engineManager.getInfo().mode },
+      data: { engineMode: this.engineManager.getInfo().mode, configured },
     })
+    return configured
   }
 
   /** Called when the engine cannot be recovered: fall back to the system network. */

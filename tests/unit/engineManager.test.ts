@@ -159,6 +159,36 @@ describe('EngineManager', () => {
     expect(spawnCalls[1]).not.toContain('-managed')
   })
 
+  it('allows ready() to retry and attach after an initial missing-binary unavailable startup', async () => {
+    const root = makeTempDir('gbf-em-missing-retry-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    fs.mkdirSync(appRootDir, { recursive: true })
+
+    let standaloneStarted = false
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        probeFn: async (port) => {
+          if (port === 8125 && standaloneStarted) {
+            return { engine: 'go', listen_port: 8124, control_port: 8125 }
+          }
+          return null
+        },
+      },
+    })
+
+    const initial = await manager.ready()
+    expect(initial.mode).toBe('unavailable')
+
+    standaloneStarted = true
+    const recovered = await manager.ready()
+    expect(recovered.mode).toBe('attached')
+    expect(recovered.proxyPort).toBe(8124)
+    expect(recovered.controlPort).toBe(8125)
+  })
+
   it('retries without -watch-stdin when v2.6.0 binary rejects -watch-stdin', async () => {
     const root = makeTempDir('gbf-em-retry-')
     const userDataDir = path.join(root, 'userdata')

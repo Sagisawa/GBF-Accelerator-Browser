@@ -2,6 +2,7 @@ import type { BaseWindow, MenuItemConstructorOptions, WebContents } from 'electr
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 import type {
   DockState,
+  EngineReconnectResult,
   ProfileActionResult,
   SetProfileDockModeInput,
 } from '@shared/types'
@@ -56,6 +57,8 @@ export interface IpcBridgeDeps {
   updaterManager?: UpdaterManager | null
   coordinator: RuntimeCoordinator
   diagnosticsSink?: DiagnosticsSink
+  reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
+  onSseStatusObserved?: (payload: unknown) => void
 }
 
 export interface IpcContext {
@@ -72,6 +75,7 @@ export interface IpcContext {
   readonly updaterManager: UpdaterManager | null
   readonly coordinator: RuntimeCoordinator
   readonly diagnosticsSink?: DiagnosticsSink
+  readonly reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   readonly tabOverflowMenu: TabOverflowMenuWindow
   readonly raidIdAutoPaster: RaidIdAutoPaster
   resolveRuntime(sender: WebContents): ProfileRuntime | null

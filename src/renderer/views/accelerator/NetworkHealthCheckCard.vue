@@ -152,7 +152,7 @@ async function runFixAction(item: HealthCheckItem): Promise<void> {
   try {
     switch (action) {
       case 'refresh-engine':
-        await store.refreshEngineState({ includeLogs: false })
+        await store.reconnectEngineAndRepin()
         await refreshCacheDirAccess(activeCacheDir.value)
         break
       case 'refresh-system-proxy':

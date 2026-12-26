@@ -4,6 +4,7 @@ import type {
   AppSettings,
   CacheDirAccessStatus,
   EngineInfo,
+  EngineReconnectResult,
   LogEntry,
   ManagedProxyState,
 } from '@shared/types'
@@ -32,6 +33,8 @@ export interface EngineActionsContext<
   logs: ShallowRef<ShellLogEntry[]>
   appSettings: Ref<AppSettings>
   statusMessage: Ref<string | null>
+  repinning: Ref<boolean>
+  repinError: Ref<string | null>
   cacheFeedback: Ref<CacheFeedback | null>
   maxLogs: number
   stampLogEntries: (entries: LogEntry[]) => ShellLogEntry[]
@@ -58,6 +61,8 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     logs,
     appSettings,
     statusMessage,
+    repinning,
+    repinError,
     cacheFeedback,
     maxLogs,
     stampLogEntries,
@@ -171,6 +176,9 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     applyIfUnchanged('engineInfo', startEpochs, nextInfo, (v) => {
       engineInfo.value = v
     })
+    if (engineInfo.value.caFingerprint256) {
+      repinError.value = null
+    }
     applyIfUnchanged('managedProxyState', startEpochs, nextManaged, (v) => {
       managedProxyState.value = v
     })
@@ -197,6 +205,49 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     if (taskResp.ok && taskResp.data) {
       cacheTaskStatus.value = taskResp.data
       finalizeObservedCacheTask(taskResp.data)
+    }
+  }
+
+  async function reconnectEngineAndRepin(): Promise<EngineReconnectResult> {
+    if (repinning.value) {
+      return {
+        ok: Boolean(engineInfo.value.caFingerprint256),
+        info: engineInfo.value,
+        error: repinError.value,
+      }
+    }
+    repinning.value = true
+    repinError.value = null
+    try {
+      const api = window.gbfShell
+      if (typeof api?.reconnectEngineAndRepin !== 'function') {
+        await refreshEngineState({ includeLogs: false })
+        return {
+          ok: engineInfo.value.mode !== 'unavailable' && Boolean(engineInfo.value.caFingerprint256),
+          info: engineInfo.value,
+          error: engineInfo.value.error,
+        }
+      }
+      const startEpochs = capturePushEpochs()
+      const res = await api.reconnectEngineAndRepin()
+      if (res?.info) {
+        applyIfUnchanged('engineInfo', startEpochs, res.info, (v) => {
+          engineInfo.value = v
+        })
+      }
+      if (res?.ok) {
+        repinError.value = null
+        await refreshEngineState({ includeLogs: false })
+      } else {
+        repinError.value = res?.error ?? engineInfo.value.error ?? null
+      }
+      return res
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      repinError.value = message
+      return { ok: false, info: engineInfo.value, error: message }
+    } finally {
+      repinning.value = false
     }
   }
 
@@ -573,6 +624,7 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     refreshCacheTaskStatus,
     refreshStatusOnly,
     refreshEngineState,
+    reconnectEngineAndRepin,
     setFollowSystemProxy,
     refreshSystemProxy,
     applyConfigPatch,

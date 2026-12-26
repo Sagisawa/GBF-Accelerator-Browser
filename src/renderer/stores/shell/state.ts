@@ -206,6 +206,8 @@ export function createShellStoreState() {
 
   const isDraggingSplitter = ref(false)
   const statusMessage = ref<string | null>(null)
+  const repinning = ref(false)
+  const repinError = ref<string | null>(null)
   const dismissedCompatProxyUrl = ref<string | null>(null)
   const cacheFeedback = ref<CacheFeedback | null>(null)
   const downloads = ref<DownloadItemInfo[]>([])
@@ -253,6 +255,8 @@ export function createShellStoreState() {
     customExtensionsStatus,
     isDraggingSplitter,
     statusMessage,
+    repinning,
+    repinError,
     dismissedCompatProxyUrl,
     cacheFeedback,
     downloads,

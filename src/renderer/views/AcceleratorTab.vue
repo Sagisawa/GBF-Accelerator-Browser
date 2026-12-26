@@ -274,6 +274,29 @@ const totalApisText = computed(() => {
           >
             {{ store.engineInfo.caFingerprint256.slice(0, 14) + '…' }}
           </div>
+          <template v-else-if="isConnected">
+            <button
+              type="button"
+              data-testid="accel-ca-retry-btn"
+              class="inline-flex items-center gap-1 text-fs-11 font-medium text-sys-blue hover:underline disabled:opacity-50 cursor-pointer mt-0.5 max-w-full"
+              :disabled="store.repinning"
+              :title="t('accelerator.caRetryTip')"
+              @click.stop="store.reconnectEngineAndRepin()"
+            >
+              <RefreshCw class="w-3 h-3 shrink-0" :class="store.repinning ? 'animate-spin' : ''" />
+              <span class="truncate">
+                {{ store.repinning ? t('accelerator.caRetrying') : t('accelerator.caRetryBtn') }}
+              </span>
+            </button>
+            <div
+              v-if="store.repinError"
+              data-testid="accel-ca-retry-error"
+              class="text-fs-11 text-sys-red truncate mt-0.5"
+              :title="store.repinError"
+            >
+              {{ store.repinError }}
+            </div>
+          </template>
         </div>
       </div>
 

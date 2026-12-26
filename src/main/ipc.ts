@@ -36,6 +36,7 @@ export class IpcBridge {
       engineManager: deps.engineManager,
       coordinator: deps.coordinator,
       diagnosticsSink: deps.diagnosticsSink,
+      onStatusPayload: deps.onSseStatusObserved,
     })
     deps.profileManager.setGetLanguage?.(() => deps.appSettingsManager.getSettings().language)
 
@@ -53,6 +54,7 @@ export class IpcBridge {
       updaterManager: deps.updaterManager ?? null,
       coordinator: deps.coordinator,
       diagnosticsSink: deps.diagnosticsSink,
+      reconnectEngineAndRepin: deps.reconnectEngineAndRepin,
       tabOverflowMenu: this.tabOverflowMenu,
       raidIdAutoPaster: this.raidIdAutoPaster,
       resolveRuntime: (sender) => deps.coordinator.resolveRuntimeBySender(sender),

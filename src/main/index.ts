@@ -38,6 +38,7 @@ import {
 import { installMacApplicationMenu } from './appMenu'
 import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
+import { CaPinningRecoveryController } from './caPinningRecovery'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
 import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } from './engineManager'
@@ -98,6 +99,7 @@ if (!gotLock) {
 
 let engineManager: EngineManager | null = null
 let managedProxyManager: ManagedProxyManager | null = null
+let caPinningRecovery: CaPinningRecoveryController | null = null
 /**
  * Resolves when the engine is settled and startup proxies are applied.
  * Profile runtimes await this before configuring the session and navigating.
@@ -405,6 +407,9 @@ async function launchProfileRuntime(
       } else {
         windowOpacityController?.handleWindowBlur()
       }
+    },
+    onSessionConfigureFailed: () => {
+      caPinningRecovery?.scheduleAutoRepin('session-configure-failed')
     },
     onClosed: (closedId, closedByDispose) => {
       // Hibernate / account switch deletes the runtime from `runtimes` *before* awaiting
@@ -1169,6 +1174,16 @@ async function bootstrap(): Promise<void> {
     hibernateProfile,
   }
 
+  caPinningRecovery = new CaPinningRecoveryController({
+    engineManager,
+    listRuntimes: () => Array.from(runtimes.values()),
+    onEngineAvailable: async () => {
+      ipcBridge?.wakeSseBridge()
+      await managedProxyManager?.syncIfNeeded({ force: true }).catch(() => {})
+    },
+    diagnosticsSink: diagnostics.getSink(),
+  })
+
   const dataManagementService = new DataManagementService({
     userDataDir,
     appSettingsManager,
@@ -1339,6 +1354,28 @@ async function bootstrap(): Promise<void> {
     updaterManager,
     coordinator,
     diagnosticsSink: diagnostics.getSink(),
+    reconnectEngineAndRepin: (reason) => {
+      if (!caPinningRecovery) {
+        const fallbackInfo = engineManager?.getInfo() ?? {
+          mode: 'unavailable' as const,
+          proxyPort: 8124,
+          controlPort: 8125,
+          binaryPath: null,
+          baseDir: '',
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: 'Application is shutting down',
+        }
+        return Promise.resolve({
+          ok: false,
+          info: fallbackInfo,
+          error: 'Application is shutting down',
+        })
+      }
+      return caPinningRecovery.reconnectAndRepin({ reason })
+    },
+    onSseStatusObserved: (payload) => caPinningRecovery?.handleObservedStatusPayload(payload),
   })
   ipcBridge.registerHandlers()
   ipcBridge.startSseBridge()
@@ -1420,6 +1457,9 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
 
     ipcBridge?.dispose()
     ipcBridge = null
+
+    caPinningRecovery?.dispose()
+    caPinningRecovery = null
 
     const activeRuntimes = Array.from(runtimes.values())
     runtimes.clear()

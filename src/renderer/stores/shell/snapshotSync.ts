@@ -234,6 +234,9 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
       api.onEngineInfoChanged((nextInfo) => {
         pushTracker.markPush('engineInfo')
         state.engineInfo.value = nextInfo
+        if (nextInfo.caFingerprint256 || nextInfo.mode === 'unavailable') {
+          state.repinError.value = null
+        }
       }),
       api.onManagedProxyStateChanged((nextManaged) => {
         pushTracker.markPush('managedProxyState')

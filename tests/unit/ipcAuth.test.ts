@@ -1901,5 +1901,28 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     bridge.dispose()
   })
+
+  it('authorizes ENGINE_RECONNECT_AND_REPIN only for shell senders and rejects game/unknown senders', async () => {
+    const { bridge, shellEvent, inlineToolPanelEvent, gameEvent, unknownEvent } = setupBridge()
+    const handler = ipcHandlers.get(IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN)!
+    expect(handler).toBeDefined()
+    expect(IPC_CHANNEL_SENDER_POLICY[IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN]).toBe('shell')
+
+    const gameRes = (await handler(gameEvent)) as { ok: boolean; error: string | null }
+    expect(gameRes.ok).toBe(false)
+    expect(gameRes.error).toBe('Unauthorized IPC sender')
+
+    const unknownRes = (await handler(unknownEvent)) as { ok: boolean; error: string | null }
+    expect(unknownRes.ok).toBe(false)
+    expect(unknownRes.error).toBe('Unauthorized IPC sender')
+
+    const shellRes = (await handler(shellEvent)) as { ok: boolean; error: string | null }
+    expect(shellRes.error).not.toBe('Unauthorized IPC sender')
+
+    const panelRes = (await handler(inlineToolPanelEvent)) as { ok: boolean; error: string | null }
+    expect(panelRes.error).not.toBe('Unauthorized IPC sender')
+
+    bridge.dispose()
+  })
 })
 

@@ -56,6 +56,7 @@ import type {
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
+  EngineReconnectResult,
   ExperimentalSectionId,
   GameEntryId,
   GreeTouchEmulationMode,
@@ -117,6 +118,7 @@ export interface BookmarkPopupMenuPayload {
 export interface IpcInvokeContract {
   // Engine & Control Plane
   [IPC_CHANNELS.ENGINE_GET_INFO]: { args: []; result: EngineInfo }
+  [IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN]: { args: []; result: EngineReconnectResult }
   [IPC_CHANNELS.ENGINE_CONTROL_REQUEST]: {
     args: [req: EngineControlRequest]
     result: EngineControlResponse

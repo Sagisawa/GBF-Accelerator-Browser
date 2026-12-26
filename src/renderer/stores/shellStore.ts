@@ -52,6 +52,8 @@ export const useShellStore = defineStore('shell', () => {
     logs: shellState.logs,
     appSettings: shellState.appSettings,
     statusMessage: shellState.statusMessage,
+    repinning: shellState.repinning,
+    repinError: shellState.repinError,
     cacheFeedback: shellState.cacheFeedback,
     maxLogs: logBuffer.maxLogs,
     stampLogEntries: logBuffer.stampLogEntries,

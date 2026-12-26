@@ -296,4 +296,41 @@ describe('NetworkHealthCheckCard.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('invokes reconnectEngineAndRepin when clicking the CA missing fix button', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.engineInfo = {
+      ...store.engineInfo,
+      mode: 'spawned',
+      proxyPort: 8124,
+      controlPort: 8125,
+      detectedCacheDir: 'D:\\GBF\\cache',
+      caFingerprint256: null,
+    }
+    vi.spyOn(store, 'checkCacheDirAccess').mockResolvedValue({
+      path: 'D:\\GBF\\cache',
+      exists: true,
+      readable: true,
+      writable: true,
+    })
+    const reconnectSpy = vi.spyOn(store, 'reconnectEngineAndRepin').mockImplementation(async () => {
+      store.engineInfo.caFingerprint256 = 'abcdef0123456789abcdef0123456789'
+      return { ok: true, info: store.engineInfo, error: null }
+    })
+
+    const wrapper = mount(NetworkHealthCheckCard, { global: { plugins: [pinia] } })
+    await flushPromises()
+    await wrapper.get('[data-testid="healthcheck-toggle"]').trigger('click')
+    await nextTick()
+
+    expect(wrapper.get('[data-testid="healthcheck-item-ca"]').attributes('data-status')).toBe('warn')
+    await wrapper.get('[data-testid="healthcheck-fix-ca"]').trigger('click')
+    await flushPromises()
+
+    expect(reconnectSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="healthcheck-item-ca"]').attributes('data-status')).toBe('pass')
+    wrapper.unmount()
+  })
 })

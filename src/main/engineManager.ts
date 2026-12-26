@@ -478,6 +478,7 @@ export class EngineManager {
 
       // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
       if (!bootstrap.binaryPath) {
+        this.startPromise = null
         this.info = {
           ...this.info,
           mode: 'unavailable',

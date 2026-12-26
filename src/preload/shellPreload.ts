@@ -16,6 +16,7 @@ import type {
   EngineControlRequest,
   EngineControlResponse,
   EngineInfo,
+  EngineReconnectResult,
   ExperimentalSectionId,
   GameEntryId,
   GreeTouchEmulationMode,
@@ -87,6 +88,7 @@ import type {
 export interface GbfShellApi {
   readonly platform?: NodeJS.Platform
   getEngineInfo(): Promise<EngineInfo>
+  reconnectEngineAndRepin(): Promise<EngineReconnectResult>
   onEngineInfoChanged(cb: (info: EngineInfo) => void): () => void
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
@@ -339,6 +341,7 @@ function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
 const api: GbfShellApi = {
   platform: process.platform,
   getEngineInfo: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_INFO),
+  reconnectEngineAndRepin: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN),
   onEngineInfoChanged: (cb) => subscribe(IPC_CHANNELS.ENGINE_INFO_CHANGED, cb),
   controlRequest: (req) => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CONTROL_REQUEST, req),
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),

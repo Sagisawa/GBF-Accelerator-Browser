@@ -111,9 +111,22 @@ describe('AcceleratorTab.vue', () => {
 
     expect(getCaTile().text()).toContain(translate('zh', 'accelerator.caUnverified'))
     expect(getCaTile().attributes('title')).toBe(translate('zh', 'accelerator.caMissingTip'))
+    expect(wrapper.find('[data-testid="accel-ca-retry-btn"]').exists()).toBe(true)
+
+    const repinSpy = vi.spyOn(store, 'reconnectEngineAndRepin').mockImplementation(async () => {
+      store.repinError = 'CA fetch timeout'
+      return { ok: false, info: store.engineInfo, error: 'CA fetch timeout' }
+    })
+    await wrapper.get('[data-testid="accel-ca-retry-btn"]').trigger('click')
+    await nextTick()
+    expect(repinSpy).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-testid="accel-ca-retry-error"]').text()).toContain('CA fetch timeout')
 
     store.engineInfo.caFingerprint256 = '0123456789abcdef0123456789abcdef'
+    store.repinError = null
     await nextTick()
+    expect(wrapper.find('[data-testid="accel-ca-retry-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="accel-ca-retry-error"]').exists()).toBe(false)
     expect(getCaTile().text()).toContain(translate('zh', 'accelerator.caTrustedInApp'))
     expect(getCaTile().text()).toContain('0123456789abcd…')
     expect(getCaTile().attributes('title')).toBe(translate('zh', 'accelerator.caSpawnedTip'))

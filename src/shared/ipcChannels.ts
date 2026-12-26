@@ -1,6 +1,7 @@
 export const IPC_CHANNELS = {
   // Engine & Control Plane
   ENGINE_GET_INFO: 'engine:getInfo',
+  ENGINE_RECONNECT_AND_REPIN: 'engine:reconnectAndRepin',
   ENGINE_INFO_CHANGED: 'engine:infoChanged',
   ENGINE_CONTROL_REQUEST: 'engine:controlRequest',
   ENGINE_SELECT_CACHE_DIR: 'engine:selectCacheDir',

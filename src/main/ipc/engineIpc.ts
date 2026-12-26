@@ -2,8 +2,13 @@ import fs from 'node:fs'
 import { dialog, shell, type WebContents } from 'electron'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { CacheDirAccessStatus, EngineControlResponse } from '@shared/types'
+import type {
+  CacheDirAccessStatus,
+  EngineControlResponse,
+  EngineReconnectResult,
+} from '@shared/types'
 import { normalizeCacheDir } from '../cacheDiscovery'
+import { CaPinningRecoveryController } from '../caPinningRecovery'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { EngineManager } from '../engineManager'
 import type { ProfileRuntime } from '../profileRuntime'
@@ -31,6 +36,7 @@ export class SseStreamController {
   private readonly engineManager: EngineManager
   private readonly coordinator: RuntimeCoordinator
   private readonly diagnosticsSink?: DiagnosticsSink
+  private readonly onStatusPayload?: (payload: unknown) => void
   private readonly idleDisconnectMs: number
   private sseAbort: AbortController | null = null
   private sseRetryTimer: NodeJS.Timeout | null = null
@@ -49,11 +55,13 @@ export class SseStreamController {
     engineManager: EngineManager
     coordinator: RuntimeCoordinator
     diagnosticsSink?: DiagnosticsSink
+    onStatusPayload?: (payload: unknown) => void
     idleDisconnectMs?: number
   }) {
     this.engineManager = options.engineManager
     this.coordinator = options.coordinator
     this.diagnosticsSink = options.diagnosticsSink
+    this.onStatusPayload = options.onStatusPayload
     this.idleDisconnectMs =
       typeof options.idleDisconnectMs === 'number' &&
       Number.isFinite(options.idleDisconnectMs) &&
@@ -293,6 +301,7 @@ export class SseStreamController {
           message: redactDiagnosticsText(rawData, 600),
         })
       }
+      this.onStatusPayload?.(parsed)
       for (const runtime of runtimes) {
         const rtWithShell = runtime as ProfileRuntime & {
           sendToShell?: (channel: string, payload: unknown) => void
@@ -396,6 +405,38 @@ export class SseStreamController {
 
 export function registerEngineIpc(ctx: IpcContext): void {
   handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
+
+  const fallbackRecovery = ctx.reconnectEngineAndRepin
+    ? null
+    : new CaPinningRecoveryController({
+        engineManager: {
+          getInfo: () => ctx.engineManager.getInfo(),
+          ready: () =>
+            typeof ctx.engineManager.ready === 'function'
+              ? ctx.engineManager.ready()
+              : Promise.resolve(ctx.engineManager.getInfo()),
+          getOrLoadPinnedCa: (opts) => ctx.engineManager.getOrLoadPinnedCa(opts),
+          setCaFingerprint: (sha) => ctx.engineManager.setCaFingerprint?.(sha),
+        },
+        listRuntimes: () => ctx.coordinator.listRuntimes(),
+        diagnosticsSink: ctx.diagnosticsSink,
+      })
+
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_RECONNECT_AND_REPIN,
+    (): Promise<EngineReconnectResult> =>
+      ctx.reconnectEngineAndRepin
+        ? ctx.reconnectEngineAndRepin('manual-ipc')
+        : fallbackRecovery!.reconnectAndRepin({ reason: 'manual-ipc' }),
+    {
+      unauthorizedReturn: () => ({
+        ok: false,
+        info: ctx.engineManager.getInfo(),
+        error: 'Unauthorized IPC sender',
+      }),
+    },
+  )
 
   handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE, () =>
     ctx.managedProxyManager.getState(),

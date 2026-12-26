@@ -78,6 +78,12 @@ export interface EngineControlResponse<T = unknown> {
   error?: string
 }
 
+export interface EngineReconnectResult {
+  ok: boolean
+  info: EngineInfo
+  error: string | null
+}
+
 export interface CacheDirAccessStatus {
   path: string
   exists: boolean
