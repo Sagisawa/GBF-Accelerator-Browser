@@ -624,4 +624,116 @@ describe('loadAndVerifyLocalCa (cross-plane SHA-256 pinning)', () => {
     })
     await expect(loadAndVerifyLocalCa(proxyPort, badControlPort)).rejects.toThrow(/HTTP 503/)
   })
+
+  it('prefers control plane /ca.crt without calling /api/cert/status when PEM is served', async () => {
+    const certPem = makeTestCaPem('GBF Fast Control CA')
+    const expectedFp = normalizeFingerprint(new crypto.X509Certificate(certPem).fingerprint256)
+    const seenPaths: string[] = []
+
+    const controlPort = await startServer((req, res) => {
+      seenPaths.push(req.url ?? '')
+      if (req.url === '/ca.crt') {
+        res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+        res.end(certPem)
+        return
+      }
+      res.writeHead(500)
+      res.end('should not call /api/cert/status')
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+      res.end(certPem)
+    })
+
+    const bundle = await loadAndVerifyLocalCa(proxyPort, controlPort)
+    expect(bundle.sha256).toBe(expectedFp)
+    expect(seenPaths).toEqual(['/ca.crt'])
+  })
+
+  it('rejects when control plane /ca.crt PEM does not match data plane /ca.crt', async () => {
+    const pemA = makeTestCaPem('Control CA A')
+    const pemB = makeTestCaPem('Data CA B')
+
+    const controlPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+      res.end(pemA)
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+      res.end(pemB)
+    })
+
+    await expect(loadAndVerifyLocalCa(proxyPort, controlPort)).rejects.toThrow(
+      /fingerprint mismatch/,
+    )
+  })
+
+  it('rejects corrupt non-PEM payloads from control plane /ca.crt instead of bypassing', async () => {
+    const certPem = makeTestCaPem('GBF Valid Data CA')
+    const controlPort = await startServer((req, res) => {
+      if (req.url === '/ca.crt') {
+        res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+        res.end('corrupted-certificate-bytes')
+        return
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          sha256: normalizeFingerprint(new crypto.X509Certificate(certPem).fingerprint256),
+        }),
+      )
+    })
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+      res.end(certPem)
+    })
+
+    await expect(loadAndVerifyLocalCa(proxyPort, controlPort)).rejects.toThrow()
+  })
+
+  it('falls back to /api/cert/status when control plane /ca.crt returns 404 or SPA HTML', async () => {
+    const certPem = makeTestCaPem('GBF Legacy Fallback CA')
+    const expectedFp = normalizeFingerprint(new crypto.X509Certificate(certPem).fingerprint256)
+
+    const proxyPort = await startServer((_req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert' })
+      res.end(certPem)
+    })
+
+    const control404Port = await startServer((req, res) => {
+      if (req.url === '/ca.crt') {
+        res.writeHead(404)
+        res.end('Not Found')
+        return
+      }
+      if (req.url === '/api/cert/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, sha256: expectedFp.toUpperCase() }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const controlHtmlPort = await startServer((req, res) => {
+      if (req.url === '/ca.crt') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+        res.end('<!doctype html><html><body>SPA</body></html>')
+        return
+      }
+      if (req.url === '/api/cert/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true, sha256: expectedFp.toUpperCase() }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const from404 = await loadAndVerifyLocalCa(proxyPort, control404Port)
+    expect(from404.sha256).toBe(expectedFp)
+
+    const fromHtml = await loadAndVerifyLocalCa(proxyPort, controlHtmlPort)
+    expect(fromHtml.sha256).toBe(expectedFp)
+  })
 })

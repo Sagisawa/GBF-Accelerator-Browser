@@ -140,40 +140,93 @@ export function verifyPinnedLocalCert(
   }
 }
 
-export async function loadAndVerifyLocalCa(
-  proxyPort: number,
-  controlPort: number,
-): Promise<LocalCaBundle> {
-  const statusUrl = `http://127.0.0.1:${controlPort}/api/cert/status`
-  const caUrl = `http://127.0.0.1:${proxyPort}/ca.crt`
+const FAST_CA_FETCH_TIMEOUT_MS = 3000
+const LEGACY_CERT_STATUS_TIMEOUT_MS = 8000
 
-  const [statusResp, caResp] = await Promise.all([
-    fetch(statusUrl, { signal: AbortSignal.timeout(3000) }),
-    fetch(caUrl, { signal: AbortSignal.timeout(3000) }),
-  ])
-
-  if (!statusResp.ok) {
-    throw new Error(`Control plane /api/cert/status returned HTTP ${statusResp.status}`)
-  }
-  if (!caResp.ok) {
-    throw new Error(`Data plane /ca.crt returned HTTP ${caResp.status}`)
-  }
-
-  const statusJson = (await statusResp.json()) as { sha256?: string }
+async function extractSha256FromStatusJson(resp: Response): Promise<string> {
+  const statusJson = (await resp.json()) as { sha256?: string }
   const expectedSha256 = normalizeFingerprint(statusJson.sha256 ?? '')
   if (!expectedSha256) {
     throw new Error('Control plane /api/cert/status missing sha256 fingerprint')
   }
+  return expectedSha256
+}
 
+async function fetchControlExpectedCaSha256(controlPort: number): Promise<string> {
+  const controlCaUrl = `http://127.0.0.1:${controlPort}/ca.crt`
+  const controlResp = await fetch(controlCaUrl, {
+    signal: AbortSignal.timeout(FAST_CA_FETCH_TIMEOUT_MS),
+  })
+
+  if (controlResp.ok) {
+    const contentType = (controlResp.headers.get('content-type') ?? '').toLowerCase()
+    if (contentType.includes('application/json')) {
+      return extractSha256FromStatusJson(controlResp)
+    }
+    if (!contentType.includes('text/html')) {
+      const controlPem = await controlResp.text()
+      const controlCert = new crypto.X509Certificate(controlPem)
+      return normalizeFingerprint(controlCert.fingerprint256)
+    }
+    // Older Go control plane builds without /ca.crt fall through to SPA index.html;
+    // drain the body before falling back to /api/cert/status.
+    await controlResp.body?.cancel().catch(() => {})
+  } else if (controlResp.status !== 404 && controlResp.status !== 405) {
+    await controlResp.body?.cancel().catch(() => {})
+    throw new Error(`Control plane /ca.crt returned HTTP ${controlResp.status}`)
+  } else {
+    await controlResp.body?.cancel().catch(() => {})
+  }
+
+  // Fallback for legacy control planes that only expose /api/cert/status.
+  const statusUrl = `http://127.0.0.1:${controlPort}/api/cert/status`
+  const statusResp = await fetch(statusUrl, {
+    signal: AbortSignal.timeout(LEGACY_CERT_STATUS_TIMEOUT_MS),
+  })
+  if (!statusResp.ok) {
+    await statusResp.body?.cancel().catch(() => {})
+    throw new Error(`Control plane /api/cert/status returned HTTP ${statusResp.status}`)
+  }
+  return extractSha256FromStatusJson(statusResp)
+}
+
+async function fetchDataPlaneCa(proxyPort: number): Promise<LocalCaBundle> {
+  const caUrl = `http://127.0.0.1:${proxyPort}/ca.crt`
+  const caResp = await fetch(caUrl, {
+    signal: AbortSignal.timeout(FAST_CA_FETCH_TIMEOUT_MS),
+  })
+  if (!caResp.ok) {
+    await caResp.body?.cancel().catch(() => {})
+    throw new Error(`Data plane /ca.crt returned HTTP ${caResp.status}`)
+  }
   const caPem = await caResp.text()
   const caCert = new crypto.X509Certificate(caPem)
-  const actualSha256 = normalizeFingerprint(caCert.fingerprint256)
+  return { caCert, sha256: normalizeFingerprint(caCert.fingerprint256) }
+}
 
-  if (actualSha256 !== expectedSha256) {
+/**
+ * Loads the local MITM Root CA from the data plane and cross-checks its SHA-256
+ * fingerprint against the control plane.
+ *
+ * Uses the control plane's pure in-memory `/ca.crt` endpoint first (available
+ * since GBF-Accelerator v2.6.0) to avoid triggering OS trust-store subprocesses
+ * inside `/api/cert/status` on the critical startup path, falling back to
+ * `/api/cert/status` only if the control plane does not serve `/ca.crt`.
+ */
+export async function loadAndVerifyLocalCa(
+  proxyPort: number,
+  controlPort: number,
+): Promise<LocalCaBundle> {
+  const [expectedSha256, dataBundle] = await Promise.all([
+    fetchControlExpectedCaSha256(controlPort),
+    fetchDataPlaneCa(proxyPort),
+  ])
+
+  if (dataBundle.sha256 !== expectedSha256) {
     throw new Error(
-      `Local CA fingerprint mismatch between control (${expectedSha256}) and data plane (${actualSha256})`,
+      `Local CA fingerprint mismatch between control (${expectedSha256}) and data plane (${dataBundle.sha256})`,
     )
   }
 
-  return { caCert, sha256: actualSha256 }
+  return dataBundle
 }
