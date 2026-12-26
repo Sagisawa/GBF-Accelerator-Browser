@@ -256,17 +256,23 @@ const totalApisText = computed(() => {
         <div class="surface-tile px-3 py-2" :title="caTileTooltip">
           <div class="text-label-tertiary text-fs-11">{{ t('accelerator.caPinningLabel') }}</div>
           <div
-            class="flex items-center gap-1 mt-0.5 font-mono tnum text-fs-13 font-bold"
+            class="flex items-center gap-1 mt-0.5 text-fs-13 font-bold"
             :class="store.engineInfo.caFingerprint256 ? 'text-sys-green' : 'text-label-tertiary'"
           >
             <ShieldCheck class="w-3.5 h-3.5 shrink-0" />
             <span class="truncate">
               {{
                 store.engineInfo.caFingerprint256
-                  ? store.engineInfo.caFingerprint256.slice(0, 14) + '…'
+                  ? t('accelerator.caTrustedInApp')
                   : t('accelerator.caUnverified')
               }}
             </span>
+          </div>
+          <div
+            v-if="store.engineInfo.caFingerprint256"
+            class="font-mono tnum text-fs-11 text-label-tertiary truncate mt-0.5"
+          >
+            {{ store.engineInfo.caFingerprint256.slice(0, 14) + '…' }}
           </div>
         </div>
       </div>

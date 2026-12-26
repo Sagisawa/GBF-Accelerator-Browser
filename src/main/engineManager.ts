@@ -91,8 +91,19 @@ class WatchStdinUnsupportedError extends Error {
   }
 }
 
+class ManagedFlagUnsupportedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ManagedFlagUnsupportedError'
+  }
+}
+
 export function isUnsupportedWatchStdinStderr(stderr: string): boolean {
   return /flag provided but not defined:\s*-watch-stdin/i.test(stderr)
+}
+
+export function isUnsupportedManagedFlagStderr(stderr: string): boolean {
+  return /flag provided but not defined:\s*-managed/i.test(stderr)
 }
 
 export interface FastProbeResult {
@@ -545,17 +556,43 @@ export class EngineManager {
             engineBaseDir,
             proxyPort,
             controlPort,
-            true,
+            { useWatchStdin: true, useManaged: true },
           )
         } catch (err) {
-          if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
+          if (!this.stopping && err instanceof ManagedFlagUnsupportedError) {
+            console.warn('[EngineManager] Binary does not support -managed; retrying without it')
+            try {
+              readyStatus = await this.spawnSidecarAndWait(
+                bootstrap.binaryPath,
+                engineBaseDir,
+                proxyPort,
+                controlPort,
+                { useWatchStdin: true, useManaged: false },
+              )
+            } catch (retryErr) {
+              if (!this.stopping && retryErr instanceof WatchStdinUnsupportedError) {
+                console.warn(
+                  '[EngineManager] Binary does not support -watch-stdin; retrying without it',
+                )
+                readyStatus = await this.spawnSidecarAndWait(
+                  bootstrap.binaryPath,
+                  engineBaseDir,
+                  proxyPort,
+                  controlPort,
+                  { useWatchStdin: false, useManaged: false },
+                )
+              } else {
+                throw retryErr
+              }
+            }
+          } else if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
             console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
             readyStatus = await this.spawnSidecarAndWait(
               bootstrap.binaryPath,
               engineBaseDir,
               proxyPort,
               controlPort,
-              false,
+              { useWatchStdin: false, useManaged: false },
             )
           } else {
             throw err
@@ -609,11 +646,15 @@ export class EngineManager {
     engineBaseDir: string,
     proxyPort: number,
     controlPort: number,
-    useWatchStdin: boolean,
+    flags: { useWatchStdin: boolean; useManaged: boolean },
   ): Promise<GoStatusSnippet> {
+    const { useWatchStdin, useManaged } = flags
     const args = ['-nogui']
     if (useWatchStdin) {
       args.push('-watch-stdin')
+    }
+    if (useManaged) {
+      args.push('-managed')
     }
     args.push(
       '-base-dir',
@@ -646,6 +687,7 @@ export class EngineManager {
         proxyPort,
         controlPort,
         useWatchStdin,
+        useManaged,
       },
     })
 
@@ -670,13 +712,35 @@ export class EngineManager {
     this.diagnosticsSink?.({
       category: 'engine',
       event: 'spawn-started',
-      data: { pid: child.pid ?? null, useWatchStdin },
+      data: { pid: child.pid ?? null, useWatchStdin, useManaged },
     })
     this.markBootstrapDispatched()
 
     let stderrTail = ''
     let stdoutTail = ''
     let spawnError = ''
+    let stderrClosed = !child.stderr
+    let childClosed = false
+    let childExited = false
+    const exitWaiters = new Set<() => void>()
+    const markChildExited = () => {
+      childExited = true
+      for (const resolve of exitWaiters) resolve()
+      exitWaiters.clear()
+    }
+    const stderrFlushWaiters = new Set<() => void>()
+    const markStderrFlushed = () => {
+      stderrClosed = true
+      for (const resolve of stderrFlushWaiters) resolve()
+      stderrFlushWaiters.clear()
+    }
+    child.stderr?.once('end', markStderrFlushed)
+    child.stderr?.once('close', markStderrFlushed)
+    child.once('close', () => {
+      childClosed = true
+      markChildExited()
+      markStderrFlushed()
+    })
     child.once('error', (error) => {
       spawnError = error instanceof Error ? error.message : String(error)
       this.diagnosticsSink?.({
@@ -686,6 +750,7 @@ export class EngineManager {
       })
     })
     child.once('exit', (code, signal) => {
+      markChildExited()
       this.diagnosticsSink?.({
         category: 'engine',
         event: 'engine-exit',
@@ -740,13 +805,28 @@ export class EngineManager {
         throw new Error('Engine stopped during startup probe')
       }
       if (child.exitCode !== null) {
-        await new Promise<void>((r) => setImmediate(r))
+        if (!stderrClosed && !childClosed) {
+          await new Promise<void>((resolve) => {
+            const finish = () => {
+              clearTimeout(timer)
+              stderrFlushWaiters.delete(finish)
+              resolve()
+            }
+            const timer = setTimeout(finish, 100)
+            stderrFlushWaiters.add(finish)
+          })
+        } else {
+          await new Promise<void>((r) => setImmediate(r))
+        }
         const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
         const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
         const msg = `Go sidecar exited prematurely with code ${child.exitCode}: stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`
         this.child = null
         if (useWatchStdin && isUnsupportedWatchStdinStderr(stderrTail)) {
           throw new WatchStdinUnsupportedError(msg)
+        }
+        if (useManaged && isUnsupportedManagedFlagStderr(stderrTail)) {
+          throw new ManagedFlagUnsupportedError(msg)
         }
         throw new Error(msg)
       }
@@ -800,7 +880,17 @@ export class EngineManager {
       }
       const waitMs = probeDelaysMs[Math.min(probeAttempt, probeDelaysMs.length - 1)]
       probeAttempt += 1
-      await new Promise((r) => setTimeout(r, waitMs))
+      if (!childExited && child.exitCode === null) {
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timer)
+            exitWaiters.delete(finish)
+            resolve()
+          }
+          const timer = setTimeout(finish, waitMs)
+          exitWaiters.add(finish)
+        })
+      }
     }
 
     if (!readyStatus) {

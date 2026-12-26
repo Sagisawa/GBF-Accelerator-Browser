@@ -7,6 +7,7 @@ import type { ChildProcess } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   EngineManager,
+  isUnsupportedManagedFlagStderr,
   isUnsupportedWatchStdinStderr,
   probeCertStatus,
   probeConfigReady,
@@ -43,13 +44,119 @@ afterEach(() => {
 })
 
 describe('EngineManager', () => {
-  it('detects unsupported -watch-stdin flag stderr from Go flag parser', () => {
+  it('detects unsupported -watch-stdin and -managed flag stderr from Go flag parser', () => {
     expect(isUnsupportedWatchStdinStderr('flag provided but not defined: -watch-stdin\nUsage...')).toBe(
       true,
     )
     expect(isUnsupportedWatchStdinStderr('listen tcp 127.0.0.1:8124: bind: address already in use')).toBe(
       false,
     )
+    expect(isUnsupportedManagedFlagStderr('flag provided but not defined: -managed\nUsage...')).toBe(
+      true,
+    )
+    expect(isUnsupportedManagedFlagStderr('flag provided but not defined: -watch-stdin\n')).toBe(
+      false,
+    )
+  })
+
+  it('passes -managed by default and retries without -managed (keeping -watch-stdin) on v2.6.2 binaries', async () => {
+    const root = makeTempDir('gbf-em-managed-retry-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const spawnCalls: string[][] = []
+    let sidecarReady = false
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) => {
+          if (port === 8125 && sidecarReady) {
+            return { engine: 'go', listen_port: 8124, control_port: 8125 }
+          }
+          return null
+        },
+        spawnFn: ((_cmd: string, args: string[]) => {
+          spawnCalls.push([...args])
+          const child = new FakeChildProcess()
+          if (args.includes('-managed')) {
+            queueMicrotask(() => {
+              child.stderr.emit('data', Buffer.from('flag provided but not defined: -managed\n'))
+              child.exitCode = 2
+              child.emit('exit', 2)
+            })
+          } else {
+            sidecarReady = true
+          }
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(info.error).toBeNull()
+    expect(spawnCalls).toHaveLength(2)
+    expect(spawnCalls[0]).toContain('-watch-stdin')
+    expect(spawnCalls[0]).toContain('-managed')
+    expect(spawnCalls[1]).toContain('-watch-stdin')
+    expect(spawnCalls[1]).not.toContain('-managed')
+  })
+
+  it('waits for delayed stderr flush after exit before deciding -managed fallback', async () => {
+    const root = makeTempDir('gbf-em-managed-stderr-race-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const spawnCalls: string[][] = []
+    let sidecarReady = false
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) => {
+          if (port === 8125 && sidecarReady) {
+            return { engine: 'go', listen_port: 8124, control_port: 8125 }
+          }
+          return null
+        },
+        spawnFn: ((_cmd: string, args: string[]) => {
+          spawnCalls.push([...args])
+          const child = new FakeChildProcess()
+          if (args.includes('-managed')) {
+            // Simulate Windows pipe race: process exits BEFORE stderr delivers final chunk.
+            child.exitCode = 2
+            child.emit('exit', 2)
+            setTimeout(() => {
+              child.stderr.emit('data', Buffer.from('flag provided but not defined: -managed\n'))
+              child.stderr.emit('end')
+              child.emit('close', 2)
+            }, 15)
+          } else {
+            sidecarReady = true
+          }
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(info.error).toBeNull()
+    expect(spawnCalls).toHaveLength(2)
+    expect(spawnCalls[0]).toContain('-managed')
+    expect(spawnCalls[1]).toContain('-watch-stdin')
+    expect(spawnCalls[1]).not.toContain('-managed')
   })
 
   it('retries without -watch-stdin when v2.6.0 binary rejects -watch-stdin', async () => {

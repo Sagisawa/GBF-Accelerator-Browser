@@ -114,6 +114,7 @@ describe('AcceleratorTab.vue', () => {
 
     store.engineInfo.caFingerprint256 = '0123456789abcdef0123456789abcdef'
     await nextTick()
+    expect(getCaTile().text()).toContain(translate('zh', 'accelerator.caTrustedInApp'))
     expect(getCaTile().text()).toContain('0123456789abcd…')
     expect(getCaTile().attributes('title')).toBe(translate('zh', 'accelerator.caSpawnedTip'))
 
