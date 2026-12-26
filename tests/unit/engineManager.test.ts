@@ -4,7 +4,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import type { ChildProcess } from 'node:child_process'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   EngineManager,
   isUnsupportedManagedFlagStderr,
@@ -44,6 +44,21 @@ afterEach(() => {
 })
 
 describe('EngineManager', () => {
+  let savedEngineBinEnv: string | undefined
+
+  beforeEach(() => {
+    savedEngineBinEnv = process.env.GBF_ACCELERATOR_BIN
+    delete process.env.GBF_ACCELERATOR_BIN
+  })
+
+  afterEach(() => {
+    if (savedEngineBinEnv === undefined) {
+      delete process.env.GBF_ACCELERATOR_BIN
+    } else {
+      process.env.GBF_ACCELERATOR_BIN = savedEngineBinEnv
+    }
+  })
+
   it('detects unsupported -watch-stdin and -managed flag stderr from Go flag parser', () => {
     expect(isUnsupportedWatchStdinStderr('flag provided but not defined: -watch-stdin\nUsage...')).toBe(
       true,
