@@ -3,7 +3,7 @@
  * Real headless Electron E2E smoke suite & P1 baseline telemetry.
  *
  * Verifies against the built `out/` artifacts inside an actual Electron + Chromium runtime:
- *   1. Preload sandbox integrity (12 standalone files, zero `out/preload/chunks/`).
+ *   1. Preload sandbox integrity (13 standalone files, zero `out/preload/chunks/`).
  *   2. Real `BaseWindow` + clip `View` + `WebContentsView` + `gamePreload.js` viewport invariant
  *      (`resizeCount === 0`, constant `innerWidth`, zero leaked globals on `window`).
  *   3. Real built `out/renderer/index.html` `TopToolbar` narrow-window non-overlap (`290/360/450/560px`).
@@ -30,7 +30,7 @@ const OUT_DIR = path.join(ROOT_DIR, 'out')
 const PRELOAD_DIR = path.join(OUT_DIR, 'preload')
 const RENDERER_DIR = path.join(OUT_DIR, 'renderer')
 const ELECTRON_TIMEOUT_MS = 90_000
-const EXPECTED_PRELOAD_COUNT = 12
+const EXPECTED_PRELOAD_COUNT = 13
 
 // ---------------------------------------------------------------------------
 // 1. Node Launcher: verify build outputs, compile real helpers, spawn Electron
@@ -696,6 +696,8 @@ contextBridge.exposeInMainWorld('gbfShell', {
   popupToolbarCompanionMenu: asyncNoop,
   popupQuickSitesMenu: asyncNoop,
   popupTopBookmarkMenu: asyncNoop,
+  prewarmBookmarkOverflow: () => {},
+  syncBookmarkOverflow: () => {},
   getDownloads: async () => ([{
     id: 'dl-1',
     filename: 'cache.zip',
