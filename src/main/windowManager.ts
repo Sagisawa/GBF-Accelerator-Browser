@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { performance } from 'node:perf_hooks'
 import {
   BaseWindow,
   BrowserWindow,
@@ -1917,20 +1918,51 @@ export class WindowManager {
   }
 
   private attachDiagnosticsToShellWebContents(wc: Electron.WebContents, label: string): void {
+    let unresponsiveSince: number | null = null
     wc.on('render-process-gone', (_event, details) => {
+      unresponsiveSince = null
+      if (!isDiagnosticsSinkEnabled(this.diagnosticsSink)) return
       this.diagnosticsSink?.({
         category: 'error',
         event: 'shell-render-process-gone',
         message: `${label} renderer gone: ${details.reason} (exitCode=${details.exitCode})`,
+        data: { source: label, reason: details.reason, exitCode: details.exitCode },
       })
     })
     wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame) return
+      if (!isMainFrame || !isDiagnosticsSinkEnabled(this.diagnosticsSink)) return
       this.diagnosticsSink?.({
         category: 'error',
         event: 'shell-did-fail-load',
         message: `${label} failed: ${errorCode} ${errorDescription}`,
-        data: { url: redactUrlForDiagnostics(validatedURL) },
+        data: { source: label, url: redactUrlForDiagnostics(validatedURL) },
+      })
+    })
+    wc.on('unresponsive', () => {
+      if (!isDiagnosticsSinkEnabled(this.diagnosticsSink)) return
+      if (unresponsiveSince === null) {
+        unresponsiveSince = performance.now()
+      }
+      this.diagnosticsSink?.({
+        category: 'error',
+        event: 'shell-unresponsive',
+        message: `${label} renderer unresponsive`,
+        data: { source: label },
+      })
+    })
+    wc.on('responsive', () => {
+      const startedAt = unresponsiveSince
+      unresponsiveSince = null
+      if (!isDiagnosticsSinkEnabled(this.diagnosticsSink)) return
+      const durationMs = startedAt !== null ? Math.max(0, Math.round(performance.now() - startedAt)) : null
+      this.diagnosticsSink?.({
+        category: 'app',
+        event: 'shell-responsive',
+        message: `${label} renderer responsive`,
+        data: {
+          source: label,
+          ...(durationMs !== null ? { durationMs } : {}),
+        },
       })
     })
   }

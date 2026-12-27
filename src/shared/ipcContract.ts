@@ -676,7 +676,7 @@ export interface IpcPushContract {
   [IPC_CHANNELS.BOOKMARK_OPEN_MANAGER]: [editIndex?: number | 'top-bar']
   [IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED]: [state: FloatingBallState]
   [IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT]: [snapshot: FloatingBallOverlaySnapshot]
-  [IPC_CHANNELS.DIAGNOSTICS_ENTRY]: [entry: DiagnosticsEntry]
+  [IPC_CHANNELS.DIAGNOSTICS_ENTRY]: [payload: DiagnosticsEntry | DiagnosticsEntry[]]
   [IPC_CHANNELS.DOWNLOADS_CHANGED]: [items: DownloadItemInfo[]]
 }
 

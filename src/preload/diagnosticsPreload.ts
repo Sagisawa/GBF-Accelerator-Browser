@@ -16,7 +16,16 @@ const CHANNEL_OPEN_GAME_DEVTOOLS = 'diagnostics:openGameDevTools'
 const api: DiagnosticsApi = {
   getSnapshot: () => ipcRenderer.invoke(CHANNEL_GET_SNAPSHOT) as Promise<DiagnosticsSnapshot | null>,
   onEntry: (cb) => {
-    const listener = (_event: Electron.IpcRendererEvent, entry: DiagnosticsEntry) => cb(entry)
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: DiagnosticsEntry | DiagnosticsEntry[],
+    ) => {
+      if (Array.isArray(payload)) {
+        for (const entry of payload) cb(entry)
+        return
+      }
+      cb(payload)
+    }
     ipcRenderer.on(CHANNEL_ENTRY, listener)
     return () => ipcRenderer.removeListener(CHANNEL_ENTRY, listener)
   },

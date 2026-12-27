@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { performance } from 'node:perf_hooks'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
@@ -22,6 +23,10 @@ import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 const MAX_ENTRIES = 2000
 const MAX_DIAGNOSTICS_STRING = 4000
 const MAX_DIAGNOSTICS_DEPTH = 4
+const DEFAULT_EVENT_LOOP_MONITOR_INTERVAL_MS = 250
+const DEFAULT_EVENT_LOOP_LAG_THRESHOLD_MS = 300
+const SUSPECTED_SYSTEM_SUSPEND_MS = 60_000
+const DEFAULT_WINDOW_FLUSH_INTERVAL_MS = 40
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -68,6 +73,14 @@ export interface DiagnosticsControllerOptions {
   rendererDir: string
   getEnvironment: () => DiagnosticsEnvironment
   openGameDevTools: () => boolean
+  /** Optional sampling interval for main-process event loop lag detection (active only when enabled). */
+  eventLoopMonitorIntervalMs?: number
+  /** Optional lag threshold in ms before emitting `main-event-loop-lag`. */
+  eventLoopLagThresholdMs?: number
+  /** Optional coalescing delay in ms for pushing entries to the live diagnostics window. */
+  windowFlushIntervalMs?: number
+  /** Optional monotonic clock (ms) for deterministic unit tests; defaults to `performance.now`. */
+  now?: () => number
 }
 
 /**
@@ -148,8 +161,16 @@ export class DiagnosticsController {
   private readonly rendererDir: string
   private readonly getEnvironment: () => DiagnosticsEnvironment
   private readonly openGameDevTools: () => boolean
+  private readonly eventLoopMonitorIntervalMs: number
+  private readonly eventLoopLagThresholdMs: number
+  private readonly windowFlushIntervalMs: number
+  private readonly now: () => number
   private readonly startedAt = new Date().toISOString()
   private entries: DiagnosticsEntry[] = []
+  private pendingWindowEntries: DiagnosticsEntry[] = []
+  private flushWindowTimer: ReturnType<typeof setTimeout> | null = null
+  private eventLoopTimer: ReturnType<typeof setInterval> | null = null
+  private lastEventLoopTickAt = 0
   private seq = 0
   private window: BrowserWindow | null = null
   private ready = false
@@ -164,10 +185,23 @@ export class DiagnosticsController {
     this.rendererDir = options.rendererDir
     this.getEnvironment = options.getEnvironment
     this.openGameDevTools = options.openGameDevTools
+    this.eventLoopMonitorIntervalMs = Math.max(
+      20,
+      Math.round(options.eventLoopMonitorIntervalMs ?? DEFAULT_EVENT_LOOP_MONITOR_INTERVAL_MS),
+    )
+    this.eventLoopLagThresholdMs = Math.max(
+      1,
+      Math.round(options.eventLoopLagThresholdMs ?? DEFAULT_EVENT_LOOP_LAG_THRESHOLD_MS),
+    )
+    this.windowFlushIntervalMs = Math.max(
+      0,
+      Math.round(options.windowFlushIntervalMs ?? DEFAULT_WINDOW_FLUSH_INTERVAL_MS),
+    )
+    this.now = options.now ?? (() => performance.now())
   }
 
   isEnabled(): boolean {
-    return this.enabled
+    return this.enabled && !this.disposed
   }
 
   setSettingEnabled(enabled: boolean): void {
@@ -185,11 +219,16 @@ export class DiagnosticsController {
     if (next === this.enabled) return
     this.enabled = next
     if (!next) {
+      this.stopEventLoopMonitor()
+      this.clearPendingWindowFlush()
       if (this.window && !this.window.isDestroyed()) this.window.destroy()
       this.window = null
       this.ready = false
       this.entries = []
       return
+    }
+    if (!this.disposed) {
+      this.startEventLoopMonitor()
     }
     if (activateNow && !this.disposed) {
       this.registerHandlers()
@@ -210,6 +249,7 @@ export class DiagnosticsController {
 
   start(): void {
     if (!this.enabled || this.disposed) return
+    this.startEventLoopMonitor()
     this.registerHandlers()
     this.createWindow()
     this.record({
@@ -237,7 +277,7 @@ export class DiagnosticsController {
     if (this.entries.length > MAX_ENTRIES) {
       this.entries = this.entries.slice(-MAX_ENTRIES)
     }
-    this.sendEntry(entry)
+    this.queueEntryForWindow(entry)
   }
 
   getSnapshot(): DiagnosticsSnapshot {
@@ -297,6 +337,8 @@ export class DiagnosticsController {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.stopEventLoopMonitor()
+    this.clearPendingWindowFlush()
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
     if (this.window && !this.window.isDestroyed()) {
@@ -423,10 +465,12 @@ export class DiagnosticsController {
     })
     win.setMenuBarVisibility(false)
     win.once('closed', () => {
+      this.clearPendingWindowFlush()
       this.window = null
       this.ready = false
     })
     win.webContents.once('did-finish-load', () => {
+      if (this.window !== win || !this.enabled || this.disposed) return
       this.ready = true
       this.record({
         category: 'app',
@@ -454,12 +498,82 @@ export class DiagnosticsController {
     win.showInactive()
   }
 
-  private sendEntry(entry: DiagnosticsEntry): void {
+  private startEventLoopMonitor(): void {
+    if (!this.enabled || this.disposed || this.eventLoopTimer) return
+    this.lastEventLoopTickAt = this.now()
+    const timer = setInterval(() => {
+      if (!this.enabled || this.disposed) {
+        this.stopEventLoopMonitor()
+        return
+      }
+      const current = this.now()
+      const elapsed = current - this.lastEventLoopTickAt
+      this.lastEventLoopTickAt = current
+      const lagMs = Math.round(elapsed - this.eventLoopMonitorIntervalMs)
+      if (lagMs >= this.eventLoopLagThresholdMs) {
+        this.record({
+          category: 'error',
+          event: 'main-event-loop-lag',
+          data: {
+            lagMs,
+            intervalMs: this.eventLoopMonitorIntervalMs,
+            ...(lagMs >= SUSPECTED_SYSTEM_SUSPEND_MS ? { suspectedSystemSuspend: true } : {}),
+          },
+        })
+      }
+    }, this.eventLoopMonitorIntervalMs)
+    timer.unref?.()
+    this.eventLoopTimer = timer
+  }
+
+  private stopEventLoopMonitor(): void {
+    if (!this.eventLoopTimer) return
+    clearInterval(this.eventLoopTimer)
+    this.eventLoopTimer = null
+  }
+
+  private queueEntryForWindow(entry: DiagnosticsEntry): void {
     if (!this.ready || !this.window || this.window.isDestroyed()) return
+    this.pendingWindowEntries.push(entry)
+    if (this.pendingWindowEntries.length > MAX_ENTRIES) {
+      this.pendingWindowEntries = this.pendingWindowEntries.slice(-MAX_ENTRIES)
+    }
+    if (this.flushWindowTimer) return
+    const timer = setTimeout(() => {
+      this.flushWindowEntries()
+    }, this.windowFlushIntervalMs)
+    timer.unref?.()
+    this.flushWindowTimer = timer
+  }
+
+  private flushWindowEntries(): void {
+    if (this.flushWindowTimer) {
+      clearTimeout(this.flushWindowTimer)
+      this.flushWindowTimer = null
+    }
+    if (this.pendingWindowEntries.length === 0) return
+    const batch = this.pendingWindowEntries
+    this.pendingWindowEntries = []
+    if (
+      !this.ready ||
+      !this.window ||
+      this.window.isDestroyed() ||
+      this.window.webContents.isDestroyed()
+    ) {
+      return
+    }
     try {
-      this.window.webContents.send(IPC_CHANNELS.DIAGNOSTICS_ENTRY, entry)
+      this.window.webContents.send(IPC_CHANNELS.DIAGNOSTICS_ENTRY, batch)
     } catch {
       // Ignore teardown races
     }
+  }
+
+  private clearPendingWindowFlush(): void {
+    if (this.flushWindowTimer) {
+      clearTimeout(this.flushWindowTimer)
+      this.flushWindowTimer = null
+    }
+    this.pendingWindowEntries = []
   }
 }

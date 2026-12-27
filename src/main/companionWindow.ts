@@ -50,6 +50,7 @@ import {
   type TopChromeTier,
   type WindowDockSide,
 } from '@shared/types'
+import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
@@ -74,6 +75,7 @@ import { MinimizeKeepAliveHost } from './minimizeKeepAliveHost'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import type { DiagnosticsSink } from './diagnostics'
+import { attachGameWebContentsDiagnostics } from './webContentsDiagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
 import { FloatingBallOverlay } from './floatingBallOverlay'
 import { TopToastOverlay } from './topToastOverlay'
@@ -1894,6 +1896,23 @@ export class CompanionWindowManager {
       childWin.webContents.setBackgroundThrottling(!(this.getKeepRunningInBackground?.() ?? true))
       this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
+      if (entry.windowKind === 'game') {
+        attachGameWebContentsDiagnostics(childWin.webContents, this.diagnosticsSink, {
+          source: `${entry.windowKey}:popup`,
+        })
+        if (this.diagnosticsSink?.isEnabled()) {
+          const childUrl =
+            typeof childWin.webContents.getURL === 'function' ? childWin.webContents.getURL() : ''
+          this.diagnosticsSink({
+            category: 'nav',
+            event: 'window-open-created',
+            data: {
+              source: entry.windowKey,
+              url: redactUrlForDiagnostics(childUrl),
+            },
+          })
+        }
+      }
     })
   }
 
@@ -2413,6 +2432,7 @@ export class CompanionWindowManager {
 
   private attachWebContentsListeners(entry: CompanionWindowEntry): void {
     const wc = entry.gameView.webContents
+    attachGameWebContentsDiagnostics(wc, this.diagnosticsSink, { source: entry.windowKey })
 
     // Chrome-style title: only external documents contribute their own `<title>`. GBF-family
     // pages keep the branded, account-labelled companion title.

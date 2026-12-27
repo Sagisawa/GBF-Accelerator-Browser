@@ -10,7 +10,7 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron'
-import { redactDiagnosticsText, redactUrlForDiagnostics } from '@shared/diagnostics'
+import { redactUrlForDiagnostics } from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import {
   clampGameZoomFactor,
@@ -27,6 +27,7 @@ import {
 import { resolveAppIconPath } from '../appIcon'
 import { BeforeMouseGestureTracker } from '../beforeMouseGestureTracker'
 import type { DiagnosticsSink } from '../diagnostics'
+import { attachGameWebContentsDiagnostics } from '../webContentsDiagnostics'
 import type { ExtensionContextMenuItem } from '../extensionCompatProfile'
 import type { GesturePointerPhase } from '../gestureManager'
 import { queryWinSecondaryMouseButtonPressed } from '../winSnapHelper'
@@ -1303,12 +1304,16 @@ export class GameViewController {
       childWin.webContents.setBackgroundThrottling(!this.callbacks.getKeepRunningInBackground())
       this.callbacks.trackPopupWindow(childWin)
       this.configureWindowOpenHandler(childWin.webContents)
-      this.attachDiagnosticsToGameWebContents(childWin.webContents)
-      this.diagnosticsSink?.({
-        category: 'nav',
-        event: 'window-open-created',
-        data: { url: redactUrlForDiagnostics(childWin.webContents.getURL()) },
-      })
+      this.attachDiagnosticsToGameWebContents(childWin.webContents, 'main:popup')
+      if (this.diagnosticsSink?.isEnabled()) {
+        const childUrl =
+          typeof childWin.webContents.getURL === 'function' ? childWin.webContents.getURL() : ''
+        this.diagnosticsSink({
+          category: 'nav',
+          event: 'window-open-created',
+          data: { source: 'main', url: redactUrlForDiagnostics(childUrl) },
+        })
+      }
     })
   }
 
@@ -1505,99 +1510,7 @@ export class GameViewController {
     })
   }
 
-  private attachDiagnosticsToGameWebContents(wc: WebContents): void {
-    const sink = this.diagnosticsSink
-    if (!sink) return
-
-    wc.on('did-start-navigation', (details) => {
-      if (!sink.isEnabled() || !details.isMainFrame) return
-      sink({
-        category: 'nav',
-        event: 'did-start-navigation',
-        data: {
-          url: redactUrlForDiagnostics(details.url),
-          isSameDocument: details.isSameDocument,
-        },
-      })
-    })
-    wc.on('did-redirect-navigation', (details) => {
-      if (!sink.isEnabled() || !details.isMainFrame) return
-      sink({
-        category: 'nav',
-        event: 'did-redirect-navigation',
-        data: { url: redactUrlForDiagnostics(details.url) },
-      })
-    })
-    wc.on('did-navigate', (_event, url, httpResponseCode) => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'nav',
-        event: 'did-navigate',
-        data: { url: redactUrlForDiagnostics(url), status: httpResponseCode },
-      })
-    })
-    wc.on('did-navigate-in-page', (_event, url) => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'nav',
-        event: 'did-navigate-in-page',
-        data: { url: redactUrlForDiagnostics(url) },
-      })
-    })
-    wc.on('did-finish-load', () => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'nav',
-        event: 'did-finish-load',
-        data: { url: redactUrlForDiagnostics(wc.getURL()) },
-      })
-    })
-    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!sink.isEnabled() || !isMainFrame) return
-      sink({
-        category: 'error',
-        event: 'did-fail-load',
-        data: { errorCode, errorDescription, url: redactUrlForDiagnostics(validatedURL) },
-      })
-    })
-    wc.on('console-message', (details) => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'console',
-        event: 'console-message',
-        data: {
-          level: details.level,
-          message: redactDiagnosticsText(details.message),
-          sourceId: redactUrlForDiagnostics(details.sourceId),
-        },
-      })
-    })
-    wc.on('did-frame-navigate', (_event, url, httpResponseCode, _httpStatusText, isMainFrame) => {
-      if (!sink.isEnabled() || isMainFrame) return
-      sink({
-        category: 'nav',
-        event: 'did-frame-navigate',
-        data: { url: redactUrlForDiagnostics(url), status: httpResponseCode },
-      })
-    })
-    wc.on('render-process-gone', (_event, details) => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'error',
-        event: 'render-process-gone',
-        data: { reason: details.reason, exitCode: details.exitCode },
-      })
-    })
-    wc.on('preload-error', (_event, preloadPath, error) => {
-      if (!sink.isEnabled()) return
-      sink({
-        category: 'error',
-        event: 'preload-error',
-        data: {
-          preload: path.basename(preloadPath),
-          message: error instanceof Error ? error.message : String(error),
-        },
-      })
-    })
+  private attachDiagnosticsToGameWebContents(wc: WebContents, source = 'main'): void {
+    attachGameWebContentsDiagnostics(wc, this.diagnosticsSink, { source })
   }
 }

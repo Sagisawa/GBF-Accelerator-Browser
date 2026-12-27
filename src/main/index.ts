@@ -217,6 +217,12 @@ app.on('child-process-gone', (_event, details) => {
     category: 'error',
     event: 'child-process-gone',
     message: `${details.type} exited (${details.reason}) code=${details.exitCode}`,
+    data: {
+      type: details.type,
+      reason: details.reason,
+      exitCode: details.exitCode,
+      ...(details.serviceName ? { serviceName: details.serviceName } : {}),
+    },
   })
 })
 

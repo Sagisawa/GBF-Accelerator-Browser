@@ -901,4 +901,65 @@ describe('CompanionWindowManager external multi-tab', () => {
       dockManager.dispose()
     }
   })
+
+  it('records source-tagged navigation and unresponsive diagnostics for game companion windows only when enabled', () => {
+    const dir = makeTempDir('companion-game-diagnostics-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    let enabled = false
+    const recorded: Array<{ category: string; event: string; data?: Record<string, unknown> }> = []
+    const diagnosticsSink = Object.assign(
+      (entry: { category: string; event: string; data?: Record<string, unknown> }) => {
+        recorded.push(entry)
+      },
+      { isEnabled: () => enabled },
+    )
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      diagnosticsSink,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+    })
+
+    try {
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#raid_multi/1' })
+      const gameWc = createdWebContentsViews[0]!.webContents
+
+      // Disabled sink records nothing
+      gameWc.emit('did-start-navigation', {
+        url: 'https://game.granbluefantasy.jp/#raid_multi/1',
+        isMainFrame: true,
+        isSameDocument: false,
+      })
+      gameWc.emit('unresponsive')
+      gameWc.emit('responsive')
+      expect(recorded).toHaveLength(0)
+
+      // Enabled sink records companion-tagged timeline events
+      enabled = true
+      gameWc.emit('did-start-navigation', {
+        url: 'https://game.granbluefantasy.jp/#raid_multi/1',
+        isMainFrame: true,
+        isSameDocument: false,
+      })
+      gameWc.emit('unresponsive')
+      gameWc.emit('responsive')
+
+      expect(recorded.map((e) => e.event)).toEqual([
+        'did-start-navigation',
+        'webcontents-unresponsive',
+        'webcontents-responsive',
+      ])
+      for (const entry of recorded) {
+        expect(entry.data?.source).toBe('companion:1')
+      }
+      expect(typeof recorded[2]!.data?.durationMs).toBe('number')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
 })

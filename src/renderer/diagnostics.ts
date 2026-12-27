@@ -101,28 +101,40 @@ async function init(): Promise<void> {
   }
 
   let snapshotLoaded = false
+  let maxRenderedSeq = -1
+  const seenFallbackKeys = new Set<string>()
+  const markAndCheckDuplicate = (entry: DiagnosticsEntry): boolean => {
+    if (typeof entry.seq === 'number') {
+      if (entry.seq <= maxRenderedSeq) return true
+      maxRenderedSeq = entry.seq
+      return false
+    }
+    const key = `${entry.t}|${entry.category}|${entry.event}|${entry.message ?? ''}`
+    if (seenFallbackKeys.has(key)) return true
+    seenFallbackKeys.add(key)
+    return false
+  }
   const bufferedEntries: DiagnosticsEntry[] = []
   api.onEntry((entry) => {
     if (!snapshotLoaded) {
       bufferedEntries.push(entry)
       return
     }
+    if (markAndCheckDuplicate(entry)) return
     appendEntry(entry)
   })
   const snapshot = await api.getSnapshot()
   snapshotLoaded = true
-  const seenKeys = new Set<string>()
-  const entryKey = (e: DiagnosticsEntry): string =>
-    `${e.t}|${e.category}|${e.event}|${e.message ?? ''}`
   if (snapshot) {
     renderEnvironment(snapshot)
     for (const entry of snapshot.entries) {
-      seenKeys.add(entryKey(entry))
-      appendEntry(entry)
+      if (!markAndCheckDuplicate(entry)) {
+        appendEntry(entry)
+      }
     }
   }
   for (const entry of bufferedEntries) {
-    if (!seenKeys.has(entryKey(entry))) {
+    if (!markAndCheckDuplicate(entry)) {
       appendEntry(entry)
     }
   }
