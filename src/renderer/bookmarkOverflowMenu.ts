@@ -4,10 +4,12 @@ import {
   type BookmarkIconSvgShape,
   type BookmarkSemanticIconKind,
 } from '@shared/bookmarkIcons'
-import type {
-  BookmarkOverflowMenuAction,
-  BookmarkOverflowMenuEntry,
-  BookmarkOverflowRenderPayload,
+import {
+  resolveBookmarkOverflowDropTarget,
+  type BookmarkOverflowDropSlotRect,
+  type BookmarkOverflowMenuAction,
+  type BookmarkOverflowMenuEntry,
+  type BookmarkOverflowRenderPayload,
 } from '@shared/bookmarkOverflowMenu'
 import { applyPlatformClass } from './lib/platformClass'
 
@@ -138,6 +140,238 @@ let layoutCollapseTimer: number | null = null
 let layoutTriggerBtn: HTMLButtonElement | null = null
 let pendingReadyRaf1: number | null = null
 let pendingReadyRaf2: number | null = null
+
+const DRAG_THRESHOLD_PX = 5
+const EDGE_AUTOSCROLL_PX = 24
+const EDGE_AUTOSCROLL_STEP = 10
+
+interface TopLevelDomBlock {
+  button: HTMLButtonElement
+  sublist: HTMLElement | null
+  entry: BookmarkOverflowMenuEntry
+  itemIndex: number
+}
+
+interface ActiveDragState {
+  pointerId: number
+  startX: number
+  startY: number
+  fromIndex: number
+  bookmarkIndex: number
+  button: HTMLButtonElement
+  sublist: HTMLElement | null
+  started: boolean
+  menuRect: DOMRect | null
+  blocks: BookmarkOverflowDropSlotRect[]
+  targetIndex: number
+}
+
+const dropIndicator = document.createElement('div')
+dropIndicator.className = 'bm-drop-indicator'
+dropIndicator.setAttribute('aria-hidden', 'true')
+dropIndicator.hidden = true
+
+let topLevelBlocks: TopLevelDomBlock[] = []
+let activeDrag: ActiveDragState | null = null
+let suppressNextClick = false
+let suppressClickResetTimer: number | null = null
+let pendingCancelClickSuppressor: ((event: MouseEvent) => void) | null = null
+
+function clearCancelClickSuppressor(): void {
+  if (pendingCancelClickSuppressor) {
+    window.removeEventListener('click', pendingCancelClickSuppressor, true)
+    pendingCancelClickSuppressor = null
+  }
+}
+
+function armCancelClickSuppressor(): void {
+  clearCancelClickSuppressor()
+  const suppressor = (event: MouseEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    clearCancelClickSuppressor()
+  }
+  pendingCancelClickSuppressor = suppressor
+  window.addEventListener('click', suppressor, true)
+}
+
+window.addEventListener('pointerdown', clearCancelClickSuppressor, true)
+
+function removeDragWindowListeners(): void {
+  window.removeEventListener('pointermove', onDragPointerMove)
+  window.removeEventListener('pointerup', onDragPointerUp)
+  window.removeEventListener('pointercancel', onDragPointerCancel)
+}
+
+function clearDragState(): ActiveDragState | null {
+  const drag = activeDrag
+  activeDrag = null
+  removeDragWindowListeners()
+  dropIndicator.hidden = true
+  root?.classList.remove('is-dragging-list')
+  if (drag) {
+    drag.button.classList.remove('is-drag-source')
+    drag.sublist?.classList.remove('is-drag-source')
+    if (drag.started) {
+      try {
+        drag.button.releasePointerCapture?.(drag.pointerId)
+      } catch {
+        // Ignore if pointer capture was already released
+      }
+    }
+  }
+  return drag
+}
+
+function cancelActiveDrag(options?: { suppressClick?: boolean }): void {
+  const cancelled = clearDragState()
+  if (options?.suppressClick && cancelled?.started) {
+    armCancelClickSuppressor()
+  }
+}
+
+function scheduleSuppressNextClick(): void {
+  suppressNextClick = true
+  if (suppressClickResetTimer !== null) {
+    window.clearTimeout(suppressClickResetTimer)
+  }
+  suppressClickResetTimer = window.setTimeout(() => {
+    suppressNextClick = false
+    suppressClickResetTimer = null
+  }, 0)
+}
+
+function onDragPointerMove(event: PointerEvent): void {
+  if (!activeDrag || event.pointerId !== activeDrag.pointerId || !root) return
+
+  if (!activeDrag.started) {
+    const dist = Math.hypot(event.clientX - activeDrag.startX, event.clientY - activeDrag.startY)
+    if (dist < DRAG_THRESHOLD_PX) return
+
+    activeDrag.started = true
+    setLayoutExpanded(false)
+
+    const menuRect = root.getBoundingClientRect()
+    const borderTop = root.clientTop
+    const scrollTop = root.scrollTop
+    const blocks: BookmarkOverflowDropSlotRect[] = topLevelBlocks.map((item) => {
+      const btnRect = item.button.getBoundingClientRect()
+      const bottomEdge = item.sublist
+        ? item.sublist.getBoundingClientRect().bottom
+        : btnRect.bottom
+      return {
+        top: btnRect.top - menuRect.top - borderTop + scrollTop,
+        bottom: bottomEdge - menuRect.top - borderTop + scrollTop,
+      }
+    })
+    activeDrag.menuRect = menuRect
+    activeDrag.blocks = blocks
+
+    root.classList.add('is-dragging-list')
+    activeDrag.button.classList.add('is-drag-source')
+    activeDrag.sublist?.classList.add('is-drag-source')
+    try {
+      activeDrag.button.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Ignore environments without pointer capture support
+    }
+  }
+
+  event.preventDefault()
+
+  const menuRect = activeDrag.menuRect
+  if (menuRect && root.scrollHeight > root.clientHeight) {
+    if (event.clientY < menuRect.top + EDGE_AUTOSCROLL_PX) {
+      root.scrollTop = Math.max(0, root.scrollTop - EDGE_AUTOSCROLL_STEP)
+    } else if (event.clientY > menuRect.bottom - EDGE_AUTOSCROLL_PX) {
+      root.scrollTop = Math.min(
+        root.scrollHeight - root.clientHeight,
+        root.scrollTop + EDGE_AUTOSCROLL_STEP,
+      )
+    }
+  }
+
+  const pointerContentY = menuRect
+    ? event.clientY - menuRect.top - root.clientTop + root.scrollTop
+    : 0
+  const resolution = resolveBookmarkOverflowDropTarget(
+    pointerContentY,
+    activeDrag.fromIndex,
+    activeDrag.blocks,
+  )
+  if (!resolution) {
+    dropIndicator.hidden = true
+    return
+  }
+
+  activeDrag.targetIndex = resolution.targetIndex
+  if (resolution.indicatorY !== null) {
+    dropIndicator.style.top = `${resolution.indicatorY}px`
+    dropIndicator.hidden = false
+  } else {
+    dropIndicator.hidden = true
+  }
+}
+
+function onDragPointerUp(event: PointerEvent): void {
+  if (!activeDrag || event.pointerId !== activeDrag.pointerId) return
+  const wasStarted = activeDrag.started
+  const fromIndex = activeDrag.fromIndex
+  const bookmarkIndex = activeDrag.bookmarkIndex
+  const targetIndex = activeDrag.targetIndex
+
+  clearDragState()
+
+  if (!wasStarted) return
+  scheduleSuppressNextClick()
+
+  if (targetIndex !== fromIndex) {
+    const targetEntry = currentPayload?.items[targetIndex]
+    if (targetEntry && typeof targetEntry.topBarPosition === 'number') {
+      window.bookmarkOverflowMenu?.sendAction({
+        type: 'reorder',
+        bookmarkIndex,
+        targetPosition: targetEntry.topBarPosition,
+      })
+    }
+  }
+}
+
+function onDragPointerCancel(event: PointerEvent): void {
+  if (!activeDrag || event.pointerId !== activeDrag.pointerId) return
+  cancelActiveDrag()
+}
+
+function beginDragCandidate(block: TopLevelDomBlock, event: PointerEvent): void {
+  if (
+    event.button !== 0 ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    (event.pointerType === 'touch' && !event.isPrimary) ||
+    activeDrag !== null
+  ) {
+    return
+  }
+  if (typeof block.entry.topBarPosition !== 'number' || topLevelBlocks.length <= 1) return
+
+  activeDrag = {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    fromIndex: block.itemIndex,
+    bookmarkIndex: block.entry.bookmarkIndex,
+    button: block.button,
+    sublist: block.sublist,
+    started: false,
+    menuRect: null,
+    blocks: [],
+    targetIndex: block.itemIndex,
+  }
+  window.addEventListener('pointermove', onDragPointerMove)
+  window.addEventListener('pointerup', onDragPointerUp)
+  window.addEventListener('pointercancel', onDragPointerCancel)
+}
 
 function cancelPendingReadyRafs(): void {
   if (pendingReadyRaf1 !== null) {
@@ -286,6 +520,11 @@ function buildBookmarkButton(
   }
 
   button.addEventListener('click', (event) => {
+    if (suppressNextClick) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
     if (entry.disabled) return
     if ((event.ctrlKey || event.metaKey) && !event.altKey) {
       if (entry.canOpenInCompanion) {
@@ -330,6 +569,10 @@ function buildBookmarkButton(
   button.addEventListener('contextmenu', (event) => {
     event.preventDefault()
     event.stopPropagation()
+    if (activeDrag?.started) {
+      cancelActiveDrag({ suppressClick: true })
+      return
+    }
     setLayoutExpanded(false)
     window.bookmarkOverflowMenu?.sendAction({
       type: 'contextMenu',
@@ -338,7 +581,9 @@ function buildBookmarkButton(
   })
 
   button.addEventListener('mouseenter', () => {
-    setLayoutExpanded(false)
+    if (!activeDrag?.started) {
+      setLayoutExpanded(false)
+    }
   })
 
   return button
@@ -419,6 +664,8 @@ function renderCurrent(shouldReportHeight: boolean): void {
   document.documentElement.classList.toggle('flyout-left', payload.flyoutSide === 'left')
 
   if (!payload.visible) {
+    cancelActiveDrag()
+    topLevelBlocks = []
     root.hidden = true
     root.replaceChildren()
     layoutTriggerBtn = null
@@ -427,18 +674,36 @@ function renderCurrent(shouldReportHeight: boolean): void {
   }
 
   const nodes: HTMLElement[] = []
+  const nextBlocks: TopLevelDomBlock[] = []
 
-  for (const entry of payload.items) {
-    nodes.push(buildBookmarkButton(entry))
+  for (let i = 0; i < payload.items.length; i += 1) {
+    const entry = payload.items[i]!
+    const button = buildBookmarkButton(entry)
+    nodes.push(button)
+    let sublist: HTMLElement | null = null
     if (entry.children && entry.children.length > 0 && expandedFolders.has(entry.bookmarkIndex)) {
       const sub = document.createElement('div')
       sub.className = 'bm-menu-sublist'
       for (const child of entry.children) {
         sub.appendChild(buildBookmarkButton(child, { isChild: true }))
       }
+      sublist = sub
       nodes.push(sub)
     }
+    const block: TopLevelDomBlock = {
+      button,
+      sublist,
+      entry,
+      itemIndex: i,
+    }
+    nextBlocks.push(block)
+    if (typeof entry.topBarPosition === 'number' && payload.items.length > 1) {
+      button.addEventListener('pointerdown', (event) => {
+        beginDragCandidate(block, event)
+      })
+    }
   }
+  topLevelBlocks = nextBlocks
 
   if (nodes.length > 0) {
     const sep = document.createElement('div')
@@ -482,6 +747,8 @@ function renderCurrent(shouldReportHeight: boolean): void {
   layoutTriggerBtn = layoutTrigger
   nodes.push(layoutTrigger)
 
+  dropIndicator.hidden = true
+  nodes.push(dropIndicator)
   root.replaceChildren(...nodes)
   root.hidden = false
   renderFlyout()
@@ -491,6 +758,29 @@ function renderCurrent(shouldReportHeight: boolean): void {
 }
 
 window.bookmarkOverflowMenu?.onRender((payload) => {
+  cancelActiveDrag()
+  if (payload.inPlaceUpdate && currentPayload && root && !root.hidden) {
+    const prevItemCount = currentPayload.items.length
+    const prevScrollTop = root.scrollTop
+    const hadExpandedBefore = expandedFolders.size > 0
+    const validFolderIndices = new Set(
+      payload.items
+        .filter((item) => item.children && item.children.length > 0)
+        .map((item) => item.bookmarkIndex),
+    )
+    for (const idx of Array.from(expandedFolders)) {
+      if (!validFolderIndices.has(idx)) {
+        expandedFolders.delete(idx)
+      }
+    }
+    currentPayload = payload
+    const itemCountChanged = payload.items.length !== prevItemCount
+    renderCurrent(itemCountChanged || hadExpandedBefore || expandedFolders.size > 0)
+    root.scrollTop = Math.min(prevScrollTop, Math.max(0, root.scrollHeight - root.clientHeight))
+    return
+  }
+
+  clearCancelClickSuppressor()
   cancelPendingReadyRafs()
   clearLayoutCollapseTimer()
   layoutExpanded = false
@@ -515,6 +805,8 @@ window.bookmarkOverflowMenu?.onRender((payload) => {
 })
 
 window.addEventListener('blur', () => {
+  clearCancelClickSuppressor()
+  cancelActiveDrag()
   setLayoutExpanded(false)
 })
 
@@ -524,6 +816,11 @@ window.addEventListener('contextmenu', (event) => {
 
 window.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
+    if (activeDrag) {
+      event.preventDefault()
+      cancelActiveDrag({ suppressClick: true })
+      return
+    }
     setLayoutExpanded(false)
     window.bookmarkOverflowMenu?.close()
     return

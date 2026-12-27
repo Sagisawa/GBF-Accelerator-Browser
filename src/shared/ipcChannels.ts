@@ -37,6 +37,7 @@ export const IPC_CHANNELS = {
   TOOLBAR_POPUP_QUICK_SITES_MENU: 'toolbar:popupQuickSitesMenu',
   TOOLBAR_POPUP_BOOKMARK_MENU: 'toolbar:popupBookmarkMenu',
   TOOLBAR_PREWARM_BOOKMARK_OVERFLOW: 'toolbar:prewarmBookmarkOverflow',
+  TOOLBAR_SYNC_BOOKMARK_OVERFLOW: 'toolbar:syncBookmarkOverflow',
   BOOKMARK_OVERFLOW_RENDER: 'bookmarkOverflow:render',
   BOOKMARK_OVERFLOW_ACTION: 'bookmarkOverflow:action',
   BOOKMARK_OVERFLOW_RESIZE: 'bookmarkOverflow:resize',

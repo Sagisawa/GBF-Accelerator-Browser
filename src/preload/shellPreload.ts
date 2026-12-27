@@ -241,6 +241,7 @@ export interface GbfShellApi {
   popupToolbarWindowOpacityMenu(anchorX?: number): Promise<void>
   popupTopBookmarkMenu(payload?: BookmarkPopupMenuPayload): Promise<void>
   prewarmBookmarkOverflow(): void
+  syncBookmarkOverflow(overflowBookmarkIndices: number[]): void
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>
@@ -563,6 +564,8 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU, payload),
   prewarmBookmarkOverflow: () =>
     ipcRenderer.send(IPC_CHANNELS.TOOLBAR_PREWARM_BOOKMARK_OVERFLOW),
+  syncBookmarkOverflow: (overflowBookmarkIndices) =>
+    ipcRenderer.send(IPC_CHANNELS.TOOLBAR_SYNC_BOOKMARK_OVERFLOW, overflowBookmarkIndices),
   getDownloads: () => ipcRenderer.invoke(IPC_CHANNELS.DOWNLOADS_GET_LIST),
   onDownloadsChanged: (cb) => subscribe(IPC_CHANNELS.DOWNLOADS_CHANGED, cb),
   popupDownloadsMenu: (anchorX) =>

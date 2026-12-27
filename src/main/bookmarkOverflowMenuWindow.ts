@@ -7,6 +7,7 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron'
+import { sanitizeOverflowBookmarkIndices } from '@shared/bookmarks'
 import type {
   BookmarkOverflowMenuAction,
   BookmarkOverflowRenderPayload,
@@ -20,6 +21,13 @@ export interface BookmarkOverflowMenuCallbacks {
   onActivateBookmark: (index: number) => void
   onOpenInCompanion?: (index: number) => void
   onContextMenu?: (index: number) => void
+  onReorderTopBarBookmark?: (
+    bookmarkIndex: number,
+    targetPosition: number,
+  ) => BookmarkOverflowRenderPayload | null | void
+  onSyncOverflowIndices?: (
+    overflowBookmarkIndices: readonly number[],
+  ) => BookmarkOverflowRenderPayload | null | void
   onAddCurrentPageToTopBar?: () => void
   onOpenBookmarkManager: () => void
   onToggleLayoutRow: (row: TopChromeRowKind) => void
@@ -67,6 +75,16 @@ function estimateVisualHeight(payload: BookmarkOverflowRenderPayload): number {
   return Math.max(114, Math.min(MAX_VISUAL_HEIGHT, exact))
 }
 
+function computePayloadKey(payload: BookmarkOverflowRenderPayload): string {
+  return JSON.stringify({
+    theme: payload.theme,
+    flyoutSide: payload.flyoutSide,
+    items: payload.items,
+    actions: payload.actions,
+    layout: payload.layout,
+  })
+}
+
 function parseAction(raw: unknown): BookmarkOverflowMenuAction | null {
   if (!raw || typeof raw !== 'object') return null
   const candidate = raw as Record<string, unknown>
@@ -77,6 +95,21 @@ function parseAction(raw: unknown): BookmarkOverflowMenuAction | null {
       const idx = candidate.bookmarkIndex
       if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) return null
       return { type: candidate.type, bookmarkIndex: idx }
+    }
+    case 'reorder': {
+      const idx = candidate.bookmarkIndex
+      const targetPosition = candidate.targetPosition
+      if (
+        typeof idx !== 'number' ||
+        !Number.isInteger(idx) ||
+        idx < 0 ||
+        typeof targetPosition !== 'number' ||
+        !Number.isInteger(targetPosition) ||
+        targetPosition < 0
+      ) {
+        return null
+      }
+      return { type: 'reorder', bookmarkIndex: idx, targetPosition }
     }
     case 'addCurrentPage':
     case 'manageBookmarks':
@@ -112,6 +145,7 @@ export class BookmarkOverflowMenuWindow {
   private isLoaded = false
   private isLoading = false
   private isOpen = false
+  private isAwaitingReveal = false
   private isContextMenuOpen = false
   private isDisposed = false
   private visualHeight = ITEM_HEIGHT * 4 + MENU_CHROME_HEIGHT
@@ -208,13 +242,7 @@ export class BookmarkOverflowMenuWindow {
       flyoutSide: this.flyoutSide,
       renderSeq: seq,
     }
-    const payloadKey = JSON.stringify({
-      theme: payloadWithSide.theme,
-      flyoutSide: payloadWithSide.flyoutSide,
-      items: payloadWithSide.items,
-      actions: payloadWithSide.actions,
-      layout: payloadWithSide.layout,
-    })
+    const payloadKey = computePayloadKey(payloadWithSide)
 
     if (this.isLoaded) {
       this.pendingRender = null
@@ -259,6 +287,7 @@ export class BookmarkOverflowMenuWindow {
     this.parent = null
     this.callbacks = null
     this.anchorState = null
+    this.isAwaitingReveal = false
     this.isContextMenuOpen = false
     this.isOpen = false
 
@@ -299,8 +328,17 @@ export class BookmarkOverflowMenuWindow {
   }
 
   handleReady(webContents: WebContents, rawSeq?: unknown): void {
-    if (!this.owns(webContents) || !this.isOpen || !this.win || this.win.isDestroyed()) return
+    if (
+      !this.owns(webContents) ||
+      !this.isOpen ||
+      !this.isAwaitingReveal ||
+      !this.win ||
+      this.win.isDestroyed()
+    ) {
+      return
+    }
     if (typeof rawSeq === 'number' && rawSeq !== this.openSeq) return
+    this.isAwaitingReveal = false
     this.clearRevealTimer()
     if (typeof this.win.setOpacity === 'function') {
       this.win.setOpacity(1)
@@ -342,6 +380,16 @@ export class BookmarkOverflowMenuWindow {
       case 'contextMenu':
         callbacks.onContextMenu?.(action.bookmarkIndex)
         break
+      case 'reorder': {
+        const refreshed = callbacks.onReorderTopBarBookmark?.(
+          action.bookmarkIndex,
+          action.targetPosition,
+        )
+        if (refreshed) {
+          this.updateOpenPayload(refreshed)
+        }
+        break
+      }
       case 'addCurrentPage':
         this.close({ focusParent: true })
         callbacks.onAddCurrentPageToTopBar?.()
@@ -359,6 +407,23 @@ export class BookmarkOverflowMenuWindow {
         callbacks.onToggleLayoutOrder()
         break
     }
+  }
+
+  /**
+   * Synchronizes the open overflow popup when the parent top bookmark bar re-measures overflow
+   * boundaries (for instance, when dragging a short bookmark to the top of `>>` lets it fit on
+   * the visible bar). No-op when closed, owned by another window, or unchanged.
+   */
+  syncOverflowIndices(parent: BaseWindow | null, indices: readonly number[]): void {
+    if (!this.isOpen || !parent || this.parent !== parent) return
+    const sanitized = sanitizeOverflowBookmarkIndices(indices)
+    const refreshed = this.callbacks?.onSyncOverflowIndices?.(sanitized)
+    if (!refreshed) return
+    if (refreshed.items.length === 0) {
+      this.close({ focusParent: false })
+      return
+    }
+    this.updateOpenPayload(refreshed)
   }
 
   /**
@@ -502,21 +567,55 @@ export class BookmarkOverflowMenuWindow {
     }
   }
 
+  private updateOpenPayload(nextPayload: BookmarkOverflowRenderPayload): void {
+    const win = this.win
+    const parent = this.parent
+    if (
+      !this.isOpen ||
+      !this.isLoaded ||
+      !win ||
+      win.isDestroyed() ||
+      !parent ||
+      parent.isDestroyed()
+    ) {
+      return
+    }
+    const payloadWithMeta: BookmarkOverflowRenderPayload = {
+      ...nextPayload,
+      flyoutSide: this.flyoutSide,
+      renderSeq: this.openSeq,
+      inPlaceUpdate: true,
+    }
+    const nextKey = computePayloadKey(payloadWithMeta)
+    if (nextKey === this.lastRenderedKey) return
+
+    const nextVisualHeight = Math.max(114, estimateVisualHeight(nextPayload))
+    if (!this.hasTransientExpansion && nextVisualHeight !== this.visualHeight) {
+      this.visualHeight = nextVisualHeight
+      this.applyWindowBounds(win, parent, nextVisualHeight)
+    }
+    this.lastRenderedKey = nextKey
+    this.sendRenderPayload(win, payloadWithMeta)
+  }
+
   private revealWindow(win: BrowserWindow, seq: number): void {
     this.clearRevealTimer()
     if (typeof win.setOpacity === 'function') {
+      this.isAwaitingReveal = true
       win.setOpacity(REVEAL_HIDDEN_OPACITY)
       win.show()
       win.focus()
       this.revealTimer = setTimeout(() => {
         this.revealTimer = null
         if (this.isOpen && this.openSeq === seq && this.win === win && !win.isDestroyed()) {
+          this.isAwaitingReveal = false
           win.setOpacity(1)
         }
       }, REVEAL_FALLBACK_MS)
       this.revealTimer.unref?.()
       return
     }
+    this.isAwaitingReveal = false
     win.show()
     win.focus()
   }
@@ -572,6 +671,7 @@ export class BookmarkOverflowMenuWindow {
     this.isLoaded = false
     this.isLoading = false
     this.isOpen = false
+    this.isAwaitingReveal = false
     this.isContextMenuOpen = false
     this.pendingRender = null
     if (win && !win.isDestroyed()) {
@@ -684,6 +784,7 @@ export class BookmarkOverflowMenuWindow {
         this.isLoaded = false
         this.isLoading = false
         this.isOpen = false
+        this.isAwaitingReveal = false
         this.pendingRender = null
       }
     })

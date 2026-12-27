@@ -57,6 +57,7 @@ const emit = defineEmits<{
   'popup-bar': [payload: { anchorX?: number }]
   'popup-all': [payload: { anchorX?: number }]
   'prewarm-overflow': []
+  'overflow-change': [bookmarkIndices: number[]]
   'open-manager': []
 }>()
 
@@ -144,6 +145,7 @@ let isUnmounted = false
 let stopContentWidthObserver: (() => void) | null = null
 let hasObservedInitialWidth = false
 let lastObservedWidth: number | null = null
+let lastEmittedOverflowKey: string | null = null
 
 function readAvailableContentWidth(): number {
   const contentEl = contentRef.value
@@ -158,6 +160,15 @@ function clearOverflowMeasurement(): void {
   trailingTruncatedKey.value = null
   hasObservedInitialWidth = false
   lastObservedWidth = null
+  lastEmittedOverflowKey = null
+}
+
+function syncOverflowIndicesChange(nextIndices: number[]): void {
+  const nextKey = nextIndices.join(',')
+  if (lastEmittedOverflowKey !== null && nextKey !== lastEmittedOverflowKey) {
+    emit('overflow-change', nextIndices)
+  }
+  lastEmittedOverflowKey = nextKey
 }
 
 function measureOverflow(): void {
@@ -168,6 +179,9 @@ function measureOverflow(): void {
   }
   const total = topBarBookmarks.value.length
   if (total === 0) {
+    if (lastEmittedOverflowKey !== null && lastEmittedOverflowKey !== '') {
+      emit('overflow-change', [])
+    }
     clearOverflowMeasurement()
     return
   }
@@ -232,6 +246,10 @@ function measureOverflow(): void {
   }
   hasObservedInitialWidth = true
   lastObservedWidth = availableWidth
+  const nextOverflowIndices = topBarBookmarks.value
+    .slice(Math.max(0, Math.min(total, layout.visibleCount)))
+    .map((entry) => entry.originalIndex)
+  syncOverflowIndicesChange(nextOverflowIndices)
 }
 
 function onContainerResize(): void {
@@ -735,11 +753,8 @@ onBeforeUnmount(() => {
     data-testid="top-bookmark-bar"
     :data-overflow-mode="isCollapseMode ? 'collapse' : 'scroll'"
     aria-label="Top Bookmarks"
-    class="relative h-8 w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center px-2 overflow-hidden select-none"
-    :class="[
-      hasRowBelow ? '!border-b-0' : '',
-      draggingFromPos !== null ? 'cursor-grabbing' : '',
-    ]"
+    class="relative h-8 w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center px-2 overflow-hidden select-none cursor-default"
+    :class="hasRowBelow ? '!border-b-0' : ''"
     @contextmenu.self.prevent="onStripContextMenu"
   >
     <div
@@ -786,8 +801,7 @@ onBeforeUnmount(() => {
               data-testid="top-bookmark-item"
               :data-bookmark-index="entry.originalIndex"
               :tabindex="pos >= effectiveVisibleCount ? -1 : undefined"
-              class="h-6 px-1.5 min-w-0 max-w-full rounded-md flex items-center gap-1 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
-              :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
+              class="h-6 px-1.5 min-w-0 max-w-full rounded-md flex items-center gap-1 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-default"
               :title="formatTooltip(entry)"
               @click="onBookmarkClick(entry, $event)"
               @mouseenter="entry.hasChildren && entry.item.url === 'none' && emit('prewarm-overflow')"
@@ -808,7 +822,7 @@ onBeforeUnmount(() => {
               type="button"
               data-testid="top-bookmark-folder-trigger"
               :tabindex="pos >= effectiveVisibleCount ? -1 : undefined"
-              class="h-6 w-4 -ml-1 mr-0.5 shrink-0 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
+              class="h-6 w-4 -ml-1 mr-0.5 shrink-0 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-default"
               :title="entry.item.name || 'NoName'"
               :aria-label="entry.item.name || 'NoName'"
               @mousedown.left.stop="onBookmarkFolderMouseDown(entry, $event)"
@@ -831,7 +845,7 @@ onBeforeUnmount(() => {
           v-else
           type="button"
           data-testid="top-bookmark-manage-empty"
-          class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+          class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-default"
           @click="emit('open-manager')"
         >
           <Bookmark class="w-3 h-3 shrink-0" :stroke-width="1.75" />
@@ -844,7 +858,7 @@ onBeforeUnmount(() => {
         type="button"
         data-testid="top-bookmark-more"
         :data-overflow-count="isCollapseMode ? overflowEntries.length : undefined"
-        class="w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] active:bg-black/[0.11] dark:active:bg-white/[0.15] transition-colors cursor-pointer"
+        class="w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] active:bg-black/[0.11] dark:active:bg-white/[0.15] transition-colors cursor-default"
         :title="activeMoreTip"
         :aria-label="activeMoreTip"
         @mousedown.left="onMoreButtonMouseDown"

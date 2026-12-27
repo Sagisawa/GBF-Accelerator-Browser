@@ -83,14 +83,20 @@ vi.mock('../../src/main/macClipHelper', () => ({
   setMacWindowExcludedFromWindowsMenu: vi.fn(),
 }))
 
-import type { BookmarkOverflowRenderPayload } from '../../src/shared/bookmarkOverflowMenu'
+import {
+  resolveBookmarkOverflowDropTarget,
+  type BookmarkOverflowRenderPayload,
+} from '../../src/shared/bookmarkOverflowMenu'
 import type { BookmarkItem } from '../../src/shared/bookmarks'
 import { IPC_CHANNELS } from '../../src/shared/ipcChannels'
 import {
   BookmarkOverflowMenuWindow,
   DEFAULT_BOOKMARK_OVERFLOW_IDLE_DESTROY_MS,
 } from '../../src/main/bookmarkOverflowMenuWindow'
-import { buildBookmarkOverflowMenuPayload } from '../../src/main/topBookmarkMenu'
+import {
+  buildBookmarkOverflowMenuPayload,
+  canAddCurrentPageToTopBar,
+} from '../../src/main/topBookmarkMenu'
 
 function makeSamplePayload(): BookmarkOverflowRenderPayload {
   return {
@@ -406,6 +412,232 @@ describe('BookmarkOverflowMenuWindow', () => {
 
     menu.dispose()
   })
+
+  it('handles in-place drag reorder without hiding and syncs overflow boundary changes cleanly', () => {
+    const parent = new MockBrowserWindow()
+    const otherParent = new MockBrowserWindow()
+    parent.visible = true
+    otherParent.visible = true
+    createdWindows.length = 0
+
+    const menu = new BookmarkOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+
+    const initialPayload = makeSamplePayload()
+    initialPayload.items = [
+      {
+        bookmarkIndex: 3,
+        topBarPosition: 2,
+        label: '水滴',
+        disabled: false,
+        canOpenInCompanion: true,
+        semanticIcon: 'drops',
+      },
+      {
+        bookmarkIndex: 4,
+        topBarPosition: 3,
+        label: '跳过剧情',
+        disabled: false,
+        canOpenInCompanion: false,
+        semanticIcon: 'forward',
+      },
+      {
+        bookmarkIndex: 5,
+        topBarPosition: 4,
+        label: '短',
+        disabled: false,
+        canOpenInCompanion: true,
+        semanticIcon: 'bookmark',
+      },
+    ]
+
+    const reorderedPayload: BookmarkOverflowRenderPayload = {
+      ...initialPayload,
+      items: [
+        { ...initialPayload.items[2], topBarPosition: 2 },
+        { ...initialPayload.items[0], topBarPosition: 3 },
+        { ...initialPayload.items[1], topBarPosition: 4 },
+      ],
+    }
+
+    const shrunkPayload: BookmarkOverflowRenderPayload = {
+      ...initialPayload,
+      items: [
+        { ...initialPayload.items[0], topBarPosition: 3 },
+        { ...initialPayload.items[1], topBarPosition: 4 },
+      ],
+    }
+
+    const emptyPayload: BookmarkOverflowRenderPayload = {
+      ...initialPayload,
+      items: [],
+    }
+
+    const onReorderTopBarBookmark = vi.fn(() => reorderedPayload)
+    const onSyncOverflowIndices = vi.fn((indices: readonly number[]) => {
+      if (indices.length === 0) return emptyPayload
+      if (indices.length === 2) return shrunkPayload
+      return reorderedPayload
+    })
+
+    menu.prewarm()
+    const popup = createdWindows[0]
+    popup.webContents.emit('did-finish-load')
+
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      payload: initialPayload,
+      anchorX: 780,
+      anchorY: 64,
+      alignRight: true,
+      callbacks: {
+        onActivateBookmark: vi.fn(),
+        onOpenBookmarkManager: vi.fn(),
+        onToggleLayoutRow: vi.fn(),
+        onToggleLayoutOrder: vi.fn(),
+        onReorderTopBarBookmark,
+        onSyncOverflowIndices,
+      },
+    })
+    const openSeq = (
+      popup.webContents.send.mock.calls.at(-1)?.[1] as BookmarkOverflowRenderPayload
+    ).renderSeq
+    menu.handleReady(popup.webContents as unknown as Electron.WebContents, openSeq)
+    expect(popup.opacity).toBe(1)
+
+    popup.hide.mockClear()
+    popup.show.mockClear()
+    popup.setOpacity.mockClear()
+    popup.setBounds.mockClear()
+    popup.webContents.send.mockClear()
+
+    // Invalid reorder payloads are rejected silently.
+    menu.handleAction(popup.webContents as unknown as Electron.WebContents, {
+      type: 'reorder',
+      bookmarkIndex: -1,
+      targetPosition: 2,
+    })
+    menu.handleAction(popup.webContents as unknown as Electron.WebContents, {
+      type: 'reorder',
+      bookmarkIndex: 5,
+      targetPosition: 1.5,
+    })
+    expect(onReorderTopBarBookmark).not.toHaveBeenCalled()
+
+    // Valid reorder keeps popup open, does not flicker opacity or call show/setBounds, and pushes inPlaceUpdate.
+    menu.handleAction(popup.webContents as unknown as Electron.WebContents, {
+      type: 'reorder',
+      bookmarkIndex: 5,
+      targetPosition: 2,
+    })
+    expect(onReorderTopBarBookmark).toHaveBeenCalledWith(5, 2)
+    expect(popup.hide).not.toHaveBeenCalled()
+    expect(popup.show).not.toHaveBeenCalled()
+    expect(popup.setOpacity).not.toHaveBeenCalled()
+    expect(popup.setBounds).not.toHaveBeenCalled()
+    expect(popup.webContents.send).toHaveBeenCalledTimes(1)
+    expect(popup.webContents.send).toHaveBeenCalledWith(
+      IPC_CHANNELS.BOOKMARK_OVERFLOW_RENDER,
+      expect.objectContaining({
+        inPlaceUpdate: true,
+        items: reorderedPayload.items,
+      }),
+    )
+
+    // Sync from another window is ignored; sync with identical payload key skips redundant render.
+    popup.webContents.send.mockClear()
+    menu.syncOverflowIndices(otherParent as unknown as Electron.BaseWindow, [3, 4])
+    expect(onSyncOverflowIndices).not.toHaveBeenCalled()
+
+    menu.syncOverflowIndices(parent as unknown as Electron.BaseWindow, [5, 3, 4])
+    expect(onSyncOverflowIndices).toHaveBeenCalledWith([5, 3, 4])
+    expect(popup.webContents.send).not.toHaveBeenCalled()
+
+    // When a short item pops onto the visible top bar, sync updates items and shrinks window height.
+    const heightBeforeShrink = popup.bounds.height
+    menu.syncOverflowIndices(parent as unknown as Electron.BaseWindow, [3, 4])
+    expect(popup.webContents.send).toHaveBeenCalledTimes(1)
+    expect(popup.bounds.height).toBeLessThan(heightBeforeShrink)
+    expect(popup.hide).not.toHaveBeenCalled()
+
+    // Reopening after close with the same shrunk payload hits reuseDom cache accurately.
+    menu.close({ focusParent: false })
+    popup.webContents.send.mockClear()
+    menu.open({
+      parent: parent as unknown as Electron.BaseWindow,
+      payload: shrunkPayload,
+      anchorX: 780,
+      anchorY: 64,
+      alignRight: true,
+      callbacks: {
+        onActivateBookmark: vi.fn(),
+        onOpenBookmarkManager: vi.fn(),
+        onToggleLayoutRow: vi.fn(),
+        onToggleLayoutOrder: vi.fn(),
+        onSyncOverflowIndices,
+      },
+    })
+    const reopenedPayload = popup.webContents.send.mock.calls.at(
+      -1,
+    )?.[1] as BookmarkOverflowRenderPayload
+    expect(reopenedPayload.reuseDom).toBe(true)
+
+    // Sync with empty overflow indices closes the popup cleanly.
+    popup.hide.mockClear()
+    menu.syncOverflowIndices(parent as unknown as Electron.BaseWindow, [])
+    expect(popup.hide).toHaveBeenCalledTimes(1)
+
+    menu.dispose()
+  })
+})
+
+describe('resolveBookmarkOverflowDropTarget', () => {
+  const blocks = [
+    { top: 5, bottom: 34 },
+    { top: 35, bottom: 64 },
+    { top: 65, bottom: 140 }, // expanded folder block
+    { top: 141, bottom: 170 },
+  ]
+
+  it('resolves upward and downward drop targets and hides indicator on no-op positions', () => {
+    expect(resolveBookmarkOverflowDropTarget(10, 0, [blocks[0]])).toBeNull()
+    expect(resolveBookmarkOverflowDropTarget(10, -1, blocks)).toBeNull()
+
+    // Drag item 3 above item 0 -> insertSlot 0, targetIndex 0
+    expect(resolveBookmarkOverflowDropTarget(8, 3, blocks)).toEqual({
+      insertSlot: 0,
+      targetIndex: 0,
+      indicatorY: 4,
+    })
+
+    // Drag item 0 below item 3 -> insertSlot 4, targetIndex 3
+    expect(resolveBookmarkOverflowDropTarget(168, 0, blocks)).toEqual({
+      insertSlot: 4,
+      targetIndex: 3,
+      indicatorY: 170,
+    })
+
+    // Drag item 0 across expanded folder block (mid = 102.5) -> past mid puts it at targetIndex 2
+    expect(resolveBookmarkOverflowDropTarget(110, 0, blocks)).toEqual({
+      insertSlot: 3,
+      targetIndex: 2,
+      indicatorY: 140,
+    })
+
+    // Hovering own item's upper or lower half is a no-op -> indicatorY is null
+    expect(resolveBookmarkOverflowDropTarget(40, 1, blocks)).toEqual({
+      insertSlot: 1,
+      targetIndex: 1,
+      indicatorY: null,
+    })
+    expect(resolveBookmarkOverflowDropTarget(60, 1, blocks)).toEqual({
+      insertSlot: 2,
+      targetIndex: 1,
+      indicatorY: null,
+    })
+  })
 })
 
 describe('buildBookmarkOverflowMenuPayload', () => {
@@ -434,6 +666,7 @@ describe('buildBookmarkOverflowMenuPayload', () => {
     expect(payload.items).toHaveLength(2)
     expect(payload.items[0]).toMatchObject({
       bookmarkIndex: 1,
+      topBarPosition: 1,
       label: '攻略组',
       disabled: false,
       canOpenInCompanion: false,
@@ -447,13 +680,39 @@ describe('buildBookmarkOverflowMenuPayload', () => {
         faviconDataUrl: 'data:image/png;base64,AAA',
       }),
     ])
+    expect(payload.items[0].children?.[0]?.topBarPosition).toBeUndefined()
     expect(payload.items[1]).toMatchObject({
       bookmarkIndex: 3,
+      topBarPosition: 2,
       label: '跳过',
       canOpenInCompanion: false,
       keymapLabel: 'X',
     })
     expect(payload.actions.addCurrentPage).toBe('menus.toolbar.addCurrentPageToTopBar')
     expect(payload.layout.orderEnabled).toBe(true)
+
+    // Folder-only popups must NOT expose topBarPosition since children are not in topBarOrder.
+    const folderPayload = buildBookmarkOverflowMenuPayload({
+      mode: 'folder',
+      list: sampleList,
+      parentId: 2,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      theme: 'light',
+      language: 'zh',
+      t: (key) => key,
+    })
+    expect(folderPayload.items).toHaveLength(1)
+    expect(folderPayload.items[0]?.topBarPosition).toBeUndefined()
+  })
+
+  it('canAddCurrentPageToTopBar detects bookmarkable URLs not yet shown on the top bar', () => {
+    expect(canAddCurrentPageToTopBar(sampleList, 'https://game.granbluefantasy.jp/#mypage')).toBe(
+      false,
+    )
+    expect(canAddCurrentPageToTopBar(sampleList, 'https://game.granbluefantasy.jp/#quest')).toBe(
+      true,
+    )
+    expect(canAddCurrentPageToTopBar(sampleList, 'about:blank')).toBe(false)
   })
 })

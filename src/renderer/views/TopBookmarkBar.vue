@@ -94,6 +94,7 @@ watch(
     @popup-bar="store.popupTopBookmarkMenu({ mode: 'bar', ...$event })"
     @popup-all="store.popupTopBookmarkMenu({ mode: 'all', ...$event })"
     @prewarm-overflow="store.prewarmBookmarkOverflow()"
+    @overflow-change="store.syncBookmarkOverflow($event)"
     @open-manager="openBookmarkManager"
   />
 </template>

@@ -61,7 +61,6 @@ import {
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
 import {
-  extractBookmarkUrlFromPageUrl,
   isBookmarkShownInTopBar,
   resolveTopBarOverflowMode,
   type TopBookmarkMenuMode,
@@ -199,6 +198,7 @@ import {
   buildBookmarkOverflowMenuPayload,
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
+  canAddCurrentPageToTopBar,
 } from './topBookmarkMenu'
 import { TopChromeHeightAnimator } from './window/topChromeAnimator'
 import { toManagedOverlayEntry } from './window/overlayLifecyclePool'
@@ -2990,6 +2990,8 @@ export class CompanionWindowManager {
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
       prewarmBookmarkOverflow: () => this.bookmarkOverflowMenu?.prewarm(),
+      syncBookmarkOverflow: (indices) =>
+        this.bookmarkOverflowMenu?.syncOverflowIndices(entry.win, indices),
       openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       reorderTopBarBookmark: (fromIndex, toPosition) => {
         this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
@@ -3061,15 +3063,6 @@ export class CompanionWindowManager {
     },
   ): void {
     if (entry.win.isDestroyed() || entry.windowKind === 'external') return
-    const bmState = this.bookmarkManager?.getState()
-    const list = bmState?.list ?? []
-    const currentUrl = this.getEntryCurrentUrl(entry)
-    const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentUrl)
-    const canAddCurrentPage = Boolean(
-      normalizedCurrent &&
-        normalizedCurrent !== 'none' &&
-        !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
-    )
     const externalSites = this.bookmarkManager?.getExternalQuickSites?.() ?? []
     if (externalSites.length > 0) {
       this.ensureQuickSiteFavicons?.(externalSites)
@@ -3080,10 +3073,11 @@ export class CompanionWindowManager {
       overrideBookmarkIndex?: number,
     ): MenuItemConstructorOptions[] => {
       const latestBmState = this.bookmarkManager?.getState()
+      const latestList = latestBmState?.list ?? []
       const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(this.getTheme())
       return buildTopBookmarkPopupMenuTemplate({
         mode: templateMode,
-        list: latestBmState?.list ?? [],
+        list: latestList,
         topBarOrder: latestBmState?.config?.topBarOrder,
         bookmarkIndex: overrideBookmarkIndex ?? payload.bookmarkIndex,
         parentId: payload.parentId,
@@ -3091,7 +3085,7 @@ export class CompanionWindowManager {
         currentTier: entry.resolvedTopChromeTier,
         currentOrder: this.getEntryTopChromeOrder(entry),
         language: this.getLanguage(),
-        canAddCurrentPage,
+        canAddCurrentPage: canAddCurrentPageToTopBar(latestList, this.getEntryCurrentUrl(entry)),
         getSiteIcon: this.getQuickSiteIcon,
         getSemanticIcon: (url, hasChildren) =>
           getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
@@ -3124,22 +3118,27 @@ export class CompanionWindowManager {
       (payload.mode === 'overflow' || payload.mode === 'all' || payload.mode === 'folder')
 
     if (useCustomOverflowPopup && this.bookmarkOverflowMenu) {
-      const currentTier = entry.resolvedTopChromeTier
-      const currentOrder = this.getEntryTopChromeOrder(entry)
-      const overflowPayload = buildBookmarkOverflowMenuPayload({
-        mode: payload.mode as 'overflow' | 'all' | 'folder',
-        list,
-        topBarOrder: bmState?.config?.topBarOrder,
-        parentId: payload.parentId,
-        overflowBookmarkIndices: payload.overflowBookmarkIndices,
-        currentTier,
-        currentOrder,
-        theme: this.getTheme() === 'dark' ? 'dark' : 'light',
-        language: this.getLanguage(),
-        canAddCurrentPage,
-        getFaviconDataUrl: (url) => this.getFaviconDataUrl?.(url) ?? null,
-        t: (key, params) => this.t(key, params),
-      })
+      let currentOverflowIndices = payload.overflowBookmarkIndices
+      const popupMode = payload.mode as 'overflow' | 'all' | 'folder'
+      const buildOverflowPayload = () => {
+        const latestBmState = this.bookmarkManager?.getState()
+        const latestList = latestBmState?.list ?? []
+        return buildBookmarkOverflowMenuPayload({
+          mode: popupMode,
+          list: latestList,
+          topBarOrder: latestBmState?.config?.topBarOrder,
+          parentId: payload.parentId,
+          overflowBookmarkIndices: currentOverflowIndices,
+          currentTier: entry.resolvedTopChromeTier,
+          currentOrder: this.getEntryTopChromeOrder(entry),
+          theme: this.getTheme() === 'dark' ? 'dark' : 'light',
+          language: this.getLanguage(),
+          canAddCurrentPage: canAddCurrentPageToTopBar(latestList, this.getEntryCurrentUrl(entry)),
+          getFaviconDataUrl: (url) => this.getFaviconDataUrl?.(url) ?? null,
+          t: (key, params) => this.t(key, params),
+        })
+      }
+      const overflowPayload = buildOverflowPayload()
       const [contentWidth] = entry.win.getContentSize()
       const anchorX =
         typeof payload.anchorX === 'number' && Number.isFinite(payload.anchorX)
@@ -3150,7 +3149,7 @@ export class CompanionWindowManager {
         payload: overflowPayload,
         anchorX,
         anchorY: this.getEntryTopBookmarkBarBottomY(entry),
-        alignRight: payload.mode === 'overflow' || payload.mode === 'all',
+        alignRight: popupMode === 'overflow' || popupMode === 'all',
         callbacks: {
           onActivateBookmark: (index) => {
             this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
@@ -3163,6 +3162,20 @@ export class CompanionWindowManager {
               buildNativeTemplate('context', bookmarkIndex),
             )
           },
+          onReorderTopBarBookmark:
+            popupMode === 'overflow' || popupMode === 'all'
+              ? (bookmarkIndex, targetPosition) => {
+                  this.bookmarkManager?.reorderTopBarBookmark(bookmarkIndex, targetPosition)
+                  return buildOverflowPayload()
+                }
+              : undefined,
+          onSyncOverflowIndices:
+            popupMode === 'overflow'
+              ? (nextIndices) => {
+                  currentOverflowIndices = [...nextIndices]
+                  return buildOverflowPayload()
+                }
+              : undefined,
           onAddCurrentPageToTopBar: () => {
             this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
           },

@@ -1010,6 +1010,12 @@ onBeforeUnmount(() => {
               })
             "
             @prewarm-overflow="sendAction('prewarmBookmarkOverflow')"
+            @overflow-change="
+              sendActionPayload({
+                action: 'syncBookmarkOverflow',
+                overflowBookmarkIndices: $event,
+              })
+            "
             @open-manager="sendAction('openBookmarkManager')"
           />
         </div>
@@ -1145,6 +1151,12 @@ onBeforeUnmount(() => {
               })
             "
             @prewarm-overflow="sendAction('prewarmBookmarkOverflow')"
+            @overflow-change="
+              sendActionPayload({
+                action: 'syncBookmarkOverflow',
+                overflowBookmarkIndices: $event,
+              })
+            "
             @open-manager="sendAction('openBookmarkManager')"
           />
         </div>

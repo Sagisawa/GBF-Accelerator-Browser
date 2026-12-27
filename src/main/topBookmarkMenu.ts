@@ -6,7 +6,9 @@ import type {
   BookmarkOverflowRenderPayload,
 } from '@shared/bookmarkOverflowMenu'
 import {
+  extractBookmarkUrlFromPageUrl,
   formatBookmarkKeymapLabel,
+  isBookmarkShownInTopBar,
   resolveTopBarBookmarks,
   sanitizeOverflowBookmarkIndices,
   SPECIAL_BOOKMARK_URLS,
@@ -25,6 +27,22 @@ import {
   type TopChromeRowKind,
   type TopChromeTier,
 } from '@shared/types'
+
+/**
+ * Returns true when `currentPageUrl` resolves to a bookmarkable URL that is not yet shown on the
+ * top bookmark bar.
+ */
+export function canAddCurrentPageToTopBar(
+  list: readonly BookmarkItem[],
+  currentPageUrl: string,
+): boolean {
+  const normalized = extractBookmarkUrlFromPageUrl(currentPageUrl)
+  return Boolean(
+    normalized &&
+      normalized !== 'none' &&
+      !list.some((item) => item.url === normalized && isBookmarkShownInTopBar(item)),
+  )
+}
 
 export interface TopChromeMenuSubmenuOptions {
   currentTier: TopChromeTier
@@ -497,6 +515,7 @@ function buildOverflowEntry(
   hasChildren: boolean,
   getFaviconDataUrl?: (url: string) => string | null,
   children?: BookmarkOverflowMenuEntry[],
+  topBarPosition?: number,
 ): BookmarkOverflowMenuEntry {
   const keymapLabel = item.keymap ? formatBookmarkKeymapLabel(item.keymap, language) : ''
   const faviconDataUrl = isExternalBrowsingUrl(item.url)
@@ -504,6 +523,7 @@ function buildOverflowEntry(
     : undefined
   return {
     bookmarkIndex,
+    ...(typeof topBarPosition === 'number' ? { topBarPosition } : {}),
     label: item.name || 'NoName',
     ...(keymapLabel ? { keymapLabel } : {}),
     disabled: item.url === 'none' && !hasChildren,
@@ -524,7 +544,11 @@ export function buildBookmarkOverflowMenuPayload(
   const indexed = options.list.map((entry, idx) => ({ entry, idx }))
   const items: BookmarkOverflowMenuEntry[] = []
 
-  const buildTopLevelEntry = (item: BookmarkItem, originalIndex: number): BookmarkOverflowMenuEntry => {
+  const buildTopLevelEntry = (
+    item: BookmarkItem,
+    originalIndex: number,
+    topBarPosition: number,
+  ): BookmarkOverflowMenuEntry => {
     const rawChildren =
       item.parent === 0 && item.index > 0
         ? indexed
@@ -551,6 +575,7 @@ export function buildBookmarkOverflowMenuPayload(
       rawChildren.length > 0,
       options.getFaviconDataUrl,
       children,
+      topBarPosition,
     )
   }
 
@@ -584,15 +609,17 @@ export function buildBookmarkOverflowMenuPayload(
     const overflowSet = new Set(sanitizeOverflowBookmarkIndices(options.overflowBookmarkIndices))
     if (overflowSet.size > 0) {
       const visibleTopBar = resolveTopBarBookmarks(options.list, options.topBarOrder)
-      for (const entry of visibleTopBar) {
+      for (let pos = 0; pos < visibleTopBar.length; pos += 1) {
+        const entry = visibleTopBar[pos]!
         if (!overflowSet.has(entry.originalIndex)) continue
-        items.push(buildTopLevelEntry(entry.item, entry.originalIndex))
+        items.push(buildTopLevelEntry(entry.item, entry.originalIndex, pos))
       }
     }
   } else {
     const visibleTopBar = resolveTopBarBookmarks(options.list, options.topBarOrder)
-    for (const entry of visibleTopBar) {
-      items.push(buildTopLevelEntry(entry.item, entry.originalIndex))
+    for (let pos = 0; pos < visibleTopBar.length; pos += 1) {
+      const entry = visibleTopBar[pos]!
+      items.push(buildTopLevelEntry(entry.item, entry.originalIndex, pos))
     }
   }
 

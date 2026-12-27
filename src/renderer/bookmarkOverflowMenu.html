@@ -151,7 +151,7 @@
         font-size: 12px;
         font-weight: 500;
         text-align: left;
-        cursor: pointer;
+        cursor: default;
         flex: 0 0 auto;
         transition: background-color 100ms ease;
       }
@@ -168,7 +168,6 @@
 
       .bm-menu-item:disabled {
         color: var(--menu-disabled);
-        cursor: default;
       }
 
       .bm-menu-item.is-active {
@@ -272,6 +271,49 @@
         padding: 2px 0;
         border-radius: 7px;
         background: var(--menu-sub-bg);
+      }
+
+      #bookmark-overflow-menu.is-dragging-list .bm-menu-item:hover:not(:disabled) {
+        background: transparent;
+      }
+
+      #bookmark-overflow-menu.is-dragging-list .bm-menu-item:active:not(:disabled) {
+        opacity: 1;
+      }
+
+      .bm-menu-item.is-drag-source {
+        opacity: 0.42;
+        background: var(--menu-hover) !important;
+      }
+
+      .bm-menu-sublist.is-drag-source {
+        opacity: 0.42;
+      }
+
+      .bm-drop-indicator {
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        height: 2px;
+        border-radius: 999px;
+        background: var(--menu-accent);
+        pointer-events: none;
+        z-index: 5;
+      }
+
+      .bm-drop-indicator::before {
+        content: "";
+        position: absolute;
+        left: -3px;
+        top: -2px;
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--menu-accent);
+      }
+
+      .bm-drop-indicator[hidden] {
+        display: none;
       }
     </style>
   </head>

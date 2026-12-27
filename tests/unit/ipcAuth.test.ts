@@ -1401,6 +1401,18 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     prewarmListener(shellEvent)
     expect(prewarmSpy).toHaveBeenCalledTimes(1)
 
+    // Overflow sync channel must ignore non-shell senders and forward sanitized indices for shell sender.
+    const syncOverflowListener = ipcOnListeners.get(IPC_CHANNELS.TOOLBAR_SYNC_BOOKMARK_OVERFLOW)!
+    const syncOverflowSpy = vi
+      .spyOn(bridge.getBookmarkOverflowMenu(), 'syncOverflowIndices')
+      .mockImplementation(() => {})
+    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+      syncOverflowListener(badEvent, [1, 2])
+    }
+    expect(syncOverflowSpy).not.toHaveBeenCalled()
+    syncOverflowListener(shellEvent, [2, -1, 2, 5])
+    expect(syncOverflowSpy).toHaveBeenCalledWith(null, [2, 5])
+
     // Overlay-only channel must ignore shell senders and accept owning bookmarkOverlayWc.
     bookmarkManager.activateBookmarkByIndex.mockClear()
     overlayActivateListener(shellEvent, 1)

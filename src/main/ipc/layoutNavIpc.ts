@@ -1,8 +1,6 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
-  extractBookmarkUrlFromPageUrl,
-  isBookmarkShownInTopBar,
   sanitizeOverflowBookmarkIndices,
   sanitizeTopBookmarkMenuMode,
 } from '@shared/bookmarks'
@@ -38,6 +36,7 @@ import {
   buildBookmarkOverflowMenuPayload,
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
+  canAddCurrentPageToTopBar,
 } from '../topBookmarkMenu'
 import type { ProfileRuntime } from '../profileRuntime'
 import { applyUserWindowOpacityChange } from '../windowOpacityController'
@@ -844,6 +843,16 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     ctx.bookmarkOverflowMenu?.prewarm()
   })
 
+  onTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_SYNC_BOOKMARK_OVERFLOW, (event, rawIndices) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
+    ctx.bookmarkOverflowMenu?.syncOverflowIndices(
+      targetWin,
+      sanitizeOverflowBookmarkIndices(rawIndices),
+    )
+  })
+
   onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERFLOW_ACTION, (event, action) => {
     ctx.bookmarkOverflowMenu?.handleAction(event.sender, action)
   })
@@ -1048,16 +1057,6 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         typeof payload?.anchorX === 'number' && Number.isFinite(payload.anchorX)
           ? payload.anchorX
           : undefined
-      const bmState = ctx.bookmarkManager.getState()
-      const list = bmState?.list ?? []
-      const currentGameUrl = runtime.windowManager.getGameTabInfo?.().url ?? ''
-      const normalizedCurrent = extractBookmarkUrlFromPageUrl(currentGameUrl)
-      const canAddCurrentPage = Boolean(
-        normalizedCurrent &&
-          normalizedCurrent !== 'none' &&
-          !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
-      )
-      const settings = ctx.appSettingsManager?.getSettings?.()
       const externalSites =
         typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
           ? ctx.bookmarkManager.getExternalQuickSites()
@@ -1090,11 +1089,12 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         overrideBookmarkIndex?: number,
       ): MenuItemConstructorOptions[] => {
         const latestState = ctx.bookmarkManager.getState()
+        const latestList = latestState?.list ?? []
         const latestSettings = ctx.appSettingsManager?.getSettings?.()
         const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(latestSettings?.theme)
         return buildTopBookmarkPopupMenuTemplate({
           mode: templateMode,
-          list: latestState?.list ?? [],
+          list: latestList,
           topBarOrder: latestState?.config?.topBarOrder,
           bookmarkIndex: overrideBookmarkIndex ?? payload?.bookmarkIndex,
           parentId: payload?.parentId,
@@ -1102,7 +1102,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           currentTier: latestSettings?.topChromeTier ?? 0,
           currentOrder: sanitizeTopChromeOrder(latestSettings?.topChromeOrder),
           language: latestSettings?.language ?? 'zh',
-          canAddCurrentPage,
+          canAddCurrentPage: canAddCurrentPageToTopBar(
+            latestList,
+            runtime.windowManager.getGameTabInfo?.().url ?? '',
+          ),
           getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
           getSemanticIcon: (url, hasChildren) =>
             getSemanticBookmarkMenuIcon(url, hasChildren, latestSettings?.theme ?? 'light'),
@@ -1141,23 +1144,31 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         !targetWin.isDestroyed()
 
       if (useCustomOverflowPopup && ctx.bookmarkOverflowMenu) {
-        const currentTier = sanitizeTopChromeTier(settings?.topChromeTier ?? 0)
-        const currentOrder = sanitizeTopChromeOrder(settings?.topChromeOrder)
-        const overflowPayload = buildBookmarkOverflowMenuPayload({
-          mode,
-          list,
-          topBarOrder: bmState?.config?.topBarOrder,
-          parentId: payload?.parentId,
-          overflowBookmarkIndices,
-          currentTier,
-          currentOrder,
-          theme: settings?.theme === 'dark' ? 'dark' : 'light',
-          language: settings?.language ?? 'zh',
-          canAddCurrentPage,
-          getFaviconDataUrl: (url) =>
-            ctx.quickSiteFaviconService?.getCachedFaviconDataUrl?.(url) ?? null,
-          t: (key, params) => ctx.t(key, params),
-        })
+        let currentOverflowIndices = overflowBookmarkIndices
+        const buildOverflowPayload = () => {
+          const latestState = ctx.bookmarkManager.getState()
+          const latestList = latestState?.list ?? []
+          const latestSettings = ctx.appSettingsManager?.getSettings?.()
+          return buildBookmarkOverflowMenuPayload({
+            mode,
+            list: latestList,
+            topBarOrder: latestState?.config?.topBarOrder,
+            parentId: payload?.parentId,
+            overflowBookmarkIndices: currentOverflowIndices,
+            currentTier: sanitizeTopChromeTier(latestSettings?.topChromeTier ?? 0),
+            currentOrder: sanitizeTopChromeOrder(latestSettings?.topChromeOrder),
+            theme: latestSettings?.theme === 'dark' ? 'dark' : 'light',
+            language: latestSettings?.language ?? 'zh',
+            canAddCurrentPage: canAddCurrentPageToTopBar(
+            latestList,
+            runtime.windowManager.getGameTabInfo?.().url ?? '',
+          ),
+            getFaviconDataUrl: (url) =>
+              ctx.quickSiteFaviconService?.getCachedFaviconDataUrl?.(url) ?? null,
+            t: (key, params) => ctx.t(key, params),
+          })
+        }
+        const overflowPayload = buildOverflowPayload()
         ctx.bookmarkOverflowMenu.open({
           parent: targetWin,
           payload: overflowPayload,
@@ -1179,6 +1190,20 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
                 buildNativeTemplate('context', bookmarkIndex),
               )
             },
+            onReorderTopBarBookmark:
+              mode === 'overflow' || mode === 'all'
+                ? (bookmarkIndex, targetPosition) => {
+                    ctx.bookmarkManager.reorderTopBarBookmark?.(bookmarkIndex, targetPosition)
+                    return buildOverflowPayload()
+                  }
+                : undefined,
+            onSyncOverflowIndices:
+              mode === 'overflow'
+                ? (nextIndices) => {
+                    currentOverflowIndices = [...nextIndices]
+                    return buildOverflowPayload()
+                  }
+                : undefined,
             onAddCurrentPageToTopBar: () => {
               ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
             },
