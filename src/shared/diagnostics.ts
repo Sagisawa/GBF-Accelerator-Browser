@@ -24,6 +24,37 @@ export interface DiagnosticsEntry {
 
 export type DiagnosticsEntryInput = Omit<DiagnosticsEntry, 'seq' | 't' | 'uptimeMs'>
 
+export interface DiagnosticsGpuDeviceInfo {
+  vendorId?: number
+  deviceId?: number
+  active?: boolean
+  driverVersion?: string
+}
+
+export interface DiagnosticsRuntimeFeatures {
+  profileCount: number
+  companionWindowCount: number
+  tarouEnabled: boolean
+  tarouLoaded: boolean
+  tarouSoundEnabled: boolean
+  customExtensionsMasterEnabled: boolean
+  customExtensionsLoadedCount: number
+  userscriptsMasterEnabled: boolean
+  userscriptsEnabledCount: number
+  keepRunningInBackground: boolean
+  skipRaidAnimCss: boolean
+  windowOpacity: number
+  overlayPersistentWhenUnfocused: boolean
+  floatingBallOverlayCount: number
+  bookmarkOverlayEnabled: boolean
+  gestureEnabled: boolean
+}
+
+export interface DiagnosticsStallReport {
+  stallMs: number
+  probeIntervalMs: number
+}
+
 export interface DiagnosticsEnvironment {
   appVersion: string
   platform: string
@@ -47,6 +78,13 @@ export interface DiagnosticsEnvironment {
   followSystemProxy: boolean | null
   theme: string | null
   language: string | null
+  /** Hardware & GPU state sampled on demand for freeze/compositor diagnosis. */
+  cpuCount?: number | null
+  totalMemoryMB?: number | null
+  gpuFeatureStatus?: Record<string, string> | null
+  gpuDevices?: DiagnosticsGpuDeviceInfo[] | null
+  /** Active feature/extension counters (booleans & counts only, no paths or secrets). */
+  runtimeFeatures?: DiagnosticsRuntimeFeatures | null
   /** Snapshot of the macOS trackpad-swipe feature, so a report shows its real state. */
   trackpadSwipeEnabled?: boolean | null
   trackpadSwipeBackDirection?: string | null
@@ -71,6 +109,8 @@ export interface DiagnosticsProcessMetric {
    * visible in a report without reading the source.
    */
   idleWakeupsPerSecond: number
+  /** Optional role tags mapped via `webContents.getOSProcessId()` (e.g. `main:game`, `companion:game`). */
+  roles?: string[]
 }
 
 export interface DiagnosticsSnapshot {
@@ -79,6 +119,8 @@ export interface DiagnosticsSnapshot {
   /** Milliseconds since process start when the snapshot was taken. */
   uptimeMs: number
   entries: DiagnosticsEntry[]
+  /** Dedicated ring buffer of recent freeze/crash/GPU events preserved against normal log eviction. */
+  freezeEvents?: DiagnosticsEntry[]
   environment: DiagnosticsEnvironment
   /** Per-process resource usage sampled at snapshot time; empty when unavailable. */
   processMetrics: DiagnosticsProcessMetric[]
@@ -96,6 +138,7 @@ export interface DiagnosticsApi {
   saveReport(): Promise<DiagnosticsSaveResult>
   copyReport(): Promise<boolean>
   openGameDevTools(): Promise<boolean>
+  reportCompositorStall?(payload: DiagnosticsStallReport): void
 }
 
 const SENSITIVE_QUERY_KEYS = /(code|state|token|sid|access_token|refresh_token|id_token|sig|key|secret)/i

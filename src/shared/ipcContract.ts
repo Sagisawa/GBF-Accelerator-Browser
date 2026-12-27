@@ -22,7 +22,12 @@ import type {
   ImportConfigInput,
   ResetBrowserSettingsResult,
 } from './dataManagement'
-import type { DiagnosticsEntry, DiagnosticsSaveResult, DiagnosticsSnapshot } from './diagnostics'
+import type {
+  DiagnosticsEntry,
+  DiagnosticsSaveResult,
+  DiagnosticsSnapshot,
+  DiagnosticsStallReport,
+} from './diagnostics'
 import type { ExtensionNotificationOverlaySnapshot } from './extensionNotification'
 import type {
   FloatingBallConfigPatch,
@@ -631,6 +636,7 @@ export interface IpcSendContract {
   [IPC_CHANNELS.FLOATING_BALL_SET_INTERACTION_ACTIVE]: [active: boolean]
   [IPC_CHANNELS.FLOATING_BALL_NATIVE_DRAG]: [payload: unknown]
   [IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU]: [ballId: string]
+  [IPC_CHANNELS.DIAGNOSTICS_REPORT_STALL]: [payload: DiagnosticsStallReport]
 }
 
 /**
