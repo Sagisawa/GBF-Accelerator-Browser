@@ -3,9 +3,11 @@ import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
   formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
+  sanitizeOverflowBookmarkIndices,
   SPECIAL_BOOKMARK_URLS,
   type BookmarkItem,
   type TopBarMoveDirection,
+  type TopBookmarkMenuMode,
 } from '@shared/bookmarks'
 import {
   isTopChromeAddressRowVisible,
@@ -82,11 +84,12 @@ export function buildTopChromeTierAndOrderSubmenu(
 }
 
 export interface TopBookmarkPopupMenuOptions {
-  mode: 'all' | 'folder' | 'context'
+  mode: TopBookmarkMenuMode
   list: readonly BookmarkItem[]
   topBarOrder?: readonly string[]
   bookmarkIndex?: number
   parentId?: number
+  overflowBookmarkIndices?: readonly number[]
   currentTier: TopChromeTier
   currentOrder: TopChromeOrder
   language?: AppLanguage
@@ -367,6 +370,30 @@ export function buildTopBookmarkPopupMenuTemplate(
     if (template.length > 0) {
       template.push({ type: 'separator' })
     }
+  } else if (mode === 'overflow') {
+    const overflowSet = new Set(sanitizeOverflowBookmarkIndices(options.overflowBookmarkIndices))
+    if (overflowSet.size > 0) {
+      const visibleTopBar = resolveTopBarBookmarks(list, options.topBarOrder)
+      for (const entry of visibleTopBar) {
+        if (!overflowSet.has(entry.originalIndex)) continue
+        template.push(
+          buildBookmarkMenuItem(
+            entry.item,
+            entry.originalIndex,
+            indexed,
+            options.onActivateBookmark,
+            language,
+            options.getSiteIcon,
+            options.getSemanticIcon,
+          ),
+        )
+      }
+      if (template.length > 0) {
+        template.push({ type: 'separator' })
+      }
+    }
+  } else if (mode === 'bar') {
+    // Bar-level management & layout actions only (no duplicated visible bookmarks).
   } else {
     const visibleTopBar = resolveTopBarBookmarks(list, options.topBarOrder)
     for (const entry of visibleTopBar) {

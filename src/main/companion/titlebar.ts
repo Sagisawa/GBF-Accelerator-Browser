@@ -1,5 +1,11 @@
 import type { BrowserWindow } from 'electron'
-import type { BookmarkItem } from '@shared/bookmarks'
+import {
+  sanitizeOverflowBookmarkIndices,
+  sanitizeTopBookmarkMenuMode,
+  type BookmarkItem,
+  type TopBarOverflowMode,
+  type TopBookmarkMenuMode,
+} from '@shared/bookmarks'
 import type { FloatingBallState } from '@shared/floatingBall'
 import type { CompanionToolbarPrefs } from '@shared/toolbar'
 import type {
@@ -45,6 +51,7 @@ export interface CompanionTitlebarStateInput {
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
+  bookmarkTopBarOverflowMode?: TopBarOverflowMode
   bookmarkFavicons?: QuickSiteFaviconMap
   floatingBallState?: FloatingBallState
   toolbarPrefs?: CompanionToolbarPrefs
@@ -90,6 +97,9 @@ export function buildCompanionTitlebarState(
     ...(input.bookmarkTopBarOrder !== undefined
       ? { bookmarkTopBarOrder: input.bookmarkTopBarOrder }
       : {}),
+    ...(input.bookmarkTopBarOverflowMode !== undefined
+      ? { bookmarkTopBarOverflowMode: input.bookmarkTopBarOverflowMode }
+      : {}),
     ...(input.bookmarkFavicons !== undefined
       ? { bookmarkFavicons: input.bookmarkFavicons }
       : {}),
@@ -124,10 +134,11 @@ export interface CompanionTitlebarActionHooks {
   activateBookmark?(index: number): void
   openBookmarkInCompanion?(index: number): void
   popupBookmarkMenu?(payload: {
-    mode: 'all' | 'folder' | 'context'
+    mode: TopBookmarkMenuMode
     anchorX?: number
     bookmarkIndex?: number
     parentId?: number
+    overflowBookmarkIndices?: number[]
   }): void
   openBookmarkManager?(): void
   reorderTopBarBookmark?(fromIndex: number, toPosition: number): void
@@ -223,17 +234,23 @@ export function dispatchCompanionTitlebarAction(
         hooks.openBookmarkInCompanion?.(payload.bookmarkIndex)
       }
       return
-    case 'popupBookmarkMenu':
+    case 'popupBookmarkMenu': {
+      const mode = sanitizeTopBookmarkMenuMode(payload.bookmarkMenuMode)
       hooks.popupBookmarkMenu?.({
-        mode:
-          payload.bookmarkMenuMode === 'folder' || payload.bookmarkMenuMode === 'context'
-            ? payload.bookmarkMenuMode
-            : 'all',
+        mode,
         anchorX: payload.anchorX,
         bookmarkIndex: payload.bookmarkIndex,
         parentId: payload.parentId,
+        ...(mode === 'overflow'
+          ? {
+              overflowBookmarkIndices: sanitizeOverflowBookmarkIndices(
+                payload.overflowBookmarkIndices,
+              ),
+            }
+          : {}),
       })
       return
+    }
     case 'openBookmarkManager':
       hooks.openBookmarkManager?.()
       return

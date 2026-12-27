@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { BookmarkPopupMenuPayload } from '@shared/ipcContract'
 import type {
   ActiveRightTab,
   AddressBarSearchEngine,
@@ -238,12 +239,7 @@ export interface GbfShellApi {
   popupToolbarCompanionMenu(anchorX?: number): Promise<void>
   popupQuickSitesMenu(anchorX?: number, anchorY?: number): Promise<void>
   popupToolbarWindowOpacityMenu(anchorX?: number): Promise<void>
-  popupTopBookmarkMenu(payload?: {
-    mode?: 'all' | 'folder' | 'context'
-    anchorX?: number
-    bookmarkIndex?: number
-    parentId?: number
-  }): Promise<void>
+  popupTopBookmarkMenu(payload?: BookmarkPopupMenuPayload): Promise<void>
   getDownloads(): Promise<DownloadItemInfo[]>
   onDownloadsChanged(cb: (items: DownloadItemInfo[]) => void): () => void
   popupDownloadsMenu(anchorX?: number): Promise<void>

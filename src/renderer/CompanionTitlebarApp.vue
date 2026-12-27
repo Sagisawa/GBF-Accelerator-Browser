@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { DEFAULT_TOP_BAR_OVERFLOW_MODE, sanitizeTopBarOverflowMode } from '@shared/bookmarks'
 import { getHtmlLangForLanguage, normalizeAppLanguage, translate } from '@shared/i18n'
 import { getAddressBarShortcutLabel, getAlwaysOnTopShortcutLabel } from '@shared/platform'
 import {
@@ -73,6 +74,7 @@ const state = ref<CompanionTitlebarState>({
   topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
   bookmarks: [],
   bookmarkTopBarOrder: [],
+  bookmarkTopBarOverflowMode: DEFAULT_TOP_BAR_OVERFLOW_MODE,
   bookmarkFavicons: {},
 })
 
@@ -234,6 +236,10 @@ function applyState(next: CompanionTitlebarState | null | undefined): void {
       : Array.isArray(next.bookmarks)
         ? []
         : (state.value.bookmarkTopBarOrder ?? []),
+    bookmarkTopBarOverflowMode:
+      next.bookmarkTopBarOverflowMode !== undefined
+        ? sanitizeTopBarOverflowMode(next.bookmarkTopBarOverflowMode)
+        : (state.value.bookmarkTopBarOverflowMode ?? DEFAULT_TOP_BAR_OVERFLOW_MODE),
     bookmarkFavicons:
       next.bookmarkFavicons && typeof next.bookmarkFavicons === 'object'
         ? next.bookmarkFavicons
@@ -429,6 +435,10 @@ onMounted(() => {
           bookmarkTopBarOrder: Array.isArray(initial.bookmarkTopBarOrder)
             ? initial.bookmarkTopBarOrder
             : [],
+          bookmarkTopBarOverflowMode:
+            initial.bookmarkTopBarOverflowMode !== undefined
+              ? sanitizeTopBarOverflowMode(initial.bookmarkTopBarOverflowMode)
+              : (state.value.bookmarkTopBarOverflowMode ?? DEFAULT_TOP_BAR_OVERFLOW_MODE),
           bookmarkFavicons:
             initial.bookmarkFavicons && typeof initial.bookmarkFavicons === 'object'
               ? initial.bookmarkFavicons
@@ -944,6 +954,7 @@ onBeforeUnmount(() => {
           <TopBookmarkStrip
             :bookmarks="state.bookmarks ?? []"
             :top-bar-order="state.bookmarkTopBarOrder"
+            :overflow-mode="state.bookmarkTopBarOverflowMode"
             :favicons="state.bookmarkFavicons"
             :language="state.language"
             :has-row-below="showAddressSlot"
@@ -973,6 +984,21 @@ onBeforeUnmount(() => {
               sendActionPayload({
                 action: 'popupBookmarkMenu',
                 bookmarkMenuMode: 'context',
+                ...$event,
+              })
+            "
+            @popup-overflow="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'overflow',
+                anchorX: $event.anchorX,
+                overflowBookmarkIndices: $event.bookmarkIndices,
+              })
+            "
+            @popup-bar="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'bar',
                 ...$event,
               })
             "
@@ -1062,6 +1088,7 @@ onBeforeUnmount(() => {
           <TopBookmarkStrip
             :bookmarks="state.bookmarks ?? []"
             :top-bar-order="state.bookmarkTopBarOrder"
+            :overflow-mode="state.bookmarkTopBarOverflowMode"
             :favicons="state.bookmarkFavicons"
             :language="state.language"
             :has-row-below="false"
@@ -1091,6 +1118,21 @@ onBeforeUnmount(() => {
               sendActionPayload({
                 action: 'popupBookmarkMenu',
                 bookmarkMenuMode: 'context',
+                ...$event,
+              })
+            "
+            @popup-overflow="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'overflow',
+                anchorX: $event.anchorX,
+                overflowBookmarkIndices: $event.bookmarkIndices,
+              })
+            "
+            @popup-bar="
+              sendActionPayload({
+                action: 'popupBookmarkMenu',
+                bookmarkMenuMode: 'bar',
                 ...$event,
               })
             "

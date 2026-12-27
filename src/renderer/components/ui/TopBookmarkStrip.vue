@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Bookmark, ChevronDown, ChevronsRight } from 'lucide-vue-next'
 import {
   formatBookmarkKeymapLabel,
@@ -7,8 +7,18 @@ import {
   SPECIAL_BOOKMARK_URLS,
   type BookmarkItem,
   type TopBarBookmarkEntry,
+  type TopBarOverflowMode,
 } from '@shared/bookmarks'
+import { translate } from '@shared/i18n'
 import type { AppLanguage, QuickSiteFaviconMap } from '@shared/types'
+import { observeElementWidth } from '../../lib/observeElementWidth'
+import {
+  computeTopBookmarkOverflowLayout,
+  TOP_BOOKMARK_FOLDER_TRIGGER_EXTRA_PX,
+  TOP_BOOKMARK_GAP_PX,
+  TOP_BOOKMARK_MORE_RESERVE_PX,
+  TOP_BOOKMARK_TRAILING_MIN_WIDTH_PX,
+} from '../../lib/topBookmarkOverflow'
 import TopBookmarkIcon from './TopBookmarkIcon.vue'
 
 const DRAG_THRESHOLD_PX = 5
@@ -19,6 +29,7 @@ const props = withDefaults(
   defineProps<{
     bookmarks: readonly BookmarkItem[]
     topBarOrder?: readonly string[]
+    overflowMode?: TopBarOverflowMode
     favicons?: QuickSiteFaviconMap
     language: AppLanguage
     hasRowBelow?: boolean
@@ -29,6 +40,7 @@ const props = withDefaults(
   }>(),
   {
     topBarOrder: undefined,
+    overflowMode: 'collapse',
     favicons: undefined,
     hasRowBelow: false,
     allHiddenLabel: undefined,
@@ -41,14 +53,45 @@ const emit = defineEmits<{
   reorder: [payload: { fromIndex: number; toPosition: number }]
   'popup-folder': [payload: { anchorX?: number; parentId: number }]
   'popup-context': [payload: { anchorX?: number; bookmarkIndex: number }]
+  'popup-overflow': [payload: { anchorX?: number; bookmarkIndices: number[] }]
+  'popup-bar': [payload: { anchorX?: number }]
   'popup-all': [payload: { anchorX?: number }]
   'open-manager': []
 }>()
 
+const contentRef = ref<HTMLElement | null>(null)
 const stripRef = ref<HTMLElement | null>(null)
+
+const isCollapseMode = computed(() => props.overflowMode !== 'scroll')
 
 const topBarBookmarks = computed<TopBarBookmarkEntry[]>(() =>
   resolveTopBarBookmarks(props.bookmarks ?? [], props.topBarOrder),
+)
+
+const visibleCount = ref<number | null>(null)
+const trailingMaxWidthPx = ref<number | null>(null)
+const trailingTruncatedKey = ref<string | null>(null)
+
+const effectiveVisibleCount = computed(() => {
+  const total = topBarBookmarks.value.length
+  if (!isCollapseMode.value || visibleCount.value === null) return total
+  return Math.max(0, Math.min(total, visibleCount.value))
+})
+
+const overflowEntries = computed<TopBarBookmarkEntry[]>(() =>
+  isCollapseMode.value ? topBarBookmarks.value.slice(effectiveVisibleCount.value) : [],
+)
+
+const showMoreButton = computed(() =>
+  isCollapseMode.value ? overflowEntries.value.length > 0 : true,
+)
+
+const activeMoreTip = computed(() =>
+  isCollapseMode.value
+    ? translate(props.language, 'toolbar.bookmarkBarOverflowTip', {
+        count: overflowEntries.value.length,
+      })
+    : props.moreTip,
 )
 
 const effectiveEmptyLabel = computed(() =>
@@ -88,11 +131,124 @@ const draggedShiftPx = ref(0)
 const activeTargetPos = computed<number | null>(() => {
   const fromPos = draggingFromPos.value
   const slot = dropInsertSlot.value
-  const total = topBarBookmarks.value.length
+  const total = effectiveVisibleCount.value
   if (fromPos === null || slot === null || total <= 1) return null
   const rawTarget = slot > fromPos ? slot - 1 : slot
   return Math.max(0, Math.min(total - 1, rawTarget))
 })
+
+let isUnmounted = false
+let stopContentWidthObserver: (() => void) | null = null
+let hasObservedInitialWidth = false
+let lastObservedWidth: number | null = null
+
+function readAvailableContentWidth(): number {
+  const contentEl = contentRef.value
+  if (!contentEl) return 0
+  const contentRectWidth = contentEl.getBoundingClientRect().width
+  return contentRectWidth > 0 ? Math.floor(contentRectWidth) : Math.floor(contentEl.clientWidth)
+}
+
+function clearOverflowMeasurement(): void {
+  visibleCount.value = null
+  trailingMaxWidthPx.value = null
+  trailingTruncatedKey.value = null
+  hasObservedInitialWidth = false
+  lastObservedWidth = null
+}
+
+function measureOverflow(): void {
+  if (isUnmounted) return
+  if (!isCollapseMode.value) {
+    clearOverflowMeasurement()
+    return
+  }
+  const total = topBarBookmarks.value.length
+  if (total === 0) {
+    clearOverflowMeasurement()
+    return
+  }
+  const stripEl = stripRef.value
+  if (!contentRef.value || !stripEl) return
+
+  const availableWidth = readAvailableContentWidth()
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) {
+    clearOverflowMeasurement()
+    return
+  }
+
+  const slotEls = stripEl.querySelectorAll<HTMLElement>('[data-testid="top-bookmark-slot"]')
+  if (slotEls.length !== total) return
+
+  const itemWidths: number[] = []
+  const savedMaxWidths: Array<{ el: HTMLElement; prev: string }> = []
+  try {
+    for (let i = 0; i < slotEls.length; i += 1) {
+      const slotEl = slotEls[i]!
+      if (slotEl.style.maxWidth) {
+        savedMaxWidths.push({ el: slotEl, prev: slotEl.style.maxWidth })
+        slotEl.style.maxWidth = ''
+      }
+    }
+    for (let i = 0; i < slotEls.length; i += 1) {
+      const slotEl = slotEls[i]!
+      const rectWidth = slotEl.getBoundingClientRect().width
+      const width = rectWidth > 0 ? Math.ceil(rectWidth) : slotEl.offsetWidth
+      if (!Number.isFinite(width) || width <= 0) {
+        clearOverflowMeasurement()
+        return
+      }
+      itemWidths.push(width)
+    }
+  } finally {
+    for (let i = 0; i < savedMaxWidths.length; i += 1) {
+      const { el, prev } = savedMaxWidths[i]!
+      el.style.maxWidth = prev
+    }
+  }
+
+  const layout = computeTopBookmarkOverflowLayout(itemWidths, availableWidth, {
+    gapPx: TOP_BOOKMARK_GAP_PX,
+    overflowButtonReservePx: TOP_BOOKMARK_MORE_RESERVE_PX,
+    trailingMinWidthPx: TOP_BOOKMARK_TRAILING_MIN_WIDTH_PX,
+    folderTriggerExtraPx: TOP_BOOKMARK_FOLDER_TRIGGER_EXTRA_PX,
+    itemHasChildren: topBarBookmarks.value.map((entry) => entry.hasChildren),
+  })
+  const nextTrailingKey =
+    layout.trailingMaxWidthPx !== null && layout.visibleCount > 0
+      ? (topBarBookmarks.value[layout.visibleCount - 1]?.key ?? null)
+      : null
+  if (visibleCount.value !== layout.visibleCount) {
+    visibleCount.value = layout.visibleCount
+  }
+  if (trailingMaxWidthPx.value !== layout.trailingMaxWidthPx) {
+    trailingMaxWidthPx.value = layout.trailingMaxWidthPx
+  }
+  if (trailingTruncatedKey.value !== nextTrailingKey) {
+    trailingTruncatedKey.value = nextTrailingKey
+  }
+  hasObservedInitialWidth = true
+  lastObservedWidth = availableWidth
+}
+
+function onContainerResize(): void {
+  if (!isCollapseMode.value && pendingDrag === null) return
+  const nextWidth = readAvailableContentWidth()
+  if (hasObservedInitialWidth && lastObservedWidth === nextWidth) {
+    return
+  }
+  if (
+    hasObservedInitialWidth &&
+    lastObservedWidth !== null &&
+    nextWidth !== lastObservedWidth &&
+    pendingDrag !== null
+  ) {
+    cancelActiveDrag()
+  }
+  hasObservedInitialWidth = true
+  lastObservedWidth = nextWidth
+  measureOverflow()
+}
 
 function removeDragWindowListeners(): void {
   if (typeof window === 'undefined') return
@@ -123,13 +279,44 @@ function cancelActiveDrag(): void {
   clearDragState()
 }
 
+const layoutSignature = computed(() =>
+  topBarBookmarks.value
+    .map(
+      (entry) =>
+        `${entry.key}@${entry.originalIndex}:${entry.item.name}:${entry.hasChildren ? 1 : 0}`,
+    )
+    .join('|'),
+)
+
 watch(
-  () => topBarBookmarks.value.map((entry) => `${entry.key}@${entry.originalIndex}`).join('|'),
+  [layoutSignature, () => props.language],
   () => {
     if (pendingDrag !== null) {
       cancelActiveDrag()
     }
+    if (isCollapseMode.value) {
+      measureOverflow()
+    }
   },
+  { flush: 'post' },
+)
+
+watch(
+  isCollapseMode,
+  (collapse) => {
+    if (pendingDrag !== null) {
+      cancelActiveDrag()
+    }
+    if (collapse) {
+      if (stripRef.value) {
+        stripRef.value.scrollLeft = 0
+      }
+      measureOverflow()
+    } else {
+      clearOverflowMeasurement()
+    }
+  },
+  { flush: 'post' },
 )
 
 function onWindowKeyDown(event: KeyboardEvent): void {
@@ -142,8 +329,9 @@ function captureSlotSnapshots(): SlotSnapshot[] {
   const strip = stripRef.value
   if (!strip) return []
   const slotEls = strip.querySelectorAll<HTMLElement>('[data-testid="top-bookmark-slot"]')
+  const limit = Math.min(slotEls.length, effectiveVisibleCount.value)
   const snapshots: SlotSnapshot[] = []
-  for (let i = 0; i < slotEls.length; i += 1) {
+  for (let i = 0; i < limit; i += 1) {
     const rect = slotEls[i]!.getBoundingClientRect()
     snapshots.push({
       left: rect.left,
@@ -155,7 +343,7 @@ function captureSlotSnapshots(): SlotSnapshot[] {
 }
 
 function computeDropSlot(adjustedX: number, snapshots: readonly SlotSnapshot[]): number {
-  const total = snapshots.length || topBarBookmarks.value.length
+  const total = snapshots.length || effectiveVisibleCount.value
   if (total === 0) return 0
   for (let i = 0; i < snapshots.length; i += 1) {
     if (adjustedX < snapshots[i]!.mid) {
@@ -200,7 +388,7 @@ function onWindowPointerMove(event: PointerEvent): void {
   }
 
   event.preventDefault()
-  if (strip && strip.scrollWidth > strip.clientWidth) {
+  if (!isCollapseMode.value && strip && strip.scrollWidth > strip.clientWidth) {
     const stripRect = strip.getBoundingClientRect()
     if (event.clientX < stripRect.left + EDGE_AUTOSCROLL_PX) {
       strip.scrollLeft = Math.max(0, strip.scrollLeft - EDGE_AUTOSCROLL_STEP)
@@ -230,7 +418,7 @@ function onWindowPointerUp(event: PointerEvent): void {
   const finalSlot = wasDragging
     ? (dropInsertSlot.value ?? computeDropSlot(event.clientX + scrollDelta, pendingDrag.slots))
     : null
-  const total = topBarBookmarks.value.length
+  const total = effectiveVisibleCount.value
 
   clearDragState()
 
@@ -267,7 +455,7 @@ function onSlotPointerDown(entry: TopBarBookmarkEntry, pos: number, event: Point
   ) {
     return
   }
-  if (topBarBookmarks.value.length <= 1) return
+  if (pos >= effectiveVisibleCount.value || effectiveVisibleCount.value <= 1) return
   const target = event.target as HTMLElement | null
   if (target?.closest?.('[data-testid="top-bookmark-folder-trigger"]')) return
 
@@ -318,6 +506,28 @@ function getSlotDragStyle(pos: number): Record<string, string> | undefined {
   }
 }
 
+function isTrailingTruncated(entry: TopBarBookmarkEntry, pos: number): boolean {
+  return (
+    isCollapseMode.value &&
+    trailingMaxWidthPx.value !== null &&
+    trailingTruncatedKey.value === entry.key &&
+    pos === effectiveVisibleCount.value - 1
+  )
+}
+
+function getSlotStyle(
+  entry: TopBarBookmarkEntry,
+  pos: number,
+): Record<string, string> | undefined {
+  const dragStyle = getSlotDragStyle(pos)
+  const truncated = isTrailingTruncated(entry, pos) && trailingMaxWidthPx.value !== null
+  if (!dragStyle && !truncated) return undefined
+  return {
+    ...(truncated ? { maxWidth: `${trailingMaxWidthPx.value}px` } : {}),
+    ...(dragStyle ?? {}),
+  }
+}
+
 function showInsertBefore(pos: number): boolean {
   if (draggingFromPos.value === null || dropInsertSlot.value === null) return false
   if (dropInsertSlot.value !== pos) return false
@@ -325,7 +535,7 @@ function showInsertBefore(pos: number): boolean {
 }
 
 function showInsertAfterLast(pos: number): boolean {
-  const total = topBarBookmarks.value.length
+  const total = effectiveVisibleCount.value
   if (pos !== total - 1 || draggingFromPos.value === null || dropInsertSlot.value === null) {
     return false
   }
@@ -395,18 +605,38 @@ function onBookmarkContextMenu(entry: TopBarBookmarkEntry, event: MouseEvent): v
 }
 
 function onStripContextMenu(event: MouseEvent): void {
-  emit('popup-all', {
-    anchorX: Math.round(event.clientX),
-  })
+  const anchorX = Math.round(event.clientX)
+  if (isCollapseMode.value) {
+    emit('popup-bar', { anchorX })
+  } else {
+    emit('popup-all', { anchorX })
+  }
 }
 
-function openAllBookmarksMenu(event: MouseEvent): void {
-  emit('popup-all', {
-    anchorX: getAnchorX(event),
-  })
+function onMoreButtonClick(event: MouseEvent): void {
+  const anchorX = getAnchorX(event)
+  if (isCollapseMode.value) {
+    if (overflowEntries.value.length === 0) return
+    emit('popup-overflow', {
+      anchorX,
+      bookmarkIndices: overflowEntries.value.map((entry) => entry.originalIndex),
+    })
+    return
+  }
+  emit('popup-all', { anchorX })
+}
+
+function onMoreButtonContextMenu(event: MouseEvent): void {
+  const anchorX = Math.round(event.clientX)
+  if (isCollapseMode.value) {
+    emit('popup-bar', { anchorX })
+  } else {
+    emit('popup-all', { anchorX })
+  }
 }
 
 function onStripWheel(event: WheelEvent): void {
+  if (isCollapseMode.value) return
   const el = stripRef.value
   if (!el) return
   if (Math.abs(event.deltaY) > Math.abs(event.deltaX) && event.deltaY !== 0) {
@@ -415,7 +645,30 @@ function onStripWheel(event: WheelEvent): void {
   }
 }
 
+onMounted(() => {
+  if (contentRef.value) {
+    stopContentWidthObserver = observeElementWidth(contentRef.value, onContainerResize)
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', onContainerResize)
+  }
+  void nextTick(() => measureOverflow())
+  if (typeof document !== 'undefined') {
+    void document.fonts?.ready?.then(() => {
+      if (!isUnmounted && isCollapseMode.value) {
+        measureOverflow()
+      }
+    })
+  }
+})
+
 onBeforeUnmount(() => {
+  isUnmounted = true
+  stopContentWidthObserver?.()
+  stopContentWidthObserver = null
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', onContainerResize)
+  }
   clearDragState()
   if (suppressClickResetTimer !== null) {
     window.clearTimeout(suppressClickResetTimer)
@@ -427,8 +680,9 @@ onBeforeUnmount(() => {
 <template>
   <nav
     data-testid="top-bookmark-bar"
+    :data-overflow-mode="isCollapseMode ? 'collapse' : 'scroll'"
     aria-label="Top Bookmarks"
-    class="relative h-8 w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center gap-1 px-2 overflow-hidden select-none"
+    class="relative h-8 w-full shrink-0 top-chrome-bar titlebar-no-drag flex items-center px-2 overflow-hidden select-none"
     :class="[
       hasRowBelow ? '!border-b-0' : '',
       draggingFromPos !== null ? 'cursor-grabbing' : '',
@@ -436,92 +690,111 @@ onBeforeUnmount(() => {
     @contextmenu.self.prevent="onStripContextMenu"
   >
     <div
-      ref="stripRef"
-      class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-x-auto no-scrollbar"
-      @wheel="onStripWheel"
+      ref="contentRef"
+      data-testid="top-bookmark-strip-content"
+      class="flex-1 min-w-0 h-full flex items-center gap-1 overflow-hidden"
       @contextmenu.self.prevent="onStripContextMenu"
     >
-      <template v-if="topBarBookmarks.length > 0">
-        <div
-          v-for="(entry, pos) in topBarBookmarks"
-          :key="entry.key"
-          data-testid="top-bookmark-slot"
-          class="relative inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
-          :class="[
-            draggingFromPos === null ? 'transition-colors duration-150' : '',
-            draggingFromPos === pos
-              ? 'z-20 bg-white/95 dark:bg-slate-800/95 shadow-md ring-1 ring-sky-500/45'
-              : '',
-          ]"
-          :style="getSlotDragStyle(pos)"
-          @pointerdown="onSlotPointerDown(entry, pos, $event)"
-        >
-          <span
-            v-if="showInsertBefore(pos)"
-            data-testid="top-bookmark-drop-indicator"
-            class="absolute -left-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
-          />
-          <button
-            type="button"
-            data-testid="top-bookmark-item"
-            :data-bookmark-index="entry.originalIndex"
-            class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
-            :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
-            :title="formatTooltip(entry)"
-            @click="onBookmarkClick(entry, $event)"
-            @mousedown.middle.prevent
-            @auxclick.middle.prevent="onBookmarkMiddleClick(entry)"
-            @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
+      <div
+        ref="stripRef"
+        data-testid="top-bookmark-strip"
+        class="flex-1 min-w-0 h-full flex items-center gap-1"
+        :class="isCollapseMode ? 'overflow-hidden' : 'overflow-x-auto no-scrollbar'"
+        @wheel="onStripWheel"
+        @contextmenu.self.prevent="onStripContextMenu"
+      >
+        <template v-if="topBarBookmarks.length > 0">
+          <div
+            v-for="(entry, pos) in topBarBookmarks"
+            :key="entry.key"
+            data-testid="top-bookmark-slot"
+            :data-overflow-hidden="pos >= effectiveVisibleCount ? 'true' : undefined"
+            :data-trailing-truncated="isTrailingTruncated(entry, pos) ? 'true' : undefined"
+            :aria-hidden="pos >= effectiveVisibleCount ? 'true' : undefined"
+            class="relative inline-flex items-center shrink-0 rounded-md hover:bg-black/[0.06] dark:hover:bg-white/[0.10]"
+            :class="[
+              draggingFromPos === null ? 'transition-colors duration-150' : '',
+              draggingFromPos === pos
+                ? 'z-20 bg-white/95 dark:bg-slate-800/95 shadow-md ring-1 ring-sky-500/45'
+                : '',
+              pos >= effectiveVisibleCount ? 'invisible pointer-events-none' : '',
+            ]"
+            :style="getSlotStyle(entry, pos)"
+            @pointerdown="onSlotPointerDown(entry, pos, $event)"
           >
-            <TopBookmarkIcon
-              :url="entry.item.url"
-              :has-children="entry.hasChildren"
-              :favicons="favicons"
-              size="md"
+            <span
+              v-if="showInsertBefore(pos)"
+              data-testid="top-bookmark-drop-indicator"
+              class="absolute -left-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
             />
-            <span class="max-w-[104px] truncate">{{ entry.item.name || 'NoName' }}</span>
-          </button>
-          <button
-            v-if="entry.hasChildren"
-            type="button"
-            data-testid="top-bookmark-folder-trigger"
-            class="h-6 w-4 -ml-1 mr-0.5 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
-            :title="entry.item.name || 'NoName'"
-            :aria-label="entry.item.name || 'NoName'"
-            @click.stop="onBookmarkFolderClick(entry, $event)"
-            @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
-          >
-            <ChevronDown class="w-3 h-3 shrink-0" :stroke-width="1.8" />
-          </button>
-          <span
-            v-if="showInsertAfterLast(pos)"
-            data-testid="top-bookmark-drop-indicator"
-            class="absolute -right-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
-          />
-        </div>
-      </template>
+            <button
+              type="button"
+              data-testid="top-bookmark-item"
+              :data-bookmark-index="entry.originalIndex"
+              :tabindex="pos >= effectiveVisibleCount ? -1 : undefined"
+              class="h-6 px-2 min-w-0 max-w-full rounded-md flex items-center gap-1.5 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+              :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
+              :title="formatTooltip(entry)"
+              @click="onBookmarkClick(entry, $event)"
+              @mousedown.middle.prevent
+              @auxclick.middle.prevent="onBookmarkMiddleClick(entry)"
+              @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
+            >
+              <TopBookmarkIcon
+                :url="entry.item.url"
+                :has-children="entry.hasChildren"
+                :favicons="favicons"
+                size="md"
+              />
+              <span class="min-w-0 max-w-[104px] truncate">{{ entry.item.name || 'NoName' }}</span>
+            </button>
+            <button
+              v-if="entry.hasChildren"
+              type="button"
+              data-testid="top-bookmark-folder-trigger"
+              :tabindex="pos >= effectiveVisibleCount ? -1 : undefined"
+              class="h-6 w-4 -ml-1 mr-0.5 shrink-0 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
+              :title="entry.item.name || 'NoName'"
+              :aria-label="entry.item.name || 'NoName'"
+              @click.stop="onBookmarkFolderClick(entry, $event)"
+              @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
+            >
+              <ChevronDown class="w-3 h-3 shrink-0" :stroke-width="1.8" />
+            </button>
+            <span
+              v-if="showInsertAfterLast(pos)"
+              data-testid="top-bookmark-drop-indicator"
+              class="absolute top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+              :class="isTrailingTruncated(entry, pos) ? 'right-0' : '-right-[3px]'"
+            />
+          </div>
+        </template>
+
+        <button
+          v-else
+          type="button"
+          data-testid="top-bookmark-manage-empty"
+          class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
+          @click="emit('open-manager')"
+        >
+          <Bookmark class="w-3 h-3 shrink-0" :stroke-width="1.75" />
+          <span>{{ effectiveEmptyLabel }} · {{ manageLabel }}</span>
+        </button>
+      </div>
 
       <button
-        v-else
+        v-if="showMoreButton"
         type="button"
-        data-testid="top-bookmark-manage-empty"
-        class="h-6 px-2 rounded-md flex items-center gap-1.5 text-[12px] text-label-tertiary hover:text-label-primary hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors cursor-pointer"
-        @click="emit('open-manager')"
+        data-testid="top-bookmark-more"
+        :data-overflow-count="isCollapseMode ? overflowEntries.length : undefined"
+        class="w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] active:bg-black/[0.11] dark:active:bg-white/[0.15] transition-colors cursor-pointer"
+        :title="activeMoreTip"
+        :aria-label="activeMoreTip"
+        @click="onMoreButtonClick"
+        @contextmenu.prevent="onMoreButtonContextMenu"
       >
-        <Bookmark class="w-3 h-3 shrink-0" :stroke-width="1.75" />
-        <span>{{ effectiveEmptyLabel }} · {{ manageLabel }}</span>
+        <ChevronsRight class="w-3.5 h-3.5" :stroke-width="1.75" />
       </button>
     </div>
-
-    <button
-      type="button"
-      data-testid="top-bookmark-more"
-      class="w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] active:bg-black/[0.11] dark:active:bg-white/[0.15] transition-colors cursor-pointer"
-      :title="moreTip"
-      :aria-label="moreTip"
-      @click="openAllBookmarksMenu"
-    >
-      <ChevronsRight class="w-3.5 h-3.5" :stroke-width="1.75" />
-    </button>
   </nav>
 </template>

@@ -418,8 +418,9 @@ function buildPanelTabItems(t: TranslateFn, isMac: boolean): QuickSearchItem[] {
       badge: badgeTab,
       keywords: [
         'bookmarks', 'top bar', 'quick sites', 'guide', 'wiki', 'nga', 'gamewith', 'kamigame', 'huiji', 'external',
-        '顶部书签栏', '常用网址', '攻略站', '灰机', '外部网址',
-        '上部ブックマークバー', 'よく使うサイト', '攻略サイト',
+        'overflow', 'collapse', 'scroll',
+        '顶部书签栏', '常用网址', '攻略站', '灰机', '外部网址', '溢出', '折叠', '滚轮', '横向滚动',
+        '上部ブックマークバー', 'よく使うサイト', '攻略サイト', 'あふれ', '折りたたみ', '横スクロール',
       ],
       actionId: 'open-top-bar-bookmarks',
     },

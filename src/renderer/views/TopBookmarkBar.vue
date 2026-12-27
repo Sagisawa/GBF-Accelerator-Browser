@@ -5,7 +5,7 @@ import {
   lookupQuickSiteFavicon,
   resolveQuickSiteFaviconKey,
 } from '@shared/addressBar'
-import { resolveTopBarBookmarks } from '@shared/bookmarks'
+import { resolveTopBarBookmarks, resolveTopBarOverflowMode } from '@shared/bookmarks'
 import { sanitizeTopChromeOrder } from '@shared/types'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -71,6 +71,7 @@ watch(
   <TopBookmarkStrip
     :bookmarks="store.bookmarkState.list ?? []"
     :top-bar-order="store.bookmarkState.config?.topBarOrder"
+    :overflow-mode="resolveTopBarOverflowMode(store.bookmarkState.config)"
     :favicons="store.quickSiteFavicons"
     :language="store.appSettings.language"
     :has-row-below="hasRowBelow"
@@ -83,6 +84,14 @@ watch(
     @reorder="store.reorderTopBarBookmark($event.fromIndex, $event.toPosition)"
     @popup-folder="store.popupTopBookmarkMenu({ mode: 'folder', ...$event })"
     @popup-context="store.popupTopBookmarkMenu({ mode: 'context', ...$event })"
+    @popup-overflow="
+      store.popupTopBookmarkMenu({
+        mode: 'overflow',
+        anchorX: $event.anchorX,
+        overflowBookmarkIndices: $event.bookmarkIndices,
+      })
+    "
+    @popup-bar="store.popupTopBookmarkMenu({ mode: 'bar', ...$event })"
     @popup-all="store.popupTopBookmarkMenu({ mode: 'all', ...$event })"
     @open-manager="openBookmarkManager"
   />

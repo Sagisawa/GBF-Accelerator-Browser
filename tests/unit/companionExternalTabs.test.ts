@@ -317,6 +317,7 @@ vi.mock('../../src/main/gestureOverlay', () => ({
 
 import { Menu, type MenuItemConstructorOptions } from 'electron'
 import { CompanionWindowManager } from '../../src/main/companionWindow'
+import { DEFAULT_BOOKMARK_CONFIG } from '../../src/shared/bookmarks'
 import { translate } from '../../src/shared/i18n'
 import {
   COMPANION_EXTERNAL_CHROME_HEIGHT,
@@ -664,6 +665,82 @@ describe('CompanionWindowManager external multi-tab', () => {
       onOpenBookmarkManager.mockClear()
       manageItem!.click?.({} as never, undefined, {} as never)
       expect(onOpenBookmarkManager).toHaveBeenCalledWith('top-bar')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('forwards overflowBookmarkIndices and bar mode for companion top bookmark bar menus and syncs bookmarkTopBarOverflowMode', () => {
+    const dir = makeTempDir('ext-tabs-bm-overflow-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const activateBookmarkByIndex = vi.fn()
+    const bookmarkManager = {
+      registerRuntime: vi.fn(),
+      unregisterRuntime: vi.fn(),
+      syncOverlay: vi.fn(),
+      setHoveredIndex: vi.fn(),
+      setGameInputFocused: vi.fn(),
+      hasNonReloadBookmarkForKey: vi.fn(() => false),
+      getState: vi.fn(() => ({
+        list: [
+          { id: 'bm-1', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+          { id: 'bm-2', name: '编队', url: '#party', background: '#5fc829', index: 2, parent: 0, keymap: '' },
+          { id: 'bm-3', name: '水滴', url: '#shop/exchange/trajectory', background: '#8dc3dd', index: 3, parent: 0, keymap: '' },
+        ],
+        config: { ...DEFAULT_BOOKMARK_CONFIG, topBarOverflowMode: 'scroll' as const },
+      })),
+      getExternalQuickSites: vi.fn(() => []),
+      activateBookmarkByIndex,
+    }
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      bookmarkManager: bookmarkManager as never,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+      getDefaultTopChromeTier: () => 2,
+    })
+
+    try {
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })
+      const win = createdCompanionWindows[0].win
+      const titlebarWc = win.webContents as unknown as Electron.WebContents
+
+      const titlebarState = mgr.getTitlebarStateBySender(titlebarWc)
+      expect(titlebarState?.bookmarkTopBarOverflowMode).toBe('scroll')
+
+      const buildMock = vi.mocked(Menu.buildFromTemplate)
+      buildMock.mockClear()
+      mgr.handleTitlebarAction(titlebarWc, {
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'overflow',
+        overflowBookmarkIndices: [2],
+        anchorX: 120,
+      })
+      expect(buildMock).toHaveBeenCalledTimes(1)
+      const overflowTemplate = buildMock.mock.calls[0]![0] as MenuItemConstructorOptions[]
+      expect(overflowTemplate[0]?.label).toBe('水滴')
+      expect(overflowTemplate.some((item) => item.label === '首页')).toBe(false)
+      expect(overflowTemplate.some((item) => item.label === '编队')).toBe(false)
+      overflowTemplate[0]!.click?.({} as never, undefined, {} as never)
+      expect(activateBookmarkByIndex).toHaveBeenCalledWith(2, expect.any(String))
+
+      buildMock.mockClear()
+      mgr.handleTitlebarAction(titlebarWc, {
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'bar',
+        anchorX: 40,
+      })
+      const barTemplate = buildMock.mock.calls[0]![0] as MenuItemConstructorOptions[]
+      expect(barTemplate.some((item) => item.label === '首页')).toBe(false)
+      expect(barTemplate.some((item) => item.label === '水滴')).toBe(false)
+      expect(
+        barTemplate.some((item) => item.label === translate('zh', 'menus.toolbar.manageBookmarks')),
+      ).toBe(true)
     } finally {
       mgr.closeAll()
       dockManager.dispose()

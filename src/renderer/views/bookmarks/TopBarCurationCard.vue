@@ -32,9 +32,11 @@ import {
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
   resolveTopBarBookmarks,
+  resolveTopBarOverflowMode,
   setBookmarkTopBarVisibleInState,
   type BookmarkItem,
   type BookmarkState,
+  type TopBarOverflowMode,
 } from '@shared/bookmarks'
 import {
   buildDefaultQuickSiteTitle,
@@ -52,6 +54,7 @@ import TopBookmarkIcon from '../../components/ui/TopBookmarkIcon.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
+import UiSegmentedControl from '../../components/ui/UiSegmentedControl.vue'
 
 const props = defineProps<{
   confirmDeleteIndex: number | null
@@ -80,6 +83,22 @@ const bookmarks = computed(() => state.value.list)
 const topBarEntries = computed(() =>
   resolveTopBarBookmarks(bookmarks.value, config.value.topBarOrder),
 )
+
+const topBarOverflowMode = computed<TopBarOverflowMode>(() =>
+  resolveTopBarOverflowMode(config.value),
+)
+
+const topBarOverflowModeOptions = computed<
+  ReadonlyArray<{ value: TopBarOverflowMode; label: string }>
+>(() => [
+  { value: 'collapse', label: t('bookmarks.topBarOverflowModeCollapse') },
+  { value: 'scroll', label: t('bookmarks.topBarOverflowModeScroll') },
+])
+
+async function updateTopBarOverflowMode(mode: TopBarOverflowMode): Promise<void> {
+  if (mode === topBarOverflowMode.value) return
+  await store.updateBookmarkConfig({ topBarOverflowMode: mode })
+}
 
 const hasVisibleActionBookmarks = computed(() =>
   topBarEntries.value.some((entry) => isBookmarkActionUrl(entry.item.url)),
@@ -690,6 +709,28 @@ onBeforeUnmount(() => {
         <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('bookmarks.topBarCardDesc') }}
         </p>
+
+        <div
+          data-testid="top-bar-overflow-mode-row"
+          class="rounded-xl inset-panel px-2.5 py-2 flex flex-col gap-1.5 text-fs-12"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <span class="font-medium text-label-secondary shrink-0">
+              {{ t('bookmarks.topBarOverflowModeLabel') }}
+            </span>
+            <UiSegmentedControl
+              class="max-w-full ml-auto"
+              size="xs"
+              data-testid="top-bar-overflow-mode-control"
+              :model-value="topBarOverflowMode"
+              :options="topBarOverflowModeOptions"
+              @update:model-value="updateTopBarOverflowMode($event as TopBarOverflowMode)"
+            />
+          </div>
+          <p class="text-fs-11 text-label-tertiary leading-snug">
+            {{ t('bookmarks.topBarOverflowModeHint') }}
+          </p>
+        </div>
 
         <div class="flex flex-wrap items-center gap-1.5">
           <UiButton

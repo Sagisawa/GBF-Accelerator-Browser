@@ -4,6 +4,7 @@ import type {
   BookmarkItem,
   BookmarkState,
   MouseButtonInput,
+  TopBookmarkMenuMode,
 } from './bookmarks'
 import type {
   CustomExtensionActionResult,
@@ -110,10 +111,11 @@ export interface TabOverflowOpenPayload {
 }
 
 export interface BookmarkPopupMenuPayload {
-  mode?: 'all' | 'folder' | 'context'
+  mode?: TopBookmarkMenuMode
   anchorX?: number
   bookmarkIndex?: number
   parentId?: number
+  overflowBookmarkIndices?: number[]
 }
 
 /**

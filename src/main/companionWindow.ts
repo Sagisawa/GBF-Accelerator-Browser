@@ -59,7 +59,12 @@ import {
   isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
-import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
+import {
+  extractBookmarkUrlFromPageUrl,
+  isBookmarkShownInTopBar,
+  resolveTopBarOverflowMode,
+  type TopBookmarkMenuMode,
+} from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BeforeMouseGestureTracker } from './beforeMouseGestureTracker'
@@ -2843,6 +2848,7 @@ export class CompanionWindowManager {
                   return {
                     bookmarks: list,
                     bookmarkTopBarOrder: bmState?.config?.topBarOrder ?? [],
+                    bookmarkTopBarOverflowMode: resolveTopBarOverflowMode(bmState?.config),
                     bookmarkFavicons,
                   }
                 })()
@@ -3039,10 +3045,11 @@ export class CompanionWindowManager {
   private popupEntryBookmarkMenu(
     entry: CompanionWindowEntry,
     payload: {
-      mode: 'all' | 'folder' | 'context'
+      mode: TopBookmarkMenuMode
       anchorX?: number
       bookmarkIndex?: number
       parentId?: number
+      overflowBookmarkIndices?: number[]
     },
   ): void {
     if (entry.win.isDestroyed() || entry.windowKind === 'external') return
@@ -3065,6 +3072,7 @@ export class CompanionWindowManager {
       topBarOrder: bmState?.config?.topBarOrder,
       bookmarkIndex: payload.bookmarkIndex,
       parentId: payload.parentId,
+      overflowBookmarkIndices: payload.overflowBookmarkIndices,
       currentTier: entry.resolvedTopChromeTier,
       currentOrder: this.getEntryTopChromeOrder(entry),
       language: this.getLanguage(),

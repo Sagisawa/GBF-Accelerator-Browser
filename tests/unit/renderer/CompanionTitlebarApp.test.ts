@@ -915,4 +915,117 @@ describe('CompanionTitlebarApp.vue', () => {
       document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
     }
   })
+
+  it('syncs bookmarkTopBarOverflowMode and dispatches overflow/bar/all bookmark menu actions in companion titlebar', async () => {
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+    const sendAction = vi.fn()
+    const baseState: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'light',
+      language: 'zh',
+      title: '伴随窗 · 主账号',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#mypage',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+      topChromeTier: 2,
+      topChromeOrder: 'address-first',
+      bookmarks: [
+        { id: 'bm-1', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-2', name: '编队', url: '#party', background: '#5fc829', index: 2, parent: 0, keymap: '' },
+        { id: 'bm-3', name: '水滴', url: '#shop/exchange/trajectory', background: '#8dc3dd', index: 3, parent: 0, keymap: '' },
+      ],
+      bookmarkTopBarOrder: [],
+      bookmarkTopBarOverflowMode: 'collapse',
+    }
+
+    const previousApi = window.companionTitlebar
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(async () => baseState),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return vi.fn()
+        }),
+        onMaxButtonState: vi.fn(() => vi.fn()),
+        onFocusAddressBar: vi.fn(() => vi.fn()),
+        sendAction,
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+
+      // Default collapse mode: empty-area right-click dispatches 'bar' mode
+      await wrapper.get('[data-testid="top-bookmark-strip"]').trigger('contextmenu', { clientX: 60 })
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'bar',
+        anchorX: 60,
+      })
+
+      // Narrow container triggers >> overflow button with exact overflowBookmarkIndices
+      const contentEl = wrapper.get('[data-testid="top-bookmark-strip-content"]').element as HTMLElement
+      const slotEls = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+      vi.spyOn(contentEl, 'getBoundingClientRect').mockReturnValue(
+        { left: 0, right: 160, width: 160, top: 0, bottom: 32, height: 32 } as DOMRect,
+      )
+      slotEls.forEach((slot, idx) => {
+        const left = idx * 64
+        vi.spyOn(slot.element, 'getBoundingClientRect').mockReturnValue(
+          { left, right: left + 60, width: 60, top: 0, bottom: 32, height: 32 } as DOMRect,
+        )
+      })
+      window.dispatchEvent(new Event('resize'))
+      await wrapper.vm.$nextTick()
+
+      sendAction.mockClear()
+      const overflowBtn = wrapper.get('[data-testid="top-bookmark-more"]')
+      expect(overflowBtn.attributes('data-overflow-count')).toBe('1')
+      await overflowBtn.trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'overflow',
+        anchorX: expect.any(Number),
+        overflowBookmarkIndices: [2],
+      })
+
+      // Live push switching to legacy 'scroll' mode updates strip and restores 'all' menu
+      onStateListener!({
+        ...baseState,
+        bookmarkTopBarOverflowMode: 'scroll',
+      })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="top-bookmark-bar"]').attributes('data-overflow-mode')).toBe(
+        'scroll',
+      )
+      sendAction.mockClear()
+      await wrapper.get('[data-testid="top-bookmark-more"]').trigger('click')
+      expect(sendAction).toHaveBeenCalledWith({
+        action: 'popupBookmarkMenu',
+        bookmarkMenuMode: 'all',
+        anchorX: expect.any(Number),
+      })
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
 })

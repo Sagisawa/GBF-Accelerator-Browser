@@ -1,6 +1,11 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
-import { extractBookmarkUrlFromPageUrl, isBookmarkShownInTopBar } from '@shared/bookmarks'
+import {
+  extractBookmarkUrlFromPageUrl,
+  isBookmarkShownInTopBar,
+  sanitizeOverflowBookmarkIndices,
+  sanitizeTopBookmarkMenuMode,
+} from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
 import { formatFloatingBallUrlLabel } from '@shared/floatingBall'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
@@ -1008,7 +1013,11 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU, (event, payload) => {
       const runtime = requireShellRuntime(event.sender)
       const targetWin = ctx.resolveSenderWindow(event.sender, runtime) ?? runtime.getMainWindow()
-      const mode = payload?.mode === 'folder' || payload?.mode === 'context' ? payload.mode : 'all'
+      const mode = sanitizeTopBookmarkMenuMode(payload?.mode)
+      const overflowBookmarkIndices =
+        mode === 'overflow'
+          ? sanitizeOverflowBookmarkIndices(payload?.overflowBookmarkIndices)
+          : undefined
       const anchorX =
         typeof payload?.anchorX === 'number' && Number.isFinite(payload.anchorX)
           ? payload.anchorX
@@ -1036,6 +1045,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         topBarOrder: bmState?.config?.topBarOrder,
         bookmarkIndex: payload?.bookmarkIndex,
         parentId: payload?.parentId,
+        overflowBookmarkIndices,
         currentTier: settings?.topChromeTier ?? 0,
         currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
         language: settings?.language ?? 'zh',

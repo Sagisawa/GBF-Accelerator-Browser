@@ -1213,4 +1213,49 @@ describe('BookmarksTab.vue', () => {
       HTMLElement.prototype.scrollIntoView = origScrollIntoView
     }
   })
+
+  it('switches top bookmark bar overflow mode between collapse and legacy scroll in TopBarCurationCard', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [{ name: '主页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' }],
+    }
+
+    const updateConfigSpy = vi
+      .spyOn(store, 'updateBookmarkConfig')
+      .mockImplementation(async (patch) => {
+        store.bookmarkState = {
+          ...store.bookmarkState,
+          config: { ...store.bookmarkState.config, ...patch },
+        }
+        return store.bookmarkState
+      })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    await wrapper.get('[data-testid="top-bar-curation-toggle"]').trigger('click')
+    const modeRow = wrapper.get('[data-testid="top-bar-overflow-mode-row"]')
+    const buttons = modeRow.findAll('button')
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0]!.classes()).toContain('text-sys-blue')
+    expect(buttons[1]!.classes()).not.toContain('text-sys-blue')
+
+    // Clicking already-selected option is a no-op
+    await buttons[0]!.trigger('click')
+    expect(updateConfigSpy).not.toHaveBeenCalled()
+
+    await buttons[1]!.trigger('click')
+    expect(updateConfigSpy).toHaveBeenCalledWith({ topBarOverflowMode: 'scroll' })
+    expect(buttons[1]!.classes()).toContain('text-sys-blue')
+
+    await buttons[0]!.trigger('click')
+    expect(updateConfigSpy).toHaveBeenCalledWith({ topBarOverflowMode: 'collapse' })
+    expect(buttons[0]!.classes()).toContain('text-sys-blue')
+
+    wrapper.unmount()
+  })
 })

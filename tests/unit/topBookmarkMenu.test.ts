@@ -210,6 +210,102 @@ describe('topBookmarkMenu', () => {
     expect(onActivateBookmark).toHaveBeenCalledWith(5)
   })
 
+  it('builds overflow menu containing only overflowed top-bar items in custom order and ignores invalid or hidden indices', () => {
+    const onActivateBookmark = vi.fn()
+    const fakeWikiIcon = { isEmpty: () => false } as unknown as NativeImage
+    const listWithExternal: BookmarkItem[] = [
+      ...sampleList,
+      {
+        id: 'bm-wiki',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 21,
+        parent: 0,
+        keymap: '',
+        showInOverlay: false,
+      },
+    ]
+
+    // Custom order: ['bm-home'(0), 'bm-reload'(4), 'bm-folder'(1), 'bm-wiki'(5)]
+    // Suppose first 2 fit and only folder(1) + wiki(5) overflow; also pass hidden index(3), invalid(99), duplicate(1)
+    const template = buildTopBookmarkPopupMenuTemplate({
+      mode: 'overflow',
+      list: listWithExternal,
+      topBarOrder: ['bm-home', 'bm-reload', 'bm-folder', 'bm-wiki'],
+      overflowBookmarkIndices: [5, 1, 3, 99, -2, 1],
+      currentTier: 2,
+      currentOrder: 'address-first',
+      canAddCurrentPage: true,
+      getSiteIcon: (url) => (url === 'https://gbf.wiki/' ? fakeWikiIcon : undefined),
+      t,
+      onActivateBookmark,
+      onAddCurrentPageToTopBar: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    // Strictly follows topBarOrder ('分组' before 'GBF Wiki'), excludes visible items ('首页', '刷新') and hidden ('隐藏项')
+    expect(template[0]?.label).toBe('分组')
+    expect(Array.isArray(template[0]?.submenu)).toBe(true)
+    expect(template[1]?.label).toBe('GBF Wiki')
+    expect(template[1]?.icon).toBe(fakeWikiIcon)
+    expect(template[2]?.type).toBe('separator')
+    expect(template[3]?.label).toBe(t('menus.toolbar.addCurrentPageToTopBar'))
+    expect(template[4]?.label).toBe(t('menus.toolbar.manageBookmarks'))
+    expect(template.some((i) => i.label?.includes('首页'))).toBe(false)
+    expect(template.some((i) => i.label === '刷新')).toBe(false)
+    expect(template.some((i) => i.label === '隐藏项')).toBe(false)
+
+    template[1]!.click?.({} as never, undefined, {} as never)
+    expect(onActivateBookmark).toHaveBeenCalledWith(5)
+
+    // Empty / invalid overflow indices omit leading separator cleanly
+    const emptyOverflow = buildTopBookmarkPopupMenuTemplate({
+      mode: 'overflow',
+      list: sampleList,
+      overflowBookmarkIndices: [3, 99],
+      currentTier: 2,
+      currentOrder: 'address-first',
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    expect(emptyOverflow[0]?.type).not.toBe('separator')
+    expect(emptyOverflow[0]?.label).toBe(t('menus.toolbar.manageBookmarks'))
+  })
+
+  it('builds bar-level management menu without duplicating visible bookmarks', () => {
+    const onAddCurrentPageToTopBar = vi.fn()
+    const onOpenBookmarkManager = vi.fn()
+    const template = buildTopBookmarkPopupMenuTemplate({
+      mode: 'bar',
+      list: sampleList,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      canAddCurrentPage: true,
+      t,
+      onActivateBookmark: vi.fn(),
+      onAddCurrentPageToTopBar,
+      onOpenBookmarkManager,
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    expect(template.map((item) => item.label)).toEqual([
+      t('menus.toolbar.addCurrentPageToTopBar'),
+      t('menus.toolbar.manageBookmarks'),
+      t('menus.toolbar.topChromeTierMenu'),
+    ])
+    template[0]!.click?.({} as never, undefined, {} as never)
+    template[1]!.click?.({} as never, undefined, {} as never)
+    expect(onAddCurrentPageToTopBar).toHaveBeenCalledTimes(1)
+    expect(onOpenBookmarkManager).toHaveBeenCalledTimes(1)
+  })
+
   it('attaches cached external site icons to folder children inside context menus', () => {
     const fakeWikiIcon = { isEmpty: () => false } as unknown as NativeImage
     const listWithExternalChild: BookmarkItem[] = [

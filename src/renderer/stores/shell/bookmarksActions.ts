@@ -1,4 +1,5 @@
 import type { Ref } from 'vue'
+import type { BookmarkPopupMenuPayload } from '@shared/ipcContract'
 import type { ActiveRightTab } from '@shared/types'
 import {
   buildBookmarkConfigPatch,
@@ -44,12 +45,7 @@ export function createBookmarksActions(ctx: BookmarksActionsContext) {
     return next
   }
 
-  async function popupTopBookmarkMenu(payload?: {
-    mode?: 'all' | 'folder' | 'context'
-    anchorX?: number
-    bookmarkIndex?: number
-    parentId?: number
-  }): Promise<void> {
+  async function popupTopBookmarkMenu(payload?: BookmarkPopupMenuPayload): Promise<void> {
     await window.gbfShell?.popupTopBookmarkMenu?.(payload)
   }
 

@@ -12,6 +12,10 @@ export type BookmarkMixed = 'yes' | 'no'
 export type BookmarkSize = 1 | 2 | 3 | 4
 
 export type TopBarMoveDirection = 'left' | 'right' | 'start' | 'end'
+export type TopBarOverflowMode = 'collapse' | 'scroll'
+export type TopBookmarkMenuMode = 'all' | 'overflow' | 'bar' | 'folder' | 'context'
+
+export const DEFAULT_TOP_BAR_OVERFLOW_MODE: TopBarOverflowMode = 'collapse'
 
 export interface BookmarkItem {
   /** Stable identifier used for independent top-bar ordering; optional for legacy JSON compatibility. */
@@ -58,6 +62,13 @@ export interface BookmarkConfig {
    * Omitted when empty or matching the default order.
    */
   topBarOrder?: string[]
+  /**
+   * How the top bookmark bar handles items that exceed the available horizontal width:
+   * - `'collapse'` (default): Chrome-style whole-item folding into the `>>` overflow menu.
+   * - `'scroll'`: legacy horizontal wheel scrolling with an always-visible all-bookmarks `>>` menu.
+   * Omitted when equal to the default `'collapse'`.
+   */
+  topBarOverflowMode?: TopBarOverflowMode
   /**
    * Whether to show semantic icons on floating overlay bookmarks (default: false when omitted).
    */
@@ -452,6 +463,43 @@ export function isBookmarkOverlayIconsEnabled(
   config?: Pick<BookmarkConfig, 'showIcons'> | null,
 ): boolean {
   return config?.showIcons === true
+}
+
+export function sanitizeTopBarOverflowMode(raw: unknown): TopBarOverflowMode {
+  return raw === 'scroll' ? 'scroll' : DEFAULT_TOP_BAR_OVERFLOW_MODE
+}
+
+export function resolveTopBarOverflowMode(
+  config?: Pick<BookmarkConfig, 'topBarOverflowMode'> | null,
+): TopBarOverflowMode {
+  return sanitizeTopBarOverflowMode(config?.topBarOverflowMode)
+}
+
+export function sanitizeTopBookmarkMenuMode(raw: unknown): TopBookmarkMenuMode {
+  if (
+    raw === 'overflow' ||
+    raw === 'bar' ||
+    raw === 'folder' ||
+    raw === 'context' ||
+    raw === 'all'
+  ) {
+    return raw
+  }
+  return 'all'
+}
+
+export function sanitizeOverflowBookmarkIndices(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<number>()
+  const out: number[] = []
+  for (const item of raw) {
+    if (typeof item !== 'number' || !Number.isInteger(item) || item < 0) continue
+    if (seen.has(item)) continue
+    seen.add(item)
+    out.push(item)
+    if (out.length >= MAX_TOP_BAR_ORDER_LEN) break
+  }
+  return out
 }
 
 export function sanitizeTopBarOrder(raw: unknown): string[] | undefined {
@@ -1184,6 +1232,7 @@ export function sanitizeBookmarkConfig(
       ? src.reloadOnSameUrl
       : DEFAULT_BOOKMARK_CONFIG.reloadOnSameUrl
   const topBarOrder = sanitizeTopBarOrder(src.topBarOrder)
+  const topBarOverflowMode = sanitizeTopBarOverflowMode(src.topBarOverflowMode)
   const showIcons = src.showIcons === true ? true : undefined
 
   return {
@@ -1204,6 +1253,7 @@ export function sanitizeBookmarkConfig(
     hoverBindEnabled,
     reloadOnSameUrl,
     ...(topBarOrder ? { topBarOrder } : {}),
+    ...(topBarOverflowMode === 'scroll' ? { topBarOverflowMode: 'scroll' } : {}),
     ...(showIcons === true ? { showIcons: true } : {}),
   }
 }
@@ -1236,6 +1286,9 @@ export function buildBookmarkConfigPatch(
       : {}),
     ...(patch.topBarOrder !== undefined
       ? { topBarOrder: sanitizeTopBarOrder(patch.topBarOrder) ?? [] }
+      : {}),
+    ...(patch.topBarOverflowMode !== undefined
+      ? { topBarOverflowMode: sanitizeTopBarOverflowMode(patch.topBarOverflowMode) }
       : {}),
     ...(patch.showIcons !== undefined ? { showIcons: Boolean(patch.showIcons) } : {}),
   }
@@ -1383,7 +1436,11 @@ export function isLegacyOverlayOnlyBookmarkPayload(raw: unknown): boolean {
 
   if (rec.config && typeof rec.config === 'object') {
     const cfg = rec.config as Record<string, unknown>
-    if (Array.isArray(cfg.topBarOrder)) {
+    if (
+      Array.isArray(cfg.topBarOrder) ||
+      cfg.topBarOverflowMode === 'collapse' ||
+      cfg.topBarOverflowMode === 'scroll'
+    ) {
       return false
     }
   }
@@ -1550,6 +1607,11 @@ export function mergeOverlayBookmarkStatePreservingTopBar(
     nextConfig.topBarOrder = nextOrder
   } else {
     delete nextConfig.topBarOrder
+  }
+  if (resolveTopBarOverflowMode(currentState.config) === 'scroll') {
+    nextConfig.topBarOverflowMode = 'scroll'
+  } else {
+    delete nextConfig.topBarOverflowMode
   }
 
   return {

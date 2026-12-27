@@ -1,4 +1,4 @@
-import type { BookmarkItem } from './bookmarks'
+import type { BookmarkItem, TopBarOverflowMode, TopBookmarkMenuMode } from './bookmarks'
 import type { ExtensionCapabilityGap } from './extensionCapability'
 import type { ExtensionLoadFailure } from './extensionLoadFailure'
 import type { FloatingBallState } from './floatingBall'
@@ -1170,8 +1170,9 @@ export interface CompanionTitlebarActionPayload {
   animateBack?: boolean
   bookmarkIndex?: number
   targetPosition?: number
-  bookmarkMenuMode?: 'all' | 'folder' | 'context'
+  bookmarkMenuMode?: TopBookmarkMenuMode
   parentId?: number
+  overflowBookmarkIndices?: number[]
   ballId?: string
   ballIds?: string[]
 }
@@ -1216,6 +1217,7 @@ export interface CompanionTitlebarState {
   topChromeOrder?: TopChromeOrder
   bookmarks?: BookmarkItem[]
   bookmarkTopBarOrder?: string[]
+  bookmarkTopBarOverflowMode?: TopBarOverflowMode
   bookmarkFavicons?: QuickSiteFaviconMap
   floatingBallState?: FloatingBallState
   toolbarPrefs?: CompanionToolbarPrefs

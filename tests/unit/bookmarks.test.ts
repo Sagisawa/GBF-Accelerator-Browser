@@ -43,10 +43,14 @@ import {
   reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
   resolveTopBarBookmarks,
+  resolveTopBarOverflowMode,
   sanitizeBookmarkConfig,
   sanitizeBookmarkItem,
   sanitizeBookmarkState,
   sanitizeBookmarkUrl,
+  sanitizeOverflowBookmarkIndices,
+  sanitizeTopBarOverflowMode,
+  sanitizeTopBookmarkMenuMode,
   setBookmarkTopBarVisibleInState,
   type BookmarkState,
 } from '../../src/shared/bookmarks'
@@ -2341,5 +2345,60 @@ describe('bookmarks', () => {
     expect(seenStates[3]).toBe(seenStates[2])
 
     manager.dispose()
+  })
+
+  it('sanitizes topBarOverflowMode, popup menu modes, and overflow indices while preserving overflow mode across top-bar merges', () => {
+    expect(sanitizeTopBarOverflowMode(undefined)).toBe('collapse')
+    expect(sanitizeTopBarOverflowMode('collapse')).toBe('collapse')
+    expect(sanitizeTopBarOverflowMode('scroll')).toBe('scroll')
+    expect(sanitizeTopBarOverflowMode('invalid')).toBe('collapse')
+    expect(resolveTopBarOverflowMode(undefined)).toBe('collapse')
+    expect(resolveTopBarOverflowMode({ topBarOverflowMode: 'scroll' })).toBe('scroll')
+
+    expect(sanitizeTopBookmarkMenuMode('overflow')).toBe('overflow')
+    expect(sanitizeTopBookmarkMenuMode('bar')).toBe('bar')
+    expect(sanitizeTopBookmarkMenuMode('folder')).toBe('folder')
+    expect(sanitizeTopBookmarkMenuMode('context')).toBe('context')
+    expect(sanitizeTopBookmarkMenuMode('all')).toBe('all')
+    expect(sanitizeTopBookmarkMenuMode('unknown')).toBe('all')
+
+    expect(sanitizeOverflowBookmarkIndices([3, -1, 1.5, 3, Number.NaN, 0, '2', 7])).toEqual([
+      3, 0, 7,
+    ])
+    expect(sanitizeOverflowBookmarkIndices(null)).toEqual([])
+    const oversized = Array.from({ length: 250 }, (_, i) => i)
+    expect(sanitizeOverflowBookmarkIndices(oversized)).toHaveLength(200)
+
+    // Default 'collapse' is omitted from persisted config; 'scroll' is preserved
+    expect(sanitizeBookmarkConfig({ topBarOverflowMode: 'collapse' }).topBarOverflowMode).toBeUndefined()
+    expect(sanitizeBookmarkConfig({ topBarOverflowMode: 'scroll' }).topBarOverflowMode).toBe('scroll')
+    expect(buildBookmarkConfigPatch({ topBarOverflowMode: 'scroll' })).toEqual({
+      topBarOverflowMode: 'scroll',
+    })
+    expect(buildBookmarkConfigPatch({ topBarOverflowMode: 'collapse' })).toEqual({
+      topBarOverflowMode: 'collapse',
+    })
+
+    // Legacy overlay detection recognizes topBarOverflowMode as modern dual-bar config
+    expect(
+      isLegacyOverlayOnlyBookmarkPayload({
+        data: [{ name: 'Home', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' }],
+        config: { topBarOverflowMode: 'scroll' },
+      }),
+    ).toBe(false)
+
+    // Preserving top bar during overlay replacement / scoped reset keeps topBarOverflowMode
+    const currentState: BookmarkState = {
+      list: [
+        { id: 'bm-1', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+      ],
+      config: { ...DEFAULT_BOOKMARK_CONFIG, topBarOverflowMode: 'scroll' },
+    }
+    const merged = mergeOverlayBookmarkStatePreservingTopBar(
+      currentState,
+      [{ name: '共斗', url: '#coopraid', background: '#ffeb3b', index: 2, parent: 0, keymap: '' }],
+      { ...DEFAULT_BOOKMARK_CONFIG },
+    )
+    expect(merged.config.topBarOverflowMode).toBe('scroll')
   })
 })

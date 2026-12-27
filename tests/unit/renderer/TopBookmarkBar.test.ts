@@ -84,13 +84,36 @@ describe('TopBookmarkBar.vue', () => {
       expect.objectContaining({ mode: 'context', bookmarkIndex: 1 }),
     )
 
-    // Click overflow button -> opens native 'all' menu
+    // Default 'collapse' mode hides the >> trigger when all items fit (no overflow)
+    expect(wrapper.find('[data-testid="top-bookmark-more"]').exists()).toBe(false)
+
+    // Right-clicking empty strip area in collapse mode opens compact 'bar' management menu
     popupMenuSpy.mockClear()
-    await wrapper.get('[data-testid="top-bookmark-more"]').trigger('click')
+    await wrapper.get('[data-testid="top-bookmark-strip"]').trigger('contextmenu')
+    expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'bar' }))
+
+    // Vertical wheel does not hijack scroll in collapse mode
+    const stripEl = wrapper.get('[data-testid="top-bookmark-strip"]').element as HTMLElement
+    stripEl.scrollLeft = 0
+    const collapseWheel = new WheelEvent('wheel', { deltaY: 40, deltaX: 0, cancelable: true })
+    stripEl.dispatchEvent(collapseWheel)
+    expect(collapseWheel.defaultPrevented).toBe(false)
+    expect(stripEl.scrollLeft).toBe(0)
+
+    // Switching to legacy 'scroll' mode restores always-visible >> ('all' menu) and wheel scroll
+    store.bookmarkState.config.topBarOverflowMode = 'scroll'
+    await wrapper.vm.$nextTick()
+
+    popupMenuSpy.mockClear()
+    const moreBtn = wrapper.get('[data-testid="top-bookmark-more"]')
+    expect(moreBtn.attributes('title')).toBe(translate('zh', 'toolbar.bookmarkBarMoreTip'))
+    await moreBtn.trigger('click')
     expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'all' }))
 
-    // Vertical wheel converts to horizontal scroll and calls preventDefault(); horizontal wheel preserves native scroll
-    const stripEl = wrapper.get('[data-testid="top-bookmark-bar"] > div').element as HTMLElement
+    popupMenuSpy.mockClear()
+    await wrapper.get('[data-testid="top-bookmark-strip"]').trigger('contextmenu')
+    expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'all' }))
+
     stripEl.scrollLeft = 0
     const verticalWheel = new WheelEvent('wheel', { deltaY: 40, deltaX: 0, cancelable: true })
     stripEl.dispatchEvent(verticalWheel)
@@ -100,6 +123,233 @@ describe('TopBookmarkBar.vue', () => {
     const horizontalWheel = new WheelEvent('wheel', { deltaY: 0, deltaX: 30, cancelable: true })
     stripEl.dispatchEvent(horizontalWheel)
     expect(horizontalWheel.defaultPrevented).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('folds overflowing trailing bookmarks into >> in collapse mode, updates on resize, and clamps drag bounds to visible slots', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-1', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-2', name: '编队', url: '#party/index/0/npc/0', background: '#5fc829', index: 2, parent: 0, keymap: '' },
+        { id: 'bm-3', name: '救援', url: '#quest/assist', background: '#c96883', index: 3, parent: 0, keymap: '' },
+        { id: 'bm-4', name: '水滴', url: '#shop/exchange/trajectory', background: '#8dc3dd', index: 4, parent: 0, keymap: '' },
+      ],
+    })
+
+    const popupMenuSpy = vi.spyOn(store, 'popupTopBookmarkMenu').mockResolvedValue()
+    const reorderSpy = vi.spyOn(store, 'reorderTopBarBookmark').mockResolvedValue(null)
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const contentEl = wrapper.get('[data-testid="top-bookmark-strip-content"]').element as HTMLElement
+    const slotEls = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    expect(slotEls).toHaveLength(4)
+
+    // Each slot is 60px wide (4 items = 252px total). Set container width = 160px ->
+    // overflow occurs, reserving 28px leaves 132px -> first 2 items (124px) fit, last 2 overflow.
+    let containerWidth = 160
+    vi.spyOn(contentEl, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: containerWidth, width: containerWidth, top: 0, bottom: 32, height: 32 }) as DOMRect,
+    )
+    slotEls.forEach((slot, idx) => {
+      const left = idx * 64
+      vi.spyOn(slot.element, 'getBoundingClientRect').mockReturnValue(
+        { left, right: left + 60, width: 60, top: 0, bottom: 32, height: 32 } as DOMRect,
+      )
+    })
+
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+
+    expect(slotEls[0]!.attributes('data-overflow-hidden')).toBeUndefined()
+    expect(slotEls[1]!.attributes('data-overflow-hidden')).toBeUndefined()
+    expect(slotEls[2]!.attributes('data-overflow-hidden')).toBe('true')
+    expect(slotEls[3]!.attributes('data-overflow-hidden')).toBe('true')
+    expect(slotEls[2]!.classes()).toContain('invisible')
+    expect(slotEls[2]!.classes()).toContain('pointer-events-none')
+
+    const moreBtn = wrapper.get('[data-testid="top-bookmark-more"]')
+    expect(moreBtn.attributes('data-overflow-count')).toBe('2')
+    expect(moreBtn.attributes('title')).toBe(
+      translate('zh', 'toolbar.bookmarkBarOverflowTip', { count: 2 }),
+    )
+
+    await moreBtn.trigger('click')
+    expect(popupMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'overflow',
+        overflowBookmarkIndices: [2, 3],
+      }),
+    )
+
+    popupMenuSpy.mockClear()
+    await moreBtn.trigger('contextmenu')
+    expect(popupMenuSpy).toHaveBeenCalledWith(expect.objectContaining({ mode: 'bar' }))
+
+    // Dragging slot 0 far to the right clamps targetPos to last visible slot (1), never hidden slots (2/3)
+    slotEls[0]!.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 11, clientX: 20, clientY: 16 }),
+    )
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 11, clientX: 240, clientY: 16 }))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, clientX: 240, clientY: 16 }))
+    await wrapper.vm.$nextTick()
+    expect(reorderSpy).toHaveBeenCalledWith(0, 1)
+
+    // Widening container so all 4 items fit (252px <= 300px) hides >> and restores all slots
+    containerWidth = 300
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.find('[data-testid="top-bookmark-more"]').exists()).toBe(false)
+    expect(slotEls.every((slot) => slot.attributes('data-overflow-hidden') === undefined)).toBe(true)
+
+    // Vertical-only resize (same horizontal width) does not cancel an active drag
+    reorderSpy.mockClear()
+    slotEls[0]!.element.dispatchEvent(
+      new PointerEvent('pointerdown', { button: 0, pointerId: 12, clientX: 20, clientY: 16 }),
+    )
+    window.dispatchEvent(new PointerEvent('pointermove', { pointerId: 12, clientX: 180, clientY: 16 }))
+    window.dispatchEvent(new Event('resize'))
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 12, clientX: 180, clientY: 16 }))
+    await wrapper.vm.$nextTick()
+    expect(reorderSpy).toHaveBeenCalledWith(0, 2)
+
+    wrapper.unmount()
+  })
+
+  it('does not flash >> or hide items when mounting empty and later receiving bookmarks asynchronously', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [],
+    })
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="top-bookmark-more"]').exists()).toBe(false)
+
+    // Bookmarks arrive after initial empty mount: items stay visible with no spurious >> flash
+    store.bookmarkState.list = [
+      { id: 'bm-1', name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: '' },
+      { id: 'bm-2', name: '救援', url: '#quest/assist', background: '#c96883', index: 2, parent: 0, keymap: '' },
+    ]
+    await wrapper.vm.$nextTick()
+
+    const slots = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    expect(slots).toHaveLength(2)
+    expect(slots.every((slot) => slot.attributes('data-overflow-hidden') === undefined)).toBe(true)
+    expect(wrapper.find('[data-testid="top-bookmark-more"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('truncates a wide trailing bookmark with ellipsis when generous room remains before >> and restores full width on widen', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { id: 'bm-1', name: 'Huiji Wiki', url: 'https://gbf.huijiwiki.com/', background: '#259a80', index: 1, parent: 0, keymap: '' },
+        { id: 'bm-2', name: 'GBF Wiki', url: 'https://gbf.wiki/', background: '#297fc8', index: 2, parent: 0, keymap: '' },
+        { id: 'bm-3', name: 'GameWith GBF', url: 'https://gamewith.jp/', background: '#ff972d', index: 3, parent: 0, keymap: '' },
+        { id: 'bm-4', name: 'NGA GBF', url: 'https://bbs.nga.cn/', background: '#8dc3dd', index: 4, parent: 0, keymap: '' },
+      ],
+    })
+
+    const popupMenuSpy = vi.spyOn(store, 'popupTopBookmarkMenu').mockResolvedValue()
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const contentEl = wrapper.get('[data-testid="top-bookmark-strip-content"]').element as HTMLElement
+    const slotEls = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    const naturalWidths = [89, 88, 119, 90]
+    let containerWidth = 304
+
+    vi.spyOn(contentEl, 'getBoundingClientRect').mockImplementation(
+      () => ({ left: 0, right: containerWidth, width: containerWidth, top: 0, bottom: 32, height: 32 }) as DOMRect,
+    )
+    slotEls.forEach((slot, idx) => {
+      const el = slot.element as HTMLElement
+      vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+        const clamped = el.style.maxWidth ? Number.parseFloat(el.style.maxWidth) : naturalWidths[idx]!
+        const width = Math.min(naturalWidths[idx]!, clamped)
+        return { left: 0, right: width, width, top: 0, bottom: 32, height: 32 } as DOMRect
+      })
+    })
+
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+
+    // 3rd item ('GameWith GBF', 119px) truncates to 91px; only 4th item ('NGA GBF') overflows into >>
+    expect(slotEls[2]!.attributes('data-overflow-hidden')).toBeUndefined()
+    expect(slotEls[2]!.attributes('data-trailing-truncated')).toBe('true')
+    expect((slotEls[2]!.element as HTMLElement).style.maxWidth).toBe('91px')
+    expect(slotEls[3]!.attributes('data-overflow-hidden')).toBe('true')
+
+    const moreBtn = wrapper.get('[data-testid="top-bookmark-more"]')
+    expect(moreBtn.attributes('data-overflow-count')).toBe('1')
+    await moreBtn.trigger('click')
+    expect(popupMenuSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: 'overflow',
+        overflowBookmarkIndices: [3],
+      }),
+    )
+
+    // Removing the truncated trailing item never transfers its stale maxWidth to a different slot
+    store.bookmarkState.list = store.bookmarkState.list.slice(0, 2)
+    await wrapper.vm.$nextTick()
+    const remainingSlots = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    expect(remainingSlots).toHaveLength(2)
+    expect(remainingSlots[1]!.attributes('data-trailing-truncated')).toBeUndefined()
+    expect((remainingSlots[1]!.element as HTMLElement).style.maxWidth).toBe('')
+
+    // Restore full 4-item list and widen so all 4 items fit naturally using true unclipped measurement
+    store.bookmarkState.list = [
+      { id: 'bm-1', name: 'Huiji Wiki', url: 'https://gbf.huijiwiki.com/', background: '#259a80', index: 1, parent: 0, keymap: '' },
+      { id: 'bm-2', name: 'GBF Wiki', url: 'https://gbf.wiki/', background: '#297fc8', index: 2, parent: 0, keymap: '' },
+      { id: 'bm-3', name: 'GameWith GBF', url: 'https://gamewith.jp/', background: '#ff972d', index: 3, parent: 0, keymap: '' },
+      { id: 'bm-4', name: 'NGA GBF', url: 'https://bbs.nga.cn/', background: '#8dc3dd', index: 4, parent: 0, keymap: '' },
+    ]
+    await wrapper.vm.$nextTick()
+    const restoredSlots = wrapper.findAll('[data-testid="top-bookmark-slot"]')
+    restoredSlots.forEach((slot, idx) => {
+      const el = slot.element as HTMLElement
+      vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
+        const clamped = el.style.maxWidth ? Number.parseFloat(el.style.maxWidth) : naturalWidths[idx]!
+        const width = Math.min(naturalWidths[idx]!, clamped)
+        return { left: 0, right: width, width, top: 0, bottom: 32, height: 32 } as DOMRect
+      })
+    })
+    containerWidth = 304
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+    expect((restoredSlots[2]!.element as HTMLElement).style.maxWidth).toBe('91px')
+
+    containerWidth = 420
+    window.dispatchEvent(new Event('resize'))
+    await wrapper.vm.$nextTick()
+
+    expect(restoredSlots[2]!.attributes('data-trailing-truncated')).toBeUndefined()
+    expect((restoredSlots[2]!.element as HTMLElement).style.maxWidth).toBe('')
+    expect(restoredSlots[3]!.attributes('data-overflow-hidden')).toBeUndefined()
+    expect(wrapper.find('[data-testid="top-bookmark-more"]').exists()).toBe(false)
 
     wrapper.unmount()
   })
