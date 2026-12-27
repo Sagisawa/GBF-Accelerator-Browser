@@ -9,11 +9,12 @@
  * - Remaining items that cannot fit comfortably move into the `>>` overflow menu.
  */
 
-export const TOP_BOOKMARK_GAP_PX = 4
+export const TOP_BOOKMARK_GAP_PX = 2
 export const TOP_BOOKMARK_MORE_BUTTON_PX = 24
+export const TOP_BOOKMARK_MORE_GAP_PX = 4
 export const TOP_BOOKMARK_MORE_RESERVE_PX =
-  TOP_BOOKMARK_MORE_BUTTON_PX + TOP_BOOKMARK_GAP_PX
-export const TOP_BOOKMARK_TRAILING_MIN_WIDTH_PX = 68
+  TOP_BOOKMARK_MORE_BUTTON_PX + TOP_BOOKMARK_MORE_GAP_PX
+export const TOP_BOOKMARK_TRAILING_MIN_WIDTH_PX = 62
 export const TOP_BOOKMARK_FOLDER_TRIGGER_EXTRA_PX = 14
 
 export interface TopBookmarkOverflowOptions {

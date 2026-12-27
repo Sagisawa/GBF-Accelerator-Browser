@@ -8,7 +8,11 @@ import {
 import { translate } from '@shared/i18n'
 import { resolveTopChromeToggleTransition } from '@shared/types'
 import { rasterizeBookmarkIconToBgra } from '@main/bookmarkMenuIcons'
-import { buildTopBookmarkPopupMenuTemplate, buildTopChromeTierAndOrderSubmenu } from '@main/topBookmarkMenu'
+import {
+  buildTopBookmarkPopupMenuTemplate,
+  buildTopChromeTierAndOrderSubmenu,
+  type TopBookmarkMenuActionIcon,
+} from '@main/topBookmarkMenu'
 
 const t = (key: string, params?: Record<string, string | number>) => translate('zh', key, params)
 
@@ -278,15 +282,25 @@ describe('topBookmarkMenu', () => {
     expect(emptyOverflow[0]?.label).toBe(t('menus.toolbar.manageBookmarks'))
   })
 
-  it('builds bar-level management menu without duplicating visible bookmarks', () => {
+  it('builds bar-level management menu with action icons and without duplicating visible bookmarks', () => {
     const onAddCurrentPageToTopBar = vi.fn()
     const onOpenBookmarkManager = vi.fn()
+    const actionIcons = new Map<TopBookmarkMenuActionIcon, NativeImage>()
+    const getActionIcon = (action: TopBookmarkMenuActionIcon): NativeImage => {
+      let icon = actionIcons.get(action)
+      if (!icon) {
+        icon = { isEmpty: () => false, action } as unknown as NativeImage
+        actionIcons.set(action, icon)
+      }
+      return icon
+    }
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: 'bar',
       list: sampleList,
       currentTier: 2,
       currentOrder: 'address-first',
       canAddCurrentPage: true,
+      getActionIcon,
       t,
       onActivateBookmark: vi.fn(),
       onAddCurrentPageToTopBar,
@@ -300,10 +314,61 @@ describe('topBookmarkMenu', () => {
       t('menus.toolbar.manageBookmarks'),
       t('menus.toolbar.topChromeTierMenu'),
     ])
+    expect(template[0]?.icon).toBe(actionIcons.get('add-current'))
+    expect(template[1]?.icon).toBe(actionIcons.get('manage'))
+    expect(template[2]?.icon).toBe(actionIcons.get('top-chrome'))
+    // Top Bar Layout submenu stays native checkboxes (no icon/checkmark conflict on Windows)
+    const layoutSub = Array.isArray(template[2]?.submenu) ? template[2].submenu : []
+    expect(layoutSub.filter((i) => i.type === 'checkbox').every((i) => !('icon' in i))).toBe(true)
+
     template[0]!.click?.({} as never, undefined, {} as never)
     template[1]!.click?.({} as never, undefined, {} as never)
     expect(onAddCurrentPageToTopBar).toHaveBeenCalledTimes(1)
     expect(onOpenBookmarkManager).toHaveBeenCalledTimes(1)
+
+    // Context menu attaches action icons to companion open, edit, move, remove, and bottom actions
+    const contextTemplate = buildTopBookmarkPopupMenuTemplate({
+      mode: 'context',
+      list: sampleList,
+      topBarOrder: ['bm-reload', 'bm-home', 'bm-folder'],
+      bookmarkIndex: 0,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      canAddCurrentPage: true,
+      getActionIcon,
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenInCompanion: vi.fn(),
+      onEditBookmark: vi.fn(),
+      onMoveTopBarBookmark: vi.fn(),
+      onSetTopBarVisible: vi.fn(),
+      onAddCurrentPageToTopBar: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+    const iconByLabel = new Map(contextTemplate.map((item) => [item.label, item.icon]))
+    expect(iconByLabel.get(t('menus.bookmarkMenu.openInCompanion'))).toBe(
+      actionIcons.get('open-in-companion'),
+    )
+    expect(iconByLabel.get(t('menus.bookmarkMenu.editItem', { name: '首页' }))).toBe(
+      actionIcons.get('edit'),
+    )
+    expect(iconByLabel.get(t('menus.toolbar.moveBookmarkLeft'))).toBe(actionIcons.get('move-left'))
+    expect(iconByLabel.get(t('menus.toolbar.moveBookmarkRight'))).toBe(actionIcons.get('move-right'))
+    expect(iconByLabel.get(t('menus.toolbar.moveBookmarkToStart'))).toBe(
+      actionIcons.get('move-start'),
+    )
+    expect(iconByLabel.get(t('menus.toolbar.removeFromTopBar'))).toBe(
+      actionIcons.get('remove-from-top-bar'),
+    )
+    expect(iconByLabel.get(t('menus.toolbar.addCurrentPageToTopBar'))).toBe(
+      actionIcons.get('add-current'),
+    )
+    expect(iconByLabel.get(t('menus.toolbar.manageBookmarks'))).toBe(actionIcons.get('manage'))
+    expect(iconByLabel.get(t('menus.toolbar.topChromeTierMenu'))).toBe(
+      actionIcons.get('top-chrome'),
+    )
   })
 
   it('attaches cached external site icons to folder children inside context menus', () => {

@@ -368,7 +368,7 @@ function onWindowPointerMove(event: PointerEvent): void {
     const measuredGap =
       snapshots.length > 1
         ? Math.max(0, Math.round(snapshots[1]!.left - (snapshots[0]!.left + snapshots[0]!.width)))
-        : 4
+        : TOP_BOOKMARK_GAP_PX
     const shift = fromSlot ? Math.round(fromSlot.width + measuredGap) : 0
     pendingDrag.draggedShiftPx = shift
     draggedShiftPx.value = shift
@@ -698,7 +698,7 @@ onBeforeUnmount(() => {
       <div
         ref="stripRef"
         data-testid="top-bookmark-strip"
-        class="flex-1 min-w-0 h-full flex items-center gap-1"
+        class="flex-1 min-w-0 h-full flex items-center gap-0.5"
         :class="isCollapseMode ? 'overflow-hidden' : 'overflow-x-auto no-scrollbar'"
         @wheel="onStripWheel"
         @contextmenu.self.prevent="onStripContextMenu"
@@ -725,14 +725,15 @@ onBeforeUnmount(() => {
             <span
               v-if="showInsertBefore(pos)"
               data-testid="top-bookmark-drop-indicator"
-              class="absolute -left-[3px] top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+              class="absolute top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
+              :class="pos === 0 ? 'left-0' : '-left-[2px]'"
             />
             <button
               type="button"
               data-testid="top-bookmark-item"
               :data-bookmark-index="entry.originalIndex"
               :tabindex="pos >= effectiveVisibleCount ? -1 : undefined"
-              class="h-6 px-2 min-w-0 max-w-full rounded-md flex items-center gap-1.5 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
+              class="h-6 px-1.5 min-w-0 max-w-full rounded-md flex items-center gap-1 text-[12px] font-medium text-label-secondary hover:text-label-primary active:bg-black/[0.10] dark:active:bg-white/[0.14] transition-colors cursor-pointer"
               :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
               :title="formatTooltip(entry)"
               @click="onBookmarkClick(entry, $event)"
@@ -765,7 +766,7 @@ onBeforeUnmount(() => {
               v-if="showInsertAfterLast(pos)"
               data-testid="top-bookmark-drop-indicator"
               class="absolute top-1 bottom-1 w-[2px] rounded-full bg-sky-500 pointer-events-none z-10"
-              :class="isTrailingTruncated(entry, pos) ? 'right-0' : '-right-[3px]'"
+              :class="isTrailingTruncated(entry, pos) ? 'right-0' : '-right-[2px]'"
             />
           </div>
         </template>

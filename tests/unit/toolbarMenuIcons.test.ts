@@ -51,6 +51,7 @@ vi.mock('electron', () => ({
 import {
   ALL_TOOLBAR_MENU_ICON_KINDS,
   clearToolbarMenuIconCacheForTests,
+  createToolbarMenuIconHelpers,
   getProfileDotMenuIcon,
   getToolbarMenuIcon,
   rasterizeToolbarMenuIconToBgra,
@@ -443,5 +444,24 @@ describe('toolbarMenuIcons', () => {
     expect(accentSettings).toBeDefined()
     expect(accentSettings).not.toBe(bookmarkSettings)
     expect(nativeImageMock.composites).toHaveLength(3)
+  })
+
+  it('resolves non-empty icons for every top-bookmark popup menu action via createToolbarMenuIconHelpers', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    const { topBookmarkActionIcon } = createToolbarMenuIconHelpers('light')
+    const actions = [
+      'open-in-companion',
+      'edit',
+      'move-left',
+      'move-right',
+      'move-start',
+      'remove-from-top-bar',
+      'add-current',
+      'manage',
+      'top-chrome',
+    ] as const
+    for (const action of actions) {
+      expect(topBookmarkActionIcon(action), `action "${action}" icon`).toBeDefined()
+    }
   })
 })

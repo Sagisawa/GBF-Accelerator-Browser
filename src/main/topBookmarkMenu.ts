@@ -83,6 +83,17 @@ export function buildTopChromeTierAndOrderSubmenu(
   ]
 }
 
+export type TopBookmarkMenuActionIcon =
+  | 'open-in-companion'
+  | 'edit'
+  | 'move-left'
+  | 'move-right'
+  | 'move-start'
+  | 'remove-from-top-bar'
+  | 'add-current'
+  | 'manage'
+  | 'top-chrome'
+
 export interface TopBookmarkPopupMenuOptions {
   mode: TopBookmarkMenuMode
   list: readonly BookmarkItem[]
@@ -98,6 +109,8 @@ export interface TopBookmarkPopupMenuOptions {
   getSiteIcon?: (url: string) => NativeImage | undefined
   /** Synchronous, memory-only semantic fallback icon lookup for internal / uncached bookmarks. */
   getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined
+  /** Synchronous, memory-only vector icon lookup for management and curation action items. */
+  getActionIcon?: (action: TopBookmarkMenuActionIcon) => NativeImage | undefined
   t: (key: string, params?: Record<string, string | number>) => string
   onActivateBookmark: (index: number) => void
   onOpenInCompanion?: (index: number) => void
@@ -214,6 +227,10 @@ export function buildTopBookmarkPopupMenuTemplate(
   const language: AppLanguage = options.language ?? 'zh'
   const template: MenuItemConstructorOptions[] = []
   const indexed = list.map((entry, idx) => ({ entry, idx }))
+  const actionIcon = (action: TopBookmarkMenuActionIcon): { icon?: NativeImage } => {
+    const icon = options.getActionIcon?.(action)
+    return icon ? { icon } : {}
+  }
 
   if (mode === 'context' && typeof options.bookmarkIndex === 'number') {
     const item = list[options.bookmarkIndex]
@@ -226,6 +243,7 @@ export function buildTopBookmarkPopupMenuTemplate(
       ) {
         template.push({
           label: options.t('menus.bookmarkMenu.openInCompanion'),
+          ...actionIcon('open-in-companion'),
           click: () => {
             options.onOpenInCompanion?.(itemIndex)
           },
@@ -269,6 +287,7 @@ export function buildTopBookmarkPopupMenuTemplate(
       if (options.onEditBookmark) {
         curationItems.push({
           label: options.t('menus.bookmarkMenu.editItem', { name: escapeMenuLabel(item.name) }),
+          ...actionIcon('edit'),
           click: () => {
             options.onEditBookmark?.(itemIndex)
           },
@@ -281,6 +300,7 @@ export function buildTopBookmarkPopupMenuTemplate(
           curationItems.push(
             {
               label: options.t('menus.toolbar.moveBookmarkLeft'),
+              ...actionIcon('move-left'),
               enabled: pos > 0,
               click: () => {
                 options.onMoveTopBarBookmark?.(itemIndex, 'left')
@@ -288,6 +308,7 @@ export function buildTopBookmarkPopupMenuTemplate(
             },
             {
               label: options.t('menus.toolbar.moveBookmarkRight'),
+              ...actionIcon('move-right'),
               enabled: pos < visibleEntries.length - 1,
               click: () => {
                 options.onMoveTopBarBookmark?.(itemIndex, 'right')
@@ -295,6 +316,7 @@ export function buildTopBookmarkPopupMenuTemplate(
             },
             {
               label: options.t('menus.toolbar.moveBookmarkToStart'),
+              ...actionIcon('move-start'),
               enabled: pos > 0,
               click: () => {
                 options.onMoveTopBarBookmark?.(itemIndex, 'start')
@@ -306,6 +328,7 @@ export function buildTopBookmarkPopupMenuTemplate(
       if (options.onSetTopBarVisible) {
         curationItems.push({
           label: options.t('menus.toolbar.removeFromTopBar'),
+          ...actionIcon('remove-from-top-bar'),
           click: () => {
             options.onSetTopBarVisible?.(itemIndex, false)
           },
@@ -418,6 +441,7 @@ export function buildTopBookmarkPopupMenuTemplate(
   if (mode !== 'folder' && options.onAddCurrentPageToTopBar && options.canAddCurrentPage) {
     template.push({
       label: options.t('menus.toolbar.addCurrentPageToTopBar'),
+      ...actionIcon('add-current'),
       click: () => {
         options.onAddCurrentPageToTopBar?.()
       },
@@ -427,10 +451,12 @@ export function buildTopBookmarkPopupMenuTemplate(
   template.push(
     {
       label: options.t('menus.toolbar.manageBookmarks'),
+      ...actionIcon('manage'),
       click: options.onOpenBookmarkManager,
     },
     {
       label: options.t('menus.toolbar.topChromeTierMenu'),
+      ...actionIcon('top-chrome'),
       submenu: buildTopChromeTierAndOrderSubmenu({
         currentTier: options.currentTier,
         currentOrder: options.currentOrder,

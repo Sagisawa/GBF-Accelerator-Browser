@@ -17,6 +17,7 @@ import {
   type MenuIconTone,
 } from './menuIconRasterizer'
 import type { QuickSitesMenuActionIcon } from './quickSitesMenu'
+import type { TopBookmarkMenuActionIcon } from './topBookmarkMenu'
 
 export type ToolbarMenuIconKind =
   | 'back'
@@ -63,6 +64,9 @@ export type ToolbarMenuIconKind =
   | 'star-off'
   | 'sparkles'
   | 'settings'
+  | 'square-plus'
+  | 'edit'
+  | 'arrow-left-to-line'
 
 const TOOLBAR_ICON_SHAPES: Record<ToolbarMenuIconKind, readonly MenuIconSvgShape[]> = {
   back: getBookmarkIconSvgShapes('back'),
@@ -257,6 +261,20 @@ const TOOLBAR_ICON_SHAPES: Record<ToolbarMenuIconKind, readonly MenuIconSvgShape
   ],
   sparkles: getBookmarkIconSvgShapes('gacha'),
   settings: getBookmarkIconSvgShapes('settings'),
+  'square-plus': [
+    ['rect', 3, 3, 18, 18, 2],
+    ['line', 8, 12, 16, 12],
+    ['line', 12, 8, 12, 16],
+  ],
+  edit: [
+    ['path', 'M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z'],
+    ['line', 15, 5, 19, 9],
+  ],
+  'arrow-left-to-line': [
+    ['line', 4, 5, 4, 19],
+    ['path', 'm13 6-6 6 6 6'],
+    ['line', 7, 12, 20, 12],
+  ],
 }
 
 const QUICK_SITES_ACTION_ICON_SPECS: Record<
@@ -267,6 +285,21 @@ const QUICK_SITES_ACTION_ICON_SPECS: Record<
   'remove-current': { kind: 'star-off', tone: 'warning' },
   'fill-presets': { kind: 'sparkles' },
   manage: { kind: 'settings' },
+}
+
+const TOP_BOOKMARK_ACTION_ICON_SPECS: Record<
+  TopBookmarkMenuActionIcon,
+  { readonly kind: ToolbarMenuIconKind; readonly tone?: MenuIconTone }
+> = {
+  'open-in-companion': { kind: 'companion' },
+  edit: { kind: 'edit' },
+  'move-left': { kind: 'back' },
+  'move-right': { kind: 'forward' },
+  'move-start': { kind: 'arrow-left-to-line' },
+  'remove-from-top-bar': { kind: 'x-circle', tone: 'warning' },
+  'add-current': { kind: 'square-plus' },
+  manage: { kind: 'customize-toolbar' },
+  'top-chrome': { kind: 'top-chrome' },
 }
 
 const cachedProfileDotIcons = new Map<string, NativeImage>()
@@ -348,15 +381,24 @@ export function resolveQuickSitesActionIconSpec(
   return QUICK_SITES_ACTION_ICON_SPECS[action]
 }
 
+/** Maps a top-bookmark popup menu action slot to its canonical toolbar menu icon kind and tone. */
+export function resolveTopBookmarkActionIconSpec(
+  action: TopBookmarkMenuActionIcon,
+): { readonly kind: ToolbarMenuIconKind; readonly tone?: MenuIconTone } {
+  return TOP_BOOKMARK_ACTION_ICON_SPECS[action]
+}
+
 /**
- * Creates concise spread-ready icon helpers (`menuIcon` / `dotIcon` / `quickSitesActionIcon`)
- * scoped to a single menu popup's theme so callers don't repeat theme normalization or null checks.
+ * Creates concise spread-ready icon helpers (`menuIcon` / `dotIcon` / `quickSitesActionIcon` /
+ * `topBookmarkActionIcon`) scoped to a single menu popup's theme so callers don't repeat theme
+ * normalization or null checks.
  */
 export function createToolbarMenuIconHelpers(rawTheme?: string | null): {
   theme: AppTheme
   menuIcon: (kind: ToolbarMenuIconKind, tone?: MenuIconTone) => { icon?: NativeImage }
   dotIcon: (profileColor?: string | null) => { icon?: NativeImage }
   quickSitesActionIcon: (action: QuickSitesMenuActionIcon) => NativeImage | undefined
+  topBookmarkActionIcon: (action: TopBookmarkMenuActionIcon) => NativeImage | undefined
 } {
   const theme = resolveMenuTheme(rawTheme)
   return {
@@ -371,6 +413,10 @@ export function createToolbarMenuIconHelpers(rawTheme?: string | null): {
     },
     quickSitesActionIcon: (action) => {
       const spec = resolveQuickSitesActionIconSpec(action)
+      return getToolbarMenuIcon(spec.kind, theme, { tone: spec.tone })
+    },
+    topBookmarkActionIcon: (action) => {
+      const spec = resolveTopBookmarkActionIconSpec(action)
       return getToolbarMenuIcon(spec.kind, theme, { tone: spec.tone })
     },
   }

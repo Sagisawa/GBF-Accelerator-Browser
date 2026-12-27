@@ -192,7 +192,7 @@ import {
 } from './companion/types'
 import { buildExternalTabContextMenuTemplate } from './companion/menus'
 import { getSemanticBookmarkMenuIcon } from './bookmarkMenuIcons'
-import { getToolbarMenuIcon } from './toolbarMenuIcons'
+import { createToolbarMenuIconHelpers, getToolbarMenuIcon } from './toolbarMenuIcons'
 import {
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
@@ -3066,6 +3066,7 @@ export class CompanionWindowManager {
     if (externalSites.length > 0) {
       this.ensureQuickSiteFavicons?.(externalSites)
     }
+    const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(this.getTheme())
     const template = buildTopBookmarkPopupMenuTemplate({
       mode: payload.mode,
       list,
@@ -3080,6 +3081,7 @@ export class CompanionWindowManager {
       getSiteIcon: this.getQuickSiteIcon,
       getSemanticIcon: (url, hasChildren) =>
         getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
+      getActionIcon: topBookmarkActionIcon,
       t: (key, params) => this.t(key, params),
       onActivateBookmark: (index) => {
         this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)

@@ -1032,6 +1032,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
       )
       const settings = ctx.appSettingsManager?.getSettings?.()
+      const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(settings?.theme)
       const externalSites =
         typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
           ? ctx.bookmarkManager.getExternalQuickSites()
@@ -1053,6 +1054,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
         getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
         getSemanticIcon: (url, hasChildren) =>
           getSemanticBookmarkMenuIcon(url, hasChildren, settings?.theme ?? 'light'),
+        getActionIcon: topBookmarkActionIcon,
         t: (key, params) => ctx.t(key, params),
         onActivateBookmark: (index) => {
           ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)

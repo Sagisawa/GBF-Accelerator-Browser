@@ -296,10 +296,10 @@ describe('TopBookmarkBar.vue', () => {
     window.dispatchEvent(new Event('resize'))
     await wrapper.vm.$nextTick()
 
-    // 3rd item ('GameWith GBF', 119px) truncates to 91px; only 4th item ('NGA GBF') overflows into >>
+    // 3rd item ('GameWith GBF', 119px) truncates to 95px; only 4th item ('NGA GBF') overflows into >>
     expect(slotEls[2]!.attributes('data-overflow-hidden')).toBeUndefined()
     expect(slotEls[2]!.attributes('data-trailing-truncated')).toBe('true')
-    expect((slotEls[2]!.element as HTMLElement).style.maxWidth).toBe('91px')
+    expect((slotEls[2]!.element as HTMLElement).style.maxWidth).toBe('95px')
     expect(slotEls[3]!.attributes('data-overflow-hidden')).toBe('true')
 
     const moreBtn = wrapper.get('[data-testid="top-bookmark-more"]')
@@ -340,7 +340,7 @@ describe('TopBookmarkBar.vue', () => {
     containerWidth = 304
     window.dispatchEvent(new Event('resize'))
     await wrapper.vm.$nextTick()
-    expect((restoredSlots[2]!.element as HTMLElement).style.maxWidth).toBe('91px')
+    expect((restoredSlots[2]!.element as HTMLElement).style.maxWidth).toBe('95px')
 
     containerWidth = 420
     window.dispatchEvent(new Event('resize'))
