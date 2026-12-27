@@ -186,6 +186,17 @@ const errorMessage = computed(
 
 const canDownloadNow = computed(() => canDownloadInApp(state.value))
 const canCancelNow = computed(() => isDownloadCancellable(state.value))
+const destructiveUpdateCacheRisk = computed(() => {
+  const risk = snapshot.value.cacheDirRisk
+  if (!risk) return null
+  if (state.value.installMode === 'nsis' && risk.kind === 'inside-nsis-install-dir') {
+    return risk
+  }
+  if (state.value.installMode === 'portable' && risk.kind === 'inside-portable-managed-dir') {
+    return risk
+  }
+  return null
+})
 
 async function trigger(
   action: UpdateDialogAction,
@@ -345,6 +356,43 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </section>
+
+      <!-- Destructive Update Cache Inside Install / Managed Dir Warning -->
+      <UiInsetPanel
+        v-if="
+          destructiveUpdateCacheRisk &&
+          (phase === 'available' || phase === 'downloading' || phase === 'downloaded')
+        "
+        data-testid="update-cache-risk-banner"
+        tone="rose"
+        class="shrink-0 flex items-start gap-2 px-3 py-2 text-[12px]"
+      >
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <div class="min-w-0 flex-1 leading-snug">
+          <div class="font-semibold">
+            {{
+              t(
+                destructiveUpdateCacheRisk.kind === 'inside-portable-managed-dir'
+                  ? 'settings.update.cacheRiskPortableTitle'
+                  : 'settings.update.cacheRiskTitle',
+              )
+            }}
+          </div>
+          <div class="text-[11px] opacity-90 mt-0.5 break-words">
+            {{
+              t(
+                destructiveUpdateCacheRisk.kind === 'inside-portable-managed-dir'
+                  ? 'settings.update.cacheRiskPortableBody'
+                  : 'settings.update.cacheRiskBody',
+                {
+                  installDir: destructiveUpdateCacheRisk.installDir,
+                  recommendedDir: destructiveUpdateCacheRisk.recommendedDir,
+                },
+              )
+            }}
+          </div>
+        </div>
+      </UiInsetPanel>
 
       <!-- Phase Status Banner -->
       <UiInsetPanel

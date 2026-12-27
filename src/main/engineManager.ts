@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { redactDiagnosticsText } from '@shared/diagnostics'
-import type { EngineInfo } from '@shared/types'
+import type { CacheDirRiskInfo, EngineInfo } from '@shared/types'
 import { writeJsonAtomic } from './atomicFile'
+import { assessCacheDirRisk, isCacheDirBlockedRisk } from './cacheDirSafety'
 import { discoverEngineBootstrapConfigAsync } from './cacheDiscovery'
 import { loadAndVerifyLocalCa, type LocalCaBundle } from './certVerifier'
 import type { DiagnosticsSink } from './diagnostics'
@@ -180,12 +181,23 @@ export interface EngineManagerDeps {
   statusDetailFn?: typeof probeRunningEngine
 }
 
+export interface EngineManagerRuntimeEnv {
+  isPackaged?: boolean
+  platform?: NodeJS.Platform
+  execPath?: string
+  fsReaddirSync?: (p: string) => string[]
+  fsRealpathSync?: (p: string) => string
+  fsExistsSync?: (p: string) => boolean
+  fsStatSync?: (p: string) => { isDirectory(): boolean; isFile(): boolean }
+}
+
 export class EngineManager {
   private child: ChildProcess | null = null
   private info: EngineInfo
   private readonly userDataDir: string
   private readonly resourcesPath?: string
   private readonly appRootDir?: string
+  private readonly runtimeEnv?: EngineManagerRuntimeEnv
   private readonly spawnFn: typeof spawn
   private readonly probeFn: typeof probeRunningEngine
   private readonly allocateFreePortFn: typeof allocateFreePort
@@ -215,12 +227,14 @@ export class EngineManager {
     userDataDir: string
     resourcesPath?: string
     appRootDir?: string
+    runtimeEnv?: EngineManagerRuntimeEnv
     diagnosticsSink?: DiagnosticsSink
     deps?: EngineManagerDeps
   }) {
     this.userDataDir = options.userDataDir
     this.resourcesPath = options.resourcesPath
     this.appRootDir = options.appRootDir
+    this.runtimeEnv = options.runtimeEnv
     this.spawnFn = options.deps?.spawnFn ?? spawn
     this.probeFn = options.deps?.probeFn ?? probeRunningEngine
     this.allocateFreePortFn = options.deps?.allocateFreePortFn ?? allocateFreePort
@@ -261,6 +275,30 @@ export class EngineManager {
     if (this.info.caFingerprint256 === sha256) return
     this.info.caFingerprint256 = sha256
     this.emitInfoChanged()
+  }
+
+  updateDetectedCacheDir(cacheDir: string): void {
+    const trimmed = cacheDir.trim()
+    if (!trimmed || this.info.detectedCacheDir === trimmed) return
+    this.info.detectedCacheDir = trimmed
+    this.emitInfoChanged()
+  }
+
+  private assessCacheDirRisk(cacheDir: string): CacheDirRiskInfo | null {
+    if (!this.runtimeEnv?.isPackaged || !this.runtimeEnv.execPath) {
+      return null
+    }
+    return assessCacheDirRisk({
+      cacheDir,
+      isPackaged: true,
+      platform: this.runtimeEnv.platform ?? process.platform,
+      execPath: this.runtimeEnv.execPath,
+      userDataDir: this.userDataDir,
+      fsReaddirSync: this.runtimeEnv.fsReaddirSync,
+      fsRealpathSync: this.runtimeEnv.fsRealpathSync,
+      fsExistsSync: this.runtimeEnv.fsExistsSync,
+      fsStatSync: this.runtimeEnv.fsStatSync,
+    })
   }
 
   async getOrLoadPinnedCa(options?: {
@@ -436,6 +474,20 @@ export class EngineManager {
           error: null,
         }
         this.emitInfoChanged()
+        if (this.diagnosticsSink?.isEnabled()) {
+          const attachedRisk = this.assessCacheDirRisk(this.info.detectedCacheDir)
+          if (attachedRisk) {
+            this.diagnosticsSink({
+              category: 'engine',
+              event: 'cache-dir-install-risk',
+              data: {
+                mode: 'attached',
+                riskKind: attachedRisk.kind,
+                persistedConfig: false,
+              },
+            })
+          }
+        }
         this.diagnosticsSink?.({
           category: 'engine',
           event: 'engine-ready',
@@ -460,7 +512,37 @@ export class EngineManager {
         appRootDir: this.appRootDir,
         skipHeuristicScan: Boolean(persistedCacheDir),
       })
-      const effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
+      let effectiveCacheDir = persistedCacheDir ?? bootstrap.cacheDir
+      let effectiveCacheSource = persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource
+      if (!persistedCacheDir) {
+        const discoveredRisk = this.assessCacheDirRisk(effectiveCacheDir)
+        if (discoveredRisk && isCacheDirBlockedRisk(discoveredRisk)) {
+          effectiveCacheDir = path.join(this.userDataDir, 'cache', 'gbf', 'https')
+          effectiveCacheSource = 'default-userdata'
+          this.diagnosticsSink?.({
+            category: 'engine',
+            event: 'cache-dir-discovery-fallback',
+            data: {
+              riskKind: discoveredRisk.kind,
+              originalSource: bootstrap.cacheSource,
+            },
+          })
+        }
+      }
+      if (this.diagnosticsSink?.isEnabled()) {
+        const activeRisk = this.assessCacheDirRisk(effectiveCacheDir)
+        if (activeRisk) {
+          this.diagnosticsSink({
+            category: 'engine',
+            event: 'cache-dir-install-risk',
+            data: {
+              mode: 'spawned',
+              riskKind: activeRisk.kind,
+              persistedConfig: Boolean(persistedCacheDir),
+            },
+          })
+        }
+      }
 
       this.diagnosticsSink?.({
         category: 'engine',
@@ -470,7 +552,7 @@ export class EngineManager {
           binaryExists: Boolean(bootstrap.binaryPath && fs.existsSync(bootstrap.binaryPath)),
           baseDir: path.basename(engineBaseDir),
           cacheDir: path.basename(effectiveCacheDir),
-          cacheSource: bootstrap.cacheSource,
+          cacheSource: effectiveCacheSource,
           persistedConfig: Boolean(persistedCacheDir),
           attachedInstance: Boolean(running),
         },
@@ -483,7 +565,7 @@ export class EngineManager {
           ...this.info,
           mode: 'unavailable',
           detectedCacheDir: effectiveCacheDir,
-          cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
+          cacheSource: effectiveCacheSource,
           error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
         }
         this.emitInfoChanged()
@@ -496,7 +578,7 @@ export class EngineManager {
         binaryPath: bootstrap.binaryPath,
         baseDir: engineBaseDir,
         detectedCacheDir: effectiveCacheDir,
-        cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
+        cacheSource: effectiveCacheSource,
         error: null,
       }
 
@@ -612,7 +694,7 @@ export class EngineManager {
           binaryPath: bootstrap.binaryPath,
           baseDir: engineBaseDir,
           detectedCacheDir: readyStatus.cache?.cache_dir ?? effectiveCacheDir,
-          cacheSource: persistedCacheDir ? 'persisted-config' : bootstrap.cacheSource,
+          cacheSource: effectiveCacheSource,
           caFingerprint256: null,
           error: null,
         }

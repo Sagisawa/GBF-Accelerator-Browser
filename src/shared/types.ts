@@ -84,11 +84,23 @@ export interface EngineReconnectResult {
   error: string | null
 }
 
+export type CacheDirRiskKind =
+  | 'inside-nsis-install-dir'
+  | 'inside-portable-managed-dir'
+  | 'portable-install-root'
+
+export interface CacheDirRiskInfo {
+  kind: CacheDirRiskKind
+  installDir: string
+  recommendedDir: string
+}
+
 export interface CacheDirAccessStatus {
   path: string
   exists: boolean
   readable: boolean
   writable: boolean
+  risk?: CacheDirRiskInfo | null
   error?: string
 }
 
@@ -944,6 +956,7 @@ export interface UpdateDialogSnapshot {
   state: UpdateStatusState
   theme: AppTheme
   language: AppLanguage
+  cacheDirRisk?: CacheDirRiskInfo | null
 }
 
 export interface UpdateDialogApi {

@@ -433,6 +433,17 @@ export const zh = {
       dialogViewReleaseBtn: '查看发布页',
       dialogInstallingBtn: '正在准备重启...',
       openDialogBtn: '打开更新窗口',
+      cacheRiskTitle: '更新前警告：静态资源缓存位于浏览器安装目录内',
+      cacheRiskBody: '当前缓存目录位于安装目录（{installDir}）内，安装更新会清空该目录并导致缓存丢失。请先退出浏览器，将缓存（assets 等）手动剪切到独立目录（例如 {recommendedDir}），更新后再重新指定目录。',
+      cacheRiskPortableTitle: '更新前警告：静态资源缓存位于便携版受管目录内',
+      cacheRiskPortableBody: '当前缓存目录位于便携版更新替换目录（resources / locales / 更新目录）内，应用内更新会直接清空该目录！请先退出浏览器，将缓存手动剪切到独立目录（例如 {recommendedDir}），更新后再重新指定目录。',
+      cacheRiskConfirmTitle: '缓存位于安装目录内，继续更新将清空缓存',
+      cacheRiskConfirmMessage: '当前静态资源缓存位于浏览器安装目录内，安装更新会清空该目录中的全部缓存文件。',
+      cacheRiskConfirmPortableTitle: '缓存位于便携版受管目录内，继续更新将清空缓存',
+      cacheRiskConfirmPortableMessage: '当前静态资源缓存位于便携版更新替换目录（resources / locales / 更新目录）内，继续更新会清空其中的全部缓存文件。',
+      cacheRiskConfirmDetail: '安装目录：{installDir}\n建议改用：{recommendedDir}\n\n建议先点「取消更新」，退出浏览器后将缓存文件夹（如 assets、hosts、.gbf_cache、.gbf_meta_index.v1）手动剪切到独立目录，再进行更新。',
+      cacheRiskConfirmCancelBtn: '取消更新（先移出缓存）',
+      cacheRiskConfirmProceedBtn: '仍要继续更新',
     },
     floatingBall: {
       title: '液态玻璃悬浮球',
@@ -882,6 +893,9 @@ export const zh = {
       cacheDirTitle: '缓存目录读写权限',
       cacheDirMissing: '缓存目录不存在或不可访问',
       cacheDirNotWritable: '缓存目录缺少读写权限，资源无法落盘缓存',
+      cacheDirInInstallDir: '缓存位于浏览器安装目录（{installDir}）内，覆盖更新会清空全部缓存，请尽快移出',
+      cacheDirInPortableManagedDir: '缓存位于便携版受管目录（resources / locales / 更新目录）内，应用内更新会直接清空缓存',
+      cacheDirPortableRoot: '缓存直接放在便携版程序根目录内，与程序文件混放且手动升级时极易误删，建议移入 data\\cache\\gbf\\https 或独立目录',
       cacheDirMacNonStandard: '当前位于 macOS 非标准目录，建议迁移至标准缓存目录',
       cacheDirUnresolved: '尚未解析到有效缓存目录',
       cacheDirWritable: '目录存在且读写权限正常',
@@ -992,7 +1006,25 @@ export const zh = {
     acgpNotFound: '未在标准位置检测到 ACGPower 缓存目录',
     openFolderFailed: '打开缓存目录失败',
     cacheDirErrNotWritable:
-      '该目录没有写入权限，无法保存缓存（Program Files 常受 Windows 系统权限保护）。建议将 ACGPower 移出 Program Files（如 D:\\Acgpower），或先为该目录开启当前用户的写入权限。',
+      '该目录没有写入权限，无法保存缓存（Program Files 常受 Windows 系统权限保护）。建议将缓存放到其他可写目录（如 D:\\GBF-Cache），或先为该目录开启当前用户的写入权限。',
+    cacheDirErrNotReadable:
+      '无法读取该目录内容，请检查当前用户是否具备该目录的读取权限。',
+    cacheDirErrNotADirectory:
+      '所选路径指向的是一个文件或包含非目录层级，请选择有效的文件夹。',
+    cacheDirErrInInstallDir:
+      '不能将缓存目录设在浏览器安装目录（{installDir}）内，否则升级或重装会清空全部缓存。请改选独立目录，或使用默认安全目录（{recommendedDir}）。',
+    cacheDirErrInPortableManagedDir:
+      '不能将缓存目录设在便携版更新替换目录（resources / locales / _update_backup / _update_staging）内，否则更新时会被直接清空。请改选独立目录或默认安全目录（{recommendedDir}）。',
+    cacheDirErrInPortableRoot:
+      '不能直接将便携版程序根目录（{installDir}）设为缓存目录，否则缓存文件会与程序文件混放且更新时极易误删。请改选 {recommendedDir} 或独立目录。',
+    cacheDirRiskInInstallDirWarn:
+      '高风险：当前缓存位于浏览器安装目录（{installDir}）内，覆盖升级或应用内更新会清空全部缓存！如需保留旧缓存免重下，请先点击「打开目录」并完全退出浏览器，手动将缓存（assets 等）剪切到独立目录后再重新选择；直接切回默认安全目录（{recommendedDir}）仅修改配置，不会移动或删除旧文件。',
+    cacheDirRiskInPortableManagedWarn:
+      '高风险：当前缓存位于便携版受管目录（resources / locales / 更新目录）内，应用内更新会直接清空该目录！请先点击「打开目录」并退出浏览器将缓存手动移出，再选择独立目录或默认安全目录（{recommendedDir}）。',
+    cacheDirRiskPortableRootWarn:
+      '提醒：当前缓存直接存放在便携版程序根目录（{installDir}）内，与程序文件混放且手动替换程序包时容易误删。建议先点击「打开目录」并退出浏览器，将缓存移至 {recommendedDir} 或独立目录后再切换配置。',
+    cacheDirRiskHint: '请勿将缓存目录放在浏览器安装目录内，以免更新时被清空。',
+    useRecommendedDir: '切回默认安全目录',
     cacheDirErrSystemDir:
       '不能直接将系统目录或软件安装根目录设为缓存目录，请选择其下方的专用缓存子目录（如 ...\\cache\\gbf\\https）。',
     cacheDirErrRootDir:

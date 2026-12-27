@@ -8,6 +8,7 @@ import {
   APP_REPO_SLUG,
   APP_REPO_URL,
   type AppLanguage,
+  type CacheDirRiskInfo,
   type UpdateInstallMode,
   type UpdateReleaseAssetInfo,
   type UpdateStatusState,
@@ -83,6 +84,12 @@ export interface UpdaterManagerOptions {
   isDirWritableFn?: (dirPath: string) => boolean
   stagePortableZipFn?: typeof stageWindowsPortableZip
   launchPortableSwapperFn?: typeof launchWindowsPortableSwapper
+  getCacheDirRisk?: () => CacheDirRiskInfo | null
+  confirmInstallWithCacheRiskFn?: (options: {
+    parentWindow: BaseWindow | null
+    risk: CacheDirRiskInfo
+    language: AppLanguage
+  }) => Promise<boolean>
 }
 
 export { compareSemver, normalizeVersionString }
@@ -582,6 +589,45 @@ async function defaultPromptDialog(options: {
   return 'not-now'
 }
 
+async function defaultConfirmInstallWithCacheRiskDialog(options: {
+  parentWindow: BaseWindow | null
+  risk: CacheDirRiskInfo
+  language: AppLanguage
+}): Promise<boolean> {
+  const t = (key: string, params?: Record<string, string | number>) =>
+    translate(options.language, key, params)
+  const isPortableManaged = options.risk.kind === 'inside-portable-managed-dir'
+  const dialogOpts: Electron.MessageBoxOptions = {
+    type: 'warning',
+    title: t(
+      isPortableManaged
+        ? 'settings.update.cacheRiskConfirmPortableTitle'
+        : 'settings.update.cacheRiskConfirmTitle',
+    ),
+    message: t(
+      isPortableManaged
+        ? 'settings.update.cacheRiskConfirmPortableMessage'
+        : 'settings.update.cacheRiskConfirmMessage',
+    ),
+    detail: t('settings.update.cacheRiskConfirmDetail', {
+      installDir: options.risk.installDir,
+      recommendedDir: options.risk.recommendedDir,
+    }),
+    buttons: [
+      t('settings.update.cacheRiskConfirmCancelBtn'),
+      t('settings.update.cacheRiskConfirmProceedBtn'),
+    ],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true,
+  }
+  const res =
+    options.parentWindow && !options.parentWindow.isDestroyed()
+      ? await dialog.showMessageBox(options.parentWindow, dialogOpts)
+      : await dialog.showMessageBox(dialogOpts)
+  return res.response === 1
+}
+
 export class UpdaterManager {
   private readonly currentVersion: string
   private readonly isPackaged: boolean
@@ -613,6 +659,10 @@ export class UpdaterManager {
   private readonly fsExistsSyncFn: (p: string) => boolean
   private readonly stagePortableZipFn: typeof stageWindowsPortableZip
   private readonly launchPortableSwapperFn: typeof launchWindowsPortableSwapper
+  private readonly getCacheDirRisk?: () => CacheDirRiskInfo | null
+  private readonly confirmInstallWithCacheRiskFn: NonNullable<
+    UpdaterManagerOptions['confirmInstallWithCacheRiskFn']
+  >
 
   private updater: AutoUpdaterLike | null = null
   private listenersBound = false
@@ -621,6 +671,7 @@ export class UpdaterManager {
   private disposed = false
   private lastCheckManual = false
   private promptInFlight = false
+  private confirmingInstallRisk = false
   private installInProgress = false
   private releasePageUrl: string
   private downloadAbortController: AbortController | null = null
@@ -691,6 +742,9 @@ export class UpdaterManager {
       : loadDefaultAutoUpdater
     this.stagePortableZipFn = options.stagePortableZipFn ?? stageWindowsPortableZip
     this.launchPortableSwapperFn = options.launchPortableSwapperFn ?? launchWindowsPortableSwapper
+    this.getCacheDirRisk = options.getCacheDirRisk
+    this.confirmInstallWithCacheRiskFn =
+      options.confirmInstallWithCacheRiskFn ?? defaultConfirmInstallWithCacheRiskDialog
 
     this.state = {
       phase: 'idle',
@@ -1703,6 +1757,30 @@ export class UpdaterManager {
     })
   }
 
+  private async confirmCacheDirRiskBeforeInstall(
+    expectedKind: CacheDirRiskInfo['kind'],
+  ): Promise<boolean> {
+    if (this.confirmingInstallRisk) {
+      return false
+    }
+    const cacheRisk = this.getCacheDirRisk?.() ?? null
+    if (cacheRisk?.kind !== expectedKind) {
+      return true
+    }
+    this.confirmingInstallRisk = true
+    let proceed = false
+    try {
+      proceed = await this.confirmInstallWithCacheRiskFn({
+        parentWindow: this.getParentWindow?.() ?? null,
+        risk: cacheRisk,
+        language: this.getLanguage(),
+      })
+    } finally {
+      this.confirmingInstallRisk = false
+    }
+    return proceed && !this.disposed
+  }
+
   async installUpdate(): Promise<{ ok: boolean; error?: string }> {
     if (this.disposed) return { ok: false, error: 'Updater disposed' }
     if (this.installInProgress) return { ok: false, error: 'Install already in progress' }
@@ -1718,6 +1796,9 @@ export class UpdaterManager {
       const staged = this.stagedPortable
       if (!staged) {
         return { ok: false, error: 'Portable staging directory unavailable' }
+      }
+      if (!(await this.confirmCacheDirRiskBeforeInstall('inside-portable-managed-dir'))) {
+        return { ok: false }
       }
       this.installInProgress = true
       let tornDown = false
@@ -1753,6 +1834,10 @@ export class UpdaterManager {
 
     if (!this.canAutoInstall) {
       return this.openDownloadPage()
+    }
+
+    if (!(await this.confirmCacheDirRiskBeforeInstall('inside-nsis-install-dir'))) {
+      return { ok: false }
     }
 
     this.installInProgress = true

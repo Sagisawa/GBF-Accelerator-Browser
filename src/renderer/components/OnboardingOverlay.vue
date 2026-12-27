@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
+  AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Palette,
   RefreshCw,
   Search,
+  X,
   Zap,
 } from 'lucide-vue-next'
 import {
@@ -20,6 +22,7 @@ import {
   type GameEntryId,
 } from '@shared/types'
 import { describeExtensionLoadFailure } from '@shared/extensionLoadFailure'
+import { useCacheDirRisk } from '../composables/useCacheDirRisk'
 import { useI18n } from '../i18n'
 import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
 import type { CandidateLatencyEntry } from '../utils/latency'
@@ -153,6 +156,9 @@ watch(
 )
 
 const isEngineConnected = computed(() => store.engineInfo.mode !== 'unavailable')
+const isWindows = computed(
+  () => store.appMeta.platform === 'win32' || store.runtimeStatus?.platform === 'win32',
+)
 
 const engineStatusLabel = computed(() => {
   switch (store.engineInfo.mode) {
@@ -165,13 +171,32 @@ const engineStatusLabel = computed(() => {
   }
 })
 
-const cacheDisplayPath = computed(
-  () =>
+const activeCacheDir = computed(() =>
+  (
     store.runtimeStatus?.cache?.cache_dir ||
     store.goConfig?.cache_dir ||
     store.engineInfo.detectedCacheDir ||
-    t('onboarding.cacheFallbackPath'),
+    ''
+  ).trim(),
 )
+
+const cacheDisplayPath = computed(
+  () => activeCacheDir.value || t('onboarding.cacheFallbackPath'),
+)
+
+const {
+  cacheDirRisk,
+  cacheDirRiskTone,
+  cacheDirRiskMessage,
+  applyingRecommendedDir,
+  applyRecommendedDir: handleUseRecommendedDir,
+} = useCacheDirRisk({
+  activeCacheDir,
+  checkCacheDirAccess: (dir) => store.checkCacheDirAccess(dir),
+  applyCacheDirChange: (dir) => store.applyCacheDirChange(dir),
+  canApply: () => isEngineConnected.value,
+  t,
+})
 
 const tarouSourceLabel = computed(() => {
   const src = store.tarouStatus.sourceSource
@@ -230,9 +255,13 @@ const wizardSteps = computed<
     id: 2,
     title: t('onboarding.step2Title'),
     tone:
-      !isEngineConnected.value || hasProxyError.value
+      !isEngineConnected.value ||
+      hasProxyError.value ||
+      store.cacheFeedback?.tone === 'rose' ||
+      cacheDirRisk.value?.kind === 'inside-nsis-install-dir' ||
+      cacheDirRisk.value?.kind === 'inside-portable-managed-dir'
         ? 'error'
-        : hasEmptyCustomProxy.value
+        : hasEmptyCustomProxy.value || cacheDirRisk.value?.kind === 'portable-install-root'
           ? 'warn'
           : 'ready',
   },
@@ -705,6 +734,9 @@ async function skipOnboardingOnly(): Promise<void> {
             <UiInsetPanel borderless class="font-mono text-[12px] text-label-primary break-all px-3 py-2">
               {{ cacheDisplayPath }}
             </UiInsetPanel>
+            <p v-if="isWindows" class="text-[11px] text-label-tertiary leading-snug">
+              {{ t('accelerator.cacheDirRiskHint') }}
+            </p>
             <div class="flex items-center gap-2 pt-0.5">
               <UiButton variant="desktop" @click="store.pickAndApplyCacheDir()">
                 <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
@@ -715,6 +747,51 @@ async function skipOnboardingOnly(): Promise<void> {
                 {{ t('onboarding.detectAcgPower') }}
               </UiButton>
             </div>
+            <UiInsetPanel
+              v-if="cacheDirRisk"
+              data-testid="onboarding-cache-risk-banner"
+              :tone="cacheDirRiskTone"
+              class="space-y-2 text-[12px]"
+            >
+              <div class="flex items-start gap-2 leading-relaxed">
+                <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+                <span class="min-w-0 break-words">{{ cacheDirRiskMessage }}</span>
+              </div>
+              <div
+                v-if="cacheDirRisk.recommendedDir"
+                class="flex items-center justify-end gap-1.5"
+              >
+                <UiButton
+                  size="xs"
+                  variant="primary"
+                  data-testid="onboarding-cache-risk-default-btn"
+                  :loading="applyingRecommendedDir"
+                  :disabled="!isEngineConnected"
+                  @click="handleUseRecommendedDir"
+                >
+                  {{ t('accelerator.useRecommendedDir') }}
+                </UiButton>
+              </div>
+            </UiInsetPanel>
+            <UiInsetPanel
+              v-if="store.cacheFeedback"
+              data-testid="onboarding-cache-feedback"
+              :tone="store.cacheFeedback.tone"
+              role="status"
+              aria-live="polite"
+              class="flex items-start justify-between gap-2 text-[12px] leading-relaxed"
+            >
+              <span class="min-w-0 break-words">{{ store.cacheFeedback.text }}</span>
+              <button
+                type="button"
+                data-testid="onboarding-cache-feedback-close"
+                class="shrink-0 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                :aria-label="t('common.close')"
+                @click="store.clearCacheFeedback()"
+              >
+                <X class="w-3.5 h-3.5" />
+              </button>
+            </UiInsetPanel>
           </div>
 
           <div class="hairline-t pt-3 flex flex-col gap-2">

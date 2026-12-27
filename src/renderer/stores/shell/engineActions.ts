@@ -73,10 +73,12 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
 
   let observedCacheTaskKind: 'audit' | 'slim' | null = null
   let lastStartedCacheTaskId: string | null = null
+  const inFlightCacheAccessChecks = new Map<string, Promise<CacheDirAccessStatus>>()
 
   function resetTaskTracking(): void {
     observedCacheTaskKind = null
     lastStartedCacheTaskId = null
+    inFlightCacheAccessChecks.clear()
   }
 
   function tr(key: string, params?: Record<string, string | number>): string {
@@ -271,6 +273,8 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
       ok?: boolean
       code?: string
       validation_code?: string
+      install_dir?: string
+      recommended_dir?: string
       error?: string
       message?: string
     }>({
@@ -282,8 +286,15 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
       const errorKey = resolveCacheDirErrorKey(
         resp.data ?? (resp.error ? { error: resp.error } : null),
       )
+      const errorParams: Record<string, string | number> = {}
+      if (typeof resp.data?.install_dir === 'string' && resp.data.install_dir) {
+        errorParams.installDir = resp.data.install_dir
+      }
+      if (typeof resp.data?.recommended_dir === 'string' && resp.data.recommended_dir) {
+        errorParams.recommendedDir = resp.data.recommended_dir
+      }
       statusMessage.value =
-        (errorKey ? tr(errorKey) : null) ??
+        (errorKey ? tr(errorKey, errorParams) : null) ??
         resp.data?.message ??
         resp.data?.error ??
         resp.error ??
@@ -611,7 +622,18 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
         writable: Boolean(fallbackPath),
       }
     }
-    return window.gbfShell.checkCacheDirAccess(dirPath)
+    const key = (dirPath ?? '').trim()
+    const existing = inFlightCacheAccessChecks.get(key)
+    if (existing) {
+      return existing
+    }
+    const pending = window.gbfShell.checkCacheDirAccess(dirPath).finally(() => {
+      if (inFlightCacheAccessChecks.get(key) === pending) {
+        inFlightCacheAccessChecks.delete(key)
+      }
+    })
+    inFlightCacheAccessChecks.set(key, pending)
+    return pending
   }
 
   function clearLogView(): void {

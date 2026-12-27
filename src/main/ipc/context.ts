@@ -1,11 +1,16 @@
 import type { BaseWindow, MenuItemConstructorOptions, WebContents } from 'electron'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 import type {
+  CacheDirRiskInfo,
   DockState,
   EngineReconnectResult,
   ProfileActionResult,
   SetProfileDockModeInput,
 } from '@shared/types'
+import type {
+  CacheDirAccessProbeResult,
+  CacheDirReadWriteValidationResult,
+} from '../cacheDirSafety'
 import type { AppSettingsManager } from '../appSettingsManager'
 import type { BookmarkManager } from '../bookmarkManager'
 import type { DataManagementService } from '../dataManagementService'
@@ -59,6 +64,9 @@ export interface IpcBridgeDeps {
   diagnosticsSink?: DiagnosticsSink
   reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   onSseStatusObserved?: (payload: unknown) => void
+  assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
+  validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
+  probeCacheDirAccess?: (dirPath: string) => CacheDirAccessProbeResult
 }
 
 export interface IpcContext {
@@ -76,6 +84,9 @@ export interface IpcContext {
   readonly coordinator: RuntimeCoordinator
   readonly diagnosticsSink?: DiagnosticsSink
   readonly reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
+  readonly assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
+  readonly validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
+  readonly probeCacheDirAccess?: (dirPath: string) => CacheDirAccessProbeResult
   readonly tabOverflowMenu: TabOverflowMenuWindow
   readonly raidIdAutoPaster: RaidIdAutoPaster
   resolveRuntime(sender: WebContents): ProfileRuntime | null

@@ -120,6 +120,10 @@ export class UpdateDialogWindow {
     }
   }
 
+  isOpen(): boolean {
+    return Boolean(this.win && !this.win.isDestroyed())
+  }
+
   owns(webContents: WebContents): boolean {
     return Boolean(this.win && !this.win.isDestroyed() && this.win.webContents === webContents)
   }

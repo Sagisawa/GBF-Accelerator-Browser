@@ -114,6 +114,21 @@ describe('i18n dictionaries', () => {
     expect(resolveCacheDirErrorKey({ code: 'CACHE_DIR_OPEN_FAILED' })).toBe(
       'accelerator.cacheDirErrOpenFailed',
     )
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_CACHE_DIR_IN_INSTALL_DIR' })).toBe(
+      'accelerator.cacheDirErrInInstallDir',
+    )
+    expect(
+      resolveCacheDirErrorKey({ validation_code: 'ERR_CACHE_DIR_IN_PORTABLE_MANAGED_DIR' }),
+    ).toBe('accelerator.cacheDirErrInPortableManagedDir')
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_CACHE_DIR_IN_PORTABLE_ROOT' })).toBe(
+      'accelerator.cacheDirErrInPortableRoot',
+    )
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_DIRECTORY_NOT_READABLE' })).toBe(
+      'accelerator.cacheDirErrNotReadable',
+    )
+    expect(resolveCacheDirErrorKey({ validation_code: 'ERR_NOT_A_DIRECTORY' })).toBe(
+      'accelerator.cacheDirErrNotADirectory',
+    )
     expect(
       resolveCacheDirErrorKey({
         error: 'invalid cache directory (ERR_DIRECTORY_NOT_WRITABLE): Access is denied',

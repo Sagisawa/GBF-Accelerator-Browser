@@ -1,12 +1,20 @@
-import fs from 'node:fs'
-import { dialog, shell, type WebContents } from 'electron'
+import path from 'node:path'
+import { app, dialog, shell, type WebContents } from 'electron'
 import { redactDiagnosticsText } from '@shared/diagnostics'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   CacheDirAccessStatus,
+  CacheDirRiskInfo,
   EngineControlResponse,
   EngineReconnectResult,
 } from '@shared/types'
+import {
+  assessCacheDirRisk,
+  getCacheDirRiskValidationCode,
+  isCacheDirBlockedRisk,
+  probeCacheDirAccess,
+  validateCacheDirReadWrite,
+} from '../cacheDirSafety'
 import { normalizeCacheDir } from '../cacheDiscovery'
 import { CaPinningRecoveryController } from '../caPinningRecovery'
 import type { DiagnosticsSink } from '../diagnostics'
@@ -302,6 +310,12 @@ export class SseStreamController {
         })
       }
       this.onStatusPayload?.(parsed)
+      if (parsed && typeof parsed === 'object') {
+        const cacheObj = (parsed as { cache?: { cache_dir?: unknown } }).cache
+        if (typeof cacheObj?.cache_dir === 'string' && cacheObj.cache_dir.trim()) {
+          this.engineManager.updateDetectedCacheDir?.(cacheObj.cache_dir)
+        }
+      }
       for (const runtime of runtimes) {
         const rtWithShell = runtime as ProfileRuntime & {
           sendToShell?: (channel: string, payload: unknown) => void
@@ -403,7 +417,49 @@ export class SseStreamController {
   }
 }
 
+function resolveDefaultCacheDirRisk(
+  dirPath: string,
+  relativeBaseDir?: string,
+): CacheDirRiskInfo | null {
+  if (!app?.isPackaged || process.platform !== 'win32' || typeof app.getPath !== 'function') {
+    return null
+  }
+  let userDataDir = ''
+  try {
+    userDataDir = app.getPath('userData')
+  } catch {
+    return null
+  }
+  return assessCacheDirRisk({
+    cacheDir: dirPath,
+    isPackaged: true,
+    platform: process.platform,
+    execPath: process.execPath,
+    userDataDir,
+    ...(relativeBaseDir ? { relativeBaseDir } : {}),
+  })
+}
+
+function resolveCandidateCacheDirPath(rawCacheDir: string, engineCwd?: string): string {
+  const trimmed = rawCacheDir.trim()
+  if (!trimmed) return ''
+  if (path.isAbsolute(trimmed)) return trimmed
+  if (engineCwd) {
+    return path.resolve(engineCwd, trimmed)
+  }
+  return path.resolve(trimmed)
+}
+
 export function registerEngineIpc(ctx: IpcContext): void {
+  const resolveCacheDirRisk = (dirPath: string, relativeBaseDir?: string): CacheDirRiskInfo | null =>
+    ctx.assessCacheDirRisk
+      ? ctx.assessCacheDirRisk(dirPath)
+      : resolveDefaultCacheDirRisk(dirPath, relativeBaseDir)
+  const checkCacheDirReadWrite =
+    ctx.validateCacheDirReadWrite ?? ((dirPath: string) => validateCacheDirReadWrite(dirPath))
+  const probeAccess =
+    ctx.probeCacheDirAccess ?? ((dirPath: string) => probeCacheDirAccess(dirPath))
+
   handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
 
   const fallbackRecovery = ctx.reconnectEngineAndRepin
@@ -499,6 +555,64 @@ export function registerEngineIpc(ctx: IpcContext): void {
         return { ok: false, status: 400, data: null, error: 'Invalid control path' }
       }
 
+      const normalizedPathname = targetUrl.pathname.replace(/\/+$/, '')
+      let pendingValidatedCacheDir: string | null = null
+      let outboundBody: unknown = req.body
+      if (
+        method === 'POST' &&
+        normalizedPathname === '/api/config/apply' &&
+        req.body &&
+        typeof req.body === 'object' &&
+        !Array.isArray(req.body)
+      ) {
+        const rawCacheDir = (req.body as { cache_dir?: unknown }).cache_dir
+        if (typeof rawCacheDir === 'string' && rawCacheDir.trim()) {
+          const trimmedCacheDir = rawCacheDir.trim()
+          // Resolve relative cache_dir against the Go sidecar's working directory
+          // (`path.dirname(binaryPath)`) so Electron guards and Go operate on the exact same path.
+          const engineCwd = info.binaryPath ? path.dirname(info.binaryPath) : undefined
+          const absoluteCandidate = resolveCandidateCacheDirPath(trimmedCacheDir, engineCwd)
+          const risk = resolveCacheDirRisk(absoluteCandidate, engineCwd)
+          if (risk && isCacheDirBlockedRisk(risk)) {
+            const code = getCacheDirRiskValidationCode(risk)
+            return {
+              ok: false,
+              status: 400,
+              data: {
+                ok: false,
+                code,
+                validation_code: code,
+                install_dir: risk.installDir,
+                recommended_dir: risk.recommendedDir,
+                error:
+                  'Cache directory cannot be placed inside the application installation directory',
+              },
+            }
+          }
+          const normalized = normalizeCacheDir(absoluteCandidate)
+          const rwCheck = checkCacheDirReadWrite(normalized)
+          if (!rwCheck.ok && rwCheck.code) {
+            return {
+              ok: false,
+              status: 400,
+              data: {
+                ok: false,
+                code: rwCheck.code,
+                validation_code: rwCheck.code,
+                error: rwCheck.error ?? 'Cache directory is not readable or writable',
+              },
+            }
+          }
+          pendingValidatedCacheDir = normalized
+          if (!path.isAbsolute(trimmedCacheDir)) {
+            outboundBody = {
+              ...(req.body as Record<string, unknown>),
+              cache_dir: normalized,
+            }
+          }
+        }
+      }
+
       try {
         const timeoutMs = targetUrl.pathname.startsWith('/api/cache/migrate-standard')
           ? 120000
@@ -508,8 +622,8 @@ export function registerEngineIpc(ctx: IpcContext): void {
             : 8000
         const resp = await fetch(targetUrl.toString(), {
           method,
-          headers: req.body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-          body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
+          headers: outboundBody !== undefined ? { 'Content-Type': 'application/json' } : undefined,
+          body: outboundBody !== undefined ? JSON.stringify(outboundBody) : undefined,
           signal: AbortSignal.timeout(timeoutMs),
         })
         const text = await resp.text()
@@ -518,6 +632,20 @@ export function registerEngineIpc(ctx: IpcContext): void {
           parsed = text ? JSON.parse(text) : null
         } catch {
           parsed = text
+        }
+        if (resp.ok) {
+          if (pendingValidatedCacheDir) {
+            ctx.engineManager.updateDetectedCacheDir?.(pendingValidatedCacheDir)
+          } else if (
+            normalizedPathname === '/api/cache/migrate-standard' &&
+            parsed &&
+            typeof parsed === 'object'
+          ) {
+            const migratedDir = (parsed as { new_dir?: unknown }).new_dir
+            if (typeof migratedDir === 'string' && migratedDir.trim()) {
+              ctx.engineManager.updateDetectedCacheDir?.(migratedDir)
+            }
+          }
         }
         if (targetUrl.pathname === '/api/health/repair' && resp.ok) {
           try {
@@ -603,50 +731,15 @@ export function registerEngineIpc(ctx: IpcContext): void {
           error: 'Cache directory path is empty',
         }
       }
-      try {
-        const stat = fs.statSync(normalized)
-        if (!stat.isDirectory()) {
-          return {
-            path: normalized,
-            exists: false,
-            readable: false,
-            writable: false,
-            error: 'Target path is not a directory',
-          }
-        }
-      } catch (err) {
-        return {
-          path: normalized,
-          exists: false,
-          readable: false,
-          writable: false,
-          error: err instanceof Error ? err.message : String(err),
-        }
-      }
-
-      let readable = false
-      let writable = false
-      let accessError: string | undefined
-      try {
-        fs.accessSync(normalized, fs.constants.R_OK)
-        readable = true
-      } catch (err) {
-        accessError = err instanceof Error ? err.message : String(err)
-      }
-      try {
-        fs.accessSync(normalized, fs.constants.W_OK)
-        writable = true
-      } catch (err) {
-        if (!accessError) {
-          accessError = err instanceof Error ? err.message : String(err)
-        }
-      }
+      const risk = resolveCacheDirRisk(normalized)
+      const access = probeAccess(normalized)
       return {
         path: normalized,
-        exists: true,
-        readable,
-        writable,
-        ...(accessError ? { error: accessError } : {}),
+        exists: access.exists,
+        readable: access.readable,
+        writable: access.writable,
+        ...(risk ? { risk } : {}),
+        ...(access.error ? { error: access.error } : {}),
       }
     },
   )

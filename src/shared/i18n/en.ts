@@ -435,6 +435,17 @@ export const en: TranslationSchema = {
       dialogViewReleaseBtn: 'View on GitHub',
       dialogInstallingBtn: 'Preparing Restart...',
       openDialogBtn: 'Open Update Window',
+      cacheRiskTitle: 'Warning before updating: Cache is inside the install folder',
+      cacheRiskBody: 'Your static asset cache is currently inside the browser installation folder ({installDir}). Installing this update will wipe that folder and delete your cache. Quit the browser first, manually move the cache folders (such as assets) to a separate folder (e.g. {recommendedDir}), then re-select it after updating.',
+      cacheRiskPortableTitle: 'Warning before updating: Cache is inside a portable managed folder',
+      cacheRiskPortableBody: 'Your static asset cache is currently inside a portable update-managed folder (resources / locales / update dir), which will be wiped during the in-app update. Quit the browser first, move your cache to a separate folder (e.g. {recommendedDir}), then re-select it after updating.',
+      cacheRiskConfirmTitle: 'Cache is inside the install folder — updating will wipe it',
+      cacheRiskConfirmMessage: 'Your static asset cache is stored inside the browser installation directory. Installing this update will delete everything in that folder.',
+      cacheRiskConfirmPortableTitle: 'Cache is inside a portable managed folder — updating will wipe it',
+      cacheRiskConfirmPortableMessage: 'Your static asset cache is stored inside a portable update-managed directory (resources / locales / update dir). Continuing the update will wipe all cache files in that folder.',
+      cacheRiskConfirmDetail: 'Install folder: {installDir}\nRecommended safe folder: {recommendedDir}\n\nClick "Cancel Update" first, quit the browser, move the cache files (assets, hosts, .gbf_cache, .gbf_meta_index.v1) to a separate folder, and then run the update.',
+      cacheRiskConfirmCancelBtn: 'Cancel Update (Move Cache First)',
+      cacheRiskConfirmProceedBtn: 'Continue Update Anyway',
     },
     floatingBall: {
       title: 'Liquid Glass Floating Balls',
@@ -885,6 +896,9 @@ export const en: TranslationSchema = {
       cacheDirTitle: 'Cache Directory Permissions',
       cacheDirMissing: 'Cache directory does not exist or cannot be accessed',
       cacheDirNotWritable: 'Cache directory lacks read/write permissions',
+      cacheDirInInstallDir: 'Cache is inside the browser install folder ({installDir}) and will be wiped during updates',
+      cacheDirInPortableManagedDir: 'Cache is inside a portable managed folder (resources / locales / update dir) and will be wiped on update',
+      cacheDirPortableRoot: 'Cache is directly in the portable app root and risks accidental deletion; move to data\\cache\\gbf\\https or a separate folder',
       cacheDirMacNonStandard: 'Non-standard macOS cache path; migrating to standard folder is recommended',
       cacheDirUnresolved: 'Cache directory path is not resolved yet',
       cacheDirWritable: 'Directory exists and is readable & writable',
@@ -995,7 +1009,25 @@ export const en: TranslationSchema = {
     acgpNotFound: 'No ACGPower cache found in standard locations',
     openFolderFailed: 'Failed to open cache folder',
     cacheDirErrNotWritable:
-      'This folder is not writable (Program Files is often protected by Windows permissions). Move ACGPower out of Program Files (e.g. D:\\Acgpower) or grant write permission to this folder.',
+      'This folder is not writable (Program Files is often protected by Windows permissions). Choose another writable folder (e.g. D:\\GBF-Cache) or grant write permission to this folder.',
+    cacheDirErrNotReadable:
+      'Cannot read this folder. Please verify that your account has read permission for this directory.',
+    cacheDirErrNotADirectory:
+      'The selected path points to a file or has a non-directory ancestor. Please choose a valid folder.',
+    cacheDirErrInInstallDir:
+      'Cannot set the cache inside the browser install folder ({installDir}), because updates or reinstalls will wipe it. Choose a separate folder or use the safe default ({recommendedDir}).',
+    cacheDirErrInPortableManagedDir:
+      'Cannot set the cache inside a portable update-managed folder (resources / locales / _update_backup / _update_staging), because updates will wipe it. Choose a separate folder or the safe default ({recommendedDir}).',
+    cacheDirErrInPortableRoot:
+      'Cannot set the portable app root ({installDir}) directly as the cache folder, as cache files mix with binaries and can be lost when upgrading. Choose {recommendedDir} or a separate folder.',
+    cacheDirRiskInInstallDirWarn:
+      'High risk: Your cache is inside the browser install folder ({installDir}) and will be wiped by updates! To keep existing files without re-downloading, click "Open Folder" first, quit the browser completely, move cache items (assets, etc.) to a separate folder, then re-select it. Switching to the default folder ({recommendedDir}) only updates the setting and does not move or delete old files.',
+    cacheDirRiskInPortableManagedWarn:
+      'High risk: Your cache is inside a portable managed folder (resources / locales / update folder) and will be wiped on in-app update! Click "Open Folder", quit the browser, move the cache out manually, then select a separate folder or the safe default ({recommendedDir}).',
+    cacheDirRiskPortableRootWarn:
+      'Notice: Your cache is directly in the portable app root ({installDir}), mixed with program files and easy to delete during manual upgrades. Click "Open Folder", quit the browser, move cache files to {recommendedDir} or a separate folder, then update the path.',
+    cacheDirRiskHint: 'Do not place the cache inside the browser installation folder, or updates will wipe it.',
+    useRecommendedDir: 'Use Safe Default Folder',
     cacheDirErrSystemDir:
       'System directories and application install roots cannot be used directly as cache directories. Choose a dedicated subdirectory inside (e.g. ...\\cache\\gbf\\https).',
     cacheDirErrRootDir:

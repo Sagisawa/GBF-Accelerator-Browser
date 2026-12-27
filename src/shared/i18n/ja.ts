@@ -435,6 +435,17 @@ export const ja: TranslationSchema = {
       dialogViewReleaseBtn: 'リリースページ',
       dialogInstallingBtn: '再起動を準備中...',
       openDialogBtn: '更新ウィンドウを開く',
+      cacheRiskTitle: '更新前の警告：キャッシュがインストールフォルダ内にあります',
+      cacheRiskBody: '現在の静的キャッシュはブラウザのインストール先（{installDir}）内に保存されており、更新を実行するとフォルダごと消去されます。先にアプリを終了してキャッシュ（assets 等）を独立フォルダ（例: {recommendedDir}）へ手動移動し、更新後に再指定してください。',
+      cacheRiskPortableTitle: '更新前の警告：キャッシュがポータブル版管理フォルダ内にあります',
+      cacheRiskPortableBody: '現在の静的キャッシュはポータブル版の更新対象フォルダ（resources / locales / 更新用フォルダ）内にあり、アプリ内更新でそのまま消去されます。先にアプリを終了してキャッシュを独立フォルダ（例: {recommendedDir}）へ退避し、更新後に再指定してください。',
+      cacheRiskConfirmTitle: 'キャッシュがインストール先内にあり、更新で消去されます',
+      cacheRiskConfirmMessage: '現在の静的リソースキャッシュはインストールフォルダ内にあります。このまま更新を実行するとキャッシュがすべて消去されます。',
+      cacheRiskConfirmPortableTitle: 'キャッシュがポータブル版管理フォルダ内にあり、更新で消去されます',
+      cacheRiskConfirmPortableMessage: '現在の静的リソースキャッシュはポータブル版の更新対象フォルダ（resources / locales / 更新用フォルダ）内にあります。このまま更新するとキャッシュが消去されます。',
+      cacheRiskConfirmDetail: 'インストール先：{installDir}\n推奨の安全な保存先：{recommendedDir}\n\n先に「更新をキャンセル」を押し、アプリを完全に終了してからキャッシュ（assets / hosts / .gbf_cache / .gbf_meta_index.v1）を別フォルダへ移動したうえで更新してください。',
+      cacheRiskConfirmCancelBtn: '更新をキャンセル（先に退避）',
+      cacheRiskConfirmProceedBtn: 'このまま更新を続行',
     },
     floatingBall: {
       title: 'ガラス調浮遊ボタン',
@@ -885,6 +896,9 @@ export const ja: TranslationSchema = {
       cacheDirTitle: 'キャッシュフォルダ権限',
       cacheDirMissing: 'キャッシュフォルダが存在しないかアクセスできません',
       cacheDirNotWritable: 'キャッシュフォルダへの読み書き権限がありません',
+      cacheDirInInstallDir: 'キャッシュがインストール先（{installDir}）内にあり、更新時にすべて消去されます',
+      cacheDirInPortableManagedDir: 'キャッシュがポータブル版の管理対象フォルダ（resources / locales / 更新用フォルダ）内にあり、更新時に消去されます',
+      cacheDirPortableRoot: 'キャッシュがポータブル版の直下に混在しており、手動更新時に誤削除されやすいため data\\cache\\gbf\\https または別フォルダへの移動を推奨します',
       cacheDirMacNonStandard: 'macOS の非標準フォルダを使用中です。標準フォルダへの移行を推奨します',
       cacheDirUnresolved: 'キャッシュフォルダがまだ確定していません',
       cacheDirWritable: 'フォルダは存在し、読み書き権限も正常です',
@@ -995,7 +1009,25 @@ export const ja: TranslationSchema = {
     acgpNotFound: '標準パスから ACGPower キャッシュを検出できませんでした',
     openFolderFailed: 'キャッシュフォルダを開けませんでした',
     cacheDirErrNotWritable:
-      'このフォルダには書き込み権限がありません（Program Files は Windows の権限で保護されている場合があります）。ACGPower を Program Files 外（例: D:\\Acgpower）へ移動するか、書き込み権限を付与してください。',
+      'このフォルダには書き込み権限がありません（Program Files は Windows の権限で保護されている場合があります）。書き込み可能な別フォルダ（例: D:\\GBF-Cache）を選ぶか、書き込み権限を付与してください。',
+    cacheDirErrNotReadable:
+      'このフォルダを読み取れません。現在のユーザーに読み取り権限があるか確認してください。',
+    cacheDirErrNotADirectory:
+      '指定されたパスはファイルまたはフォルダ以外の経路を含んでいます。有効なフォルダを選択してください。',
+    cacheDirErrInInstallDir:
+      'ブラウザのインストール先（{installDir}）内はキャッシュ保存先に指定できません（更新や再インストール時に全消去されます）。別の独立フォルダまたは安全な既定フォルダ（{recommendedDir}）を選択してください。',
+    cacheDirErrInPortableManagedDir:
+      'ポータブル版の更新対象フォルダ（resources / locales / _update_backup / _update_staging）内はキャッシュ保存先に指定できません（更新時に消去されます）。別の独立フォルダまたは既定フォルダ（{recommendedDir}）を選択してください。',
+    cacheDirErrInPortableRoot:
+      'ポータブル版のルートフォルダ（{installDir}）直下は実行ファイルと混在し更新時に失われやすいため指定できません。{recommendedDir} または独立フォルダを選択してください。',
+    cacheDirRiskInInstallDirWarn:
+      '高リスク：現在のキャッシュはインストール先（{installDir}）内にあり、更新時にすべて消去されます！再ダウンロードを避けるには、先に「フォルダを開く」を押してアプリを完全終了し、キャッシュ（assets 等）を独立フォルダへ移動してから再選択してください。既定フォルダ（{recommendedDir}）への切替は設定変更のみで旧ファイルは移動・削除しません。',
+    cacheDirRiskInPortableManagedWarn:
+      '高リスク：現在のキャッシュはポータブル版の管理対象フォルダ（resources / locales / 更新用フォルダ）内にあり、アプリ内更新で消去されます！先に「フォルダを開く」からアプリ終了後に退避し、独立フォルダまたは既定フォルダ（{recommendedDir}）へ変更してください。',
+    cacheDirRiskPortableRootWarn:
+      '注意：現在のキャッシュがポータブル版ルート（{installDir}）直下に置かれており、手動更新時に誤削除される恐れがあります。先に「フォルダを開く」からアプリ終了後に {recommendedDir} または独立フォルダへ移動してから設定を切り替えてください。',
+    cacheDirRiskHint: '更新時の消去を防ぐため、ブラウザのインストールフォルダ内には保存しないでください。',
+    useRecommendedDir: '安全な既定フォルダへ切替',
     cacheDirErrSystemDir:
       'システムフォルダやアプリのインストール直下はキャッシュ先に指定できません。配下の専用サブフォルダ（例: ...\\cache\\gbf\\https）を指定してください。',
     cacheDirErrRootDir:

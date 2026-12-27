@@ -2030,4 +2030,118 @@ describe('GitHub web fallback enrichment (Atom + expanded_assets)', () => {
     expect(state.selectedAsset?.sha256).toBe(SAMPLE_EXE_SHA)
     mgr.dispose()
   })
+
+  it('prompts for confirmation before NSIS quitAndInstall when cache_dir is inside install dir', async () => {
+    const adapter = new MockAutoUpdater()
+    const shutdownSpy = vi.fn(async () => {})
+    let confirmResult = false
+    const confirmSpy = vi.fn(async () => confirmResult)
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      resourcesPath: 'C:\\App\\resources',
+      execPath: 'C:\\App\\GBF Accelerator Browser.exe',
+      fsExistsSync: (p) => p.endsWith('app-update.yml'),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'Uninstall GBF Accelerator Browser.exe'],
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      updaterAdapter: adapter,
+      showPromptDialogFn: async () => 'not-now',
+      onBeforeInstallShutdown: shutdownSpy,
+      getCacheDirRisk: () => ({
+        kind: 'inside-nsis-install-dir',
+        installDir: 'C:\\App',
+        recommendedDir: 'C:\\Users\\Alice\\AppData\\Roaming\\GBF Accelerator Browser\\cache\\gbf\\https',
+      }),
+      confirmInstallWithCacheRiskFn: confirmSpy,
+    })
+
+    await mgr.checkForUpdates({ manual: true })
+    adapter.emit('update-downloaded', { version: '1.9.0' })
+    expect(mgr.getState().phase).toBe('downloaded')
+
+    // User cancels -> no shutdown, no quitAndInstall, phase stays downloaded without error
+    const cancelled = await mgr.installUpdate()
+    expect(cancelled).toEqual({ ok: false })
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(shutdownSpy).not.toHaveBeenCalled()
+    expect(adapter.quitAndInstallCalls).toHaveLength(0)
+    expect(mgr.getState().phase).toBe('downloaded')
+    expect(mgr.getState().error).toBeNull()
+
+    // User explicitly confirms -> proceeds cleanly
+    confirmResult = true
+    const confirmed = await mgr.installUpdate()
+    expect(confirmed).toEqual({ ok: true })
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(shutdownSpy).toHaveBeenCalledTimes(1)
+    expect(adapter.quitAndInstallCalls).toEqual([[false, true]])
+    mgr.dispose()
+  })
+
+  it('prompts for confirmation before portable self-update when cache_dir is inside portable managed dir', async () => {
+    const shutdownSpy = vi.fn(async () => {})
+    const launchSwapperSpy = vi.fn(() => 'C:\\Temp\\swap.ps1')
+    const afterDetachedSpy = vi.fn()
+    let confirmResult = false
+    const confirmSpy = vi.fn(async () => confirmResult)
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: 'D:\\Portable\\GBF Accelerator Browser.exe',
+      userDataPath: 'D:\\Portable\\data',
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      onBeforeInstallShutdown: shutdownSpy,
+      onAfterDetachedLaunch: afterDetachedSpy,
+      launchPortableSwapperFn: launchSwapperSpy,
+      getCacheDirRisk: () => ({
+        kind: 'inside-portable-managed-dir',
+        installDir: 'D:\\Portable',
+        recommendedDir: 'D:\\Portable\\data\\cache\\gbf\\https',
+      }),
+      confirmInstallWithCacheRiskFn: confirmSpy,
+    })
+
+    // Seed downloaded portable state directly for focused install guard testing
+    const internal = mgr as unknown as {
+      state: { phase: string }
+      stagedPortable: { targetDir: string; unpackedDir: string; stagingDir: string; exeName: string }
+    }
+    internal.state.phase = 'downloaded'
+    internal.stagedPortable = {
+      targetDir: 'D:\\Portable',
+      unpackedDir: 'D:\\Portable\\data\\_update_staging\\unpacked',
+      stagingDir: 'D:\\Portable\\data\\_update_staging',
+      exeName: 'GBF Accelerator Browser.exe',
+    }
+
+    const cancelled = await mgr.installUpdate()
+    expect(cancelled).toEqual({ ok: false })
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(shutdownSpy).not.toHaveBeenCalled()
+    expect(launchSwapperSpy).not.toHaveBeenCalled()
+
+    confirmResult = true
+    const confirmed = await mgr.installUpdate()
+    expect(confirmed).toEqual({ ok: true })
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(shutdownSpy).toHaveBeenCalledTimes(1)
+    expect(launchSwapperSpy).toHaveBeenCalledTimes(1)
+    expect(afterDetachedSpy).toHaveBeenCalledTimes(1)
+    mgr.dispose()
+  })
 })

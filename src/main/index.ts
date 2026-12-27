@@ -22,10 +22,12 @@ import {
   type AppLanguage,
   type AppSettings,
   type AppTheme,
+  type CacheDirRiskInfo,
   type DockState,
   type ProfileActionResult,
   type QuickSiteItem,
   type SetProfileDockModeInput,
+  type UpdateDialogSnapshot,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
 import type { CorruptJsonFileReport } from './atomicFile'
@@ -38,6 +40,7 @@ import {
 import { installMacApplicationMenu } from './appMenu'
 import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
+import { assessCacheDirRisk } from './cacheDirSafety'
 import { CaPinningRecoveryController } from './caPinningRecovery'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
@@ -902,11 +905,7 @@ async function bootstrap(): Promise<void> {
         appOverlayPool.syncLanguage(settings.language)
       }
       if ((changes.theme || changes.language) && updaterManager) {
-        updateDialogWindow?.pushSnapshot({
-          state: updaterManager.getState(),
-          theme: settings.theme,
-          language: settings.language,
-        })
+        updateDialogWindow?.pushSnapshot(buildUpdateDialogSnapshot())
       }
       if (changes.extensionDesktopNotificationDisabled) {
         extensionNotificationOverlay?.clearAll()
@@ -1035,10 +1034,58 @@ async function bootstrap(): Promise<void> {
     },
   })
 
+  function getCurrentCacheDirRisk(): CacheDirRiskInfo | null {
+    const activeDir = engineManager?.getInfo().detectedCacheDir ?? ''
+    if (!activeDir) return null
+    return assessCacheDirRisk({
+      cacheDir: activeDir,
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      execPath: process.execPath,
+      userDataDir,
+    })
+  }
+
+  function buildUpdateDialogSnapshot(): UpdateDialogSnapshot {
+    const settings = appSettingsManager?.getSettings()
+    return {
+      state: updaterManager
+        ? updaterManager.getState()
+        : {
+            phase: 'idle',
+            currentVersion: resolveAppVersion(appRootDir),
+            availableVersion: null,
+            releaseDate: null,
+            releaseNotes: null,
+            progress: null,
+            canAutoInstall: false,
+            installMode: 'none',
+            selectedAsset: null,
+            availableAssets: [],
+            platform: process.platform,
+            downloadedFilePath: null,
+            canOpenDownloadedFile: false,
+            stageNote: null,
+            isPackaged: app.isPackaged,
+            dismissed: false,
+            lastCheckedAt: null,
+            error: null,
+          },
+      theme: settings?.theme ?? 'light',
+      language: settings?.language ?? 'zh',
+      cacheDirRisk: getCurrentCacheDirRisk(),
+    }
+  }
+
   engineManager = new EngineManager({
     userDataDir,
     resourcesPath: process.resourcesPath,
     appRootDir,
+    runtimeEnv: {
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      execPath: process.execPath,
+    },
     diagnosticsSink: diagnostics.getSink(),
     deps: {
       attachPortCheckFn: isTcpPortOpen,
@@ -1051,6 +1098,9 @@ async function bootstrap(): Promise<void> {
   })
   engineManager.setOnInfoChanged((info) => {
     broadcastToAllShells(IPC_CHANNELS.ENGINE_INFO_CHANGED, info)
+    if (updaterManager && updateDialogWindow?.isOpen()) {
+      updateDialogWindow.pushSnapshot(buildUpdateDialogSnapshot())
+    }
   })
 
   const engineStartPromise = engineManager.start().catch((err) => {
@@ -1206,35 +1256,7 @@ async function bootstrap(): Promise<void> {
     preloadDir: PRELOAD_DIR,
     rendererDir: RENDERER_DIR,
     getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
-    getSnapshot: () => {
-      const settings = appSettingsManager?.getSettings()
-      return {
-        state: updaterManager
-          ? updaterManager.getState()
-          : {
-              phase: 'idle',
-              currentVersion: resolveAppVersion(appRootDir),
-              availableVersion: null,
-              releaseDate: null,
-              releaseNotes: null,
-              progress: null,
-              canAutoInstall: false,
-              installMode: 'none',
-              selectedAsset: null,
-              availableAssets: [],
-              platform: process.platform,
-              downloadedFilePath: null,
-              canOpenDownloadedFile: false,
-              stageNote: null,
-              isPackaged: app.isPackaged,
-              dismissed: false,
-              lastCheckedAt: null,
-              error: null,
-            },
-        theme: settings?.theme ?? 'light',
-        language: settings?.language ?? 'zh',
-      }
-    },
+    getSnapshot: () => buildUpdateDialogSnapshot(),
     onAction: async (action, payload) => {
       if (!updaterManager) {
         return { ok: false, error: 'UpdaterManager unavailable' }
@@ -1303,6 +1325,7 @@ async function bootstrap(): Promise<void> {
     },
     getLanguage,
     getParentWindow: () => getPrimaryRuntime()?.getMainWindow() ?? null,
+    getCacheDirRisk: getCurrentCacheDirRisk,
     fetchFn: createElectronManualRedirectFetch({
       fallbackFetch: net.fetch.bind(net),
       netRequest: net.request.bind(net),
@@ -1318,12 +1341,7 @@ async function bootstrap(): Promise<void> {
           : Promise.resolve('not-now'),
     onStateChanged: (state) => {
       broadcastToAllShells(IPC_CHANNELS.UPDATE_STATE_CHANGED, state)
-      const settings = appSettingsManager?.getSettings()
-      updateDialogWindow?.pushSnapshot({
-        state,
-        theme: settings?.theme ?? 'light',
-        language: settings?.language ?? 'zh',
-      })
+      updateDialogWindow?.pushSnapshot(buildUpdateDialogSnapshot())
     },
     onBeforeInstallShutdown: async () => {
       isInstallingUpdate = true

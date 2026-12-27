@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-vue-next'
 import { isDarwinStandardAppCacheDir } from '@shared/platform'
+import { useCacheDirRisk } from '../../composables/useCacheDirRisk'
 import {
   formatByteSize,
   useShellStore,
@@ -52,6 +53,9 @@ function readDarwinMigrateDismissed(): boolean {
 }
 
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
+const isWindows = computed(
+  () => store.appMeta.platform === 'win32' || store.runtimeStatus?.platform === 'win32',
+)
 const activeCacheDir = computed(
   () =>
     store.runtimeStatus?.cache?.cache_dir ||
@@ -59,6 +63,19 @@ const activeCacheDir = computed(
     store.engineInfo.detectedCacheDir ||
     '',
 )
+const {
+  cacheDirRisk,
+  cacheDirRiskTone,
+  cacheDirRiskMessage,
+  applyingRecommendedDir,
+  applyRecommendedDir: handleUseRecommendedDir,
+} = useCacheDirRisk({
+  activeCacheDir,
+  checkCacheDirAccess: (dir) => store.checkCacheDirAccess(dir),
+  applyCacheDirChange: (dir) => store.applyCacheDirChange(dir),
+  canApply: () => isConnected.value && !migratingStandard.value,
+  t,
+})
 const isDarwinNonStandardCache = computed(
   () =>
     isConnected.value &&
@@ -280,6 +297,55 @@ onBeforeUnmount(() => {
 
     <UiInsetPanel borderless class="font-mono text-fs-12 text-label-primary break-all leading-relaxed px-3 py-2">
       {{ activeCacheDir || '-' }}
+    </UiInsetPanel>
+
+    <p v-if="isWindows" class="text-fs-11 text-label-tertiary leading-snug -mt-1">
+      {{ t('accelerator.cacheDirRiskHint') }}
+    </p>
+
+    <UiInsetPanel
+      v-if="cacheDirRisk"
+      data-testid="cache-dir-risk-banner"
+      :tone="cacheDirRiskTone"
+      class="space-y-2 text-fs-12"
+    >
+      <div class="flex items-start gap-2 leading-relaxed">
+        <AlertTriangle class="w-4 h-4 shrink-0 mt-0.5" />
+        <span class="min-w-0 break-words">{{ cacheDirRiskMessage }}</span>
+      </div>
+      <div class="flex items-center justify-end gap-1.5 flex-wrap">
+        <UiButton
+          size="xs"
+          variant="desktop"
+          data-testid="cache-dir-risk-open-btn"
+          :disabled="!isConnected"
+          @click="store.openCacheFolder()"
+        >
+          <template #icon><FolderUp class="w-3.5 h-3.5" /></template>
+          {{ t('accelerator.openDir') }}
+        </UiButton>
+        <UiButton
+          size="xs"
+          variant="desktop"
+          data-testid="cache-dir-risk-select-btn"
+          :disabled="!isConnected || migratingStandard || applyingRecommendedDir"
+          @click="store.pickAndApplyCacheDir()"
+        >
+          <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
+          {{ t('accelerator.selectDir') }}
+        </UiButton>
+        <UiButton
+          v-if="cacheDirRisk.recommendedDir"
+          size="xs"
+          variant="primary"
+          data-testid="cache-dir-risk-default-btn"
+          :loading="applyingRecommendedDir"
+          :disabled="!isConnected || migratingStandard"
+          @click="handleUseRecommendedDir"
+        >
+          {{ t('accelerator.useRecommendedDir') }}
+        </UiButton>
+      </div>
     </UiInsetPanel>
 
     <div class="flex flex-wrap gap-2 [&>*]:flex-1 [&>*]:min-w-[96px]">

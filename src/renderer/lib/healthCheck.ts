@@ -287,6 +287,34 @@ export function evaluateNetworkHealth(params: EvaluateHealthCheckParams): Health
       fixActionId: 'select-cache-dir',
       fixLabelKey: 'accelerator.healthCheck.fixSelectDir',
     }
+  } else if (cacheDirAccess?.risk?.kind === 'inside-nsis-install-dir') {
+    cacheDirItem = {
+      id: 'cacheDir',
+      status: 'fail',
+      titleKey: 'accelerator.healthCheck.cacheDirTitle',
+      detailKey: 'accelerator.healthCheck.cacheDirInInstallDir',
+      detailParams: { installDir: cacheDirAccess.risk.installDir },
+      fixActionId: 'select-cache-dir',
+      fixLabelKey: 'accelerator.healthCheck.fixSelectDir',
+    }
+  } else if (cacheDirAccess?.risk?.kind === 'inside-portable-managed-dir') {
+    cacheDirItem = {
+      id: 'cacheDir',
+      status: 'fail',
+      titleKey: 'accelerator.healthCheck.cacheDirTitle',
+      detailKey: 'accelerator.healthCheck.cacheDirInPortableManagedDir',
+      fixActionId: 'select-cache-dir',
+      fixLabelKey: 'accelerator.healthCheck.fixSelectDir',
+    }
+  } else if (cacheDirAccess?.risk?.kind === 'portable-install-root') {
+    cacheDirItem = {
+      id: 'cacheDir',
+      status: 'warn',
+      titleKey: 'accelerator.healthCheck.cacheDirTitle',
+      detailKey: 'accelerator.healthCheck.cacheDirPortableRoot',
+      fixActionId: 'select-cache-dir',
+      fixLabelKey: 'accelerator.healthCheck.fixSelectDir',
+    }
   } else if (isDarwinNonStandard) {
     cacheDirItem = {
       id: 'cacheDir',

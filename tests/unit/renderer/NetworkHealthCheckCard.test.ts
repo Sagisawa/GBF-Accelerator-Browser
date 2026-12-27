@@ -135,6 +135,34 @@ describe('evaluateNetworkHealth', () => {
     expect(byId.cacheDir.status).toBe('warn')
     expect(byId.cacheDir.fixActionId).toBe('migrate-cache-dir')
   })
+
+  it('flags Windows install-dir, portable managed-dir, and portable-root cache risks with select-cache-dir fix', () => {
+    const cases: Array<['inside-nsis-install-dir' | 'inside-portable-managed-dir' | 'portable-install-root', 'fail' | 'warn', string]> = [
+      ['inside-nsis-install-dir', 'fail', 'accelerator.healthCheck.cacheDirInInstallDir'],
+      ['inside-portable-managed-dir', 'fail', 'accelerator.healthCheck.cacheDirInPortableManagedDir'],
+      ['portable-install-root', 'warn', 'accelerator.healthCheck.cacheDirPortableRoot'],
+    ]
+
+    for (const [kind, expectedStatus, expectedDetailKey] of cases) {
+      const params = createHealthyParams()
+      params.cacheDirAccess = {
+        path: 'D:\\GBF Accelerator Browser',
+        exists: true,
+        readable: true,
+        writable: true,
+        risk: {
+          kind,
+          installDir: 'D:\\GBF Accelerator Browser',
+          recommendedDir: 'C:\\Users\\Alice\\AppData\\Roaming\\GBF Accelerator Browser\\cache\\gbf\\https',
+        },
+      }
+      const report = evaluateNetworkHealth(params)
+      const cacheItem = report.items.find((i) => i.id === 'cacheDir')!
+      expect(cacheItem.status, kind).toBe(expectedStatus)
+      expect(cacheItem.detailKey, kind).toBe(expectedDetailKey)
+      expect(cacheItem.fixActionId, kind).toBe('select-cache-dir')
+    }
+  })
 })
 
 describe('NetworkHealthCheckCard.vue', () => {

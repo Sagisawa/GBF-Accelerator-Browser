@@ -1064,3 +1064,115 @@ describe('EngineManager stop memoization', () => {
     expect(kills).toBe(1)
   }, 10_000)
 })
+
+describe('EngineManager cache directory safety guard & diagnostics', () => {
+  it('falls back to default-userdata when non-persisted discovery points inside Windows NSIS install dir', async () => {
+    const root = makeTempDir('gbf-em-discovery-guard-')
+    const userDataDir = path.join(root, 'userdata')
+    const installDir = path.join(root, 'install-app')
+    const binPath = path.join(installDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+    fs.writeFileSync(path.join(installDir, 'Uninstall GBF Accelerator Browser.exe'), 'uninst')
+
+    // Simulate a sibling config.json inside resources/engine/ pointing to an active cache inside installDir
+    fs.mkdirSync(path.join(path.dirname(binPath), 'cache', 'assets'), { recursive: true })
+    fs.writeFileSync(
+      path.join(path.dirname(binPath), 'config.json'),
+      JSON.stringify({ cache_dir: './cache' }),
+      'utf8',
+    )
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink: DiagnosticsSink = Object.assign(
+      (entry: DiagnosticsEntryInput) => events.push(entry),
+      { isEnabled: () => true },
+    )
+
+    let ready = false
+    const manager = new EngineManager({
+      userDataDir,
+      resourcesPath: path.join(installDir, 'resources'),
+      runtimeEnv: {
+        isPackaged: true,
+        platform: 'win32',
+        execPath: path.join(installDir, 'GBF Accelerator Browser.exe'),
+      },
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          port === 8125 && ready ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        spawnFn: (() => {
+          ready = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(info.detectedCacheDir).toBe(path.join(userDataDir, 'cache', 'gbf', 'https'))
+    expect(info.cacheSource).toBe('default-userdata')
+
+    const fallbackEvt = events.find((e) => e.event === 'cache-dir-discovery-fallback')
+    expect(fallbackEvt).toBeDefined()
+    expect(fallbackEvt?.data).toMatchObject({ riskKind: 'inside-nsis-install-dir' })
+  })
+
+  it('preserves existing persisted risky cache_dir without blocking boot and logs a redacted diagnostics event', async () => {
+    const root = makeTempDir('gbf-em-persisted-risk-')
+    const userDataDir = path.join(root, 'userdata')
+    const installDir = path.join(root, 'install-app')
+    const riskyPersistedDir = path.join(installDir, 'my-cache')
+    const binPath = path.join(installDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.mkdirSync(path.join(userDataDir, 'engine'), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+    fs.writeFileSync(path.join(installDir, 'Uninstall GBF Accelerator Browser.exe'), 'uninst')
+    fs.writeFileSync(
+      path.join(userDataDir, 'engine', 'config.json'),
+      JSON.stringify({ cache_dir: riskyPersistedDir }),
+      'utf8',
+    )
+
+    const events: DiagnosticsEntryInput[] = []
+    const sink: DiagnosticsSink = Object.assign(
+      (entry: DiagnosticsEntryInput) => events.push(entry),
+      { isEnabled: () => true },
+    )
+
+    let ready = false
+    const manager = new EngineManager({
+      userDataDir,
+      resourcesPath: path.join(installDir, 'resources'),
+      runtimeEnv: {
+        isPackaged: true,
+        platform: 'win32',
+        execPath: path.join(installDir, 'GBF Accelerator Browser.exe'),
+      },
+      diagnosticsSink: sink,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          port === 8125 && ready ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        spawnFn: (() => {
+          ready = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(info.detectedCacheDir).toBe(riskyPersistedDir)
+
+    const riskEvt = events.find((e) => e.event === 'cache-dir-install-risk')
+    expect(riskEvt?.data).toEqual({
+      mode: 'spawned',
+      riskKind: 'inside-nsis-install-dir',
+      persistedConfig: true,
+    })
+    expect(JSON.stringify(riskEvt)).not.toContain(riskyPersistedDir)
+  })
+})

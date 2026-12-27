@@ -330,4 +330,50 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
     await wrapper.get('[data-testid="onboarding-quick-finish-btn"]').trigger('click')
     expect(wrapper.get('[data-testid="onboarding-step-2-dot"]').attributes('data-tone')).toBe('error')
   })
+
+  it('renders and dismisses store.cacheFeedback and shows cache-dir risk banner on Step 2 without probing fallback text', async () => {
+    const { wrapper, store } = mountWizard({
+      goConfig: { direct_mode: false, upstream_proxy: 'auto' },
+    })
+    const checkSpy = vi.spyOn(store, 'checkCacheDirAccess')
+    // Empty detectedCacheDir must not call checkCacheDirAccess with localized fallback copy
+    expect(checkSpy).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="onboarding-step-2"]').trigger('click')
+
+    // Feedback from failed cacheDir selection is visible and dismissible
+    store.cacheFeedback = { tone: 'rose', text: '不能将缓存目录设在浏览器安装目录内' }
+    await wrapper.vm.$nextTick()
+    const feedback = wrapper.get('[data-testid="onboarding-cache-feedback"]')
+    expect(feedback.text()).toContain('不能将缓存目录设在浏览器安装目录内')
+    expect(wrapper.get('[data-testid="onboarding-step-2-dot"]').attributes('data-tone')).toBe('error')
+
+    await wrapper.get('[data-testid="onboarding-cache-feedback-close"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="onboarding-cache-feedback"]').exists()).toBe(false)
+
+    // Risky existing cache dir displays banner with one-click safe default button
+    const recommendedDir = 'C:\\Users\\Alice\\AppData\\Roaming\\GBF Accelerator Browser\\cache\\gbf\\https'
+    checkSpy.mockResolvedValueOnce({
+      path: 'D:\\GBF Accelerator Browser',
+      exists: true,
+      readable: true,
+      writable: true,
+      risk: {
+        kind: 'inside-nsis-install-dir',
+        installDir: 'D:\\GBF Accelerator Browser',
+        recommendedDir,
+      },
+    })
+    const applyDirSpy = vi.spyOn(store, 'applyCacheDirChange').mockResolvedValue()
+    store.engineInfo.detectedCacheDir = 'D:\\GBF Accelerator Browser'
+    await vi.waitFor(() => {
+      expect(wrapper.find('[data-testid="onboarding-cache-risk-banner"]').exists()).toBe(true)
+    })
+    expect(checkSpy).toHaveBeenCalledWith('D:\\GBF Accelerator Browser')
+    expect(wrapper.get('[data-testid="onboarding-step-2-dot"]').attributes('data-tone')).toBe('error')
+
+    await wrapper.get('[data-testid="onboarding-cache-risk-default-btn"]').trigger('click')
+    expect(applyDirSpy).toHaveBeenCalledWith(recommendedDir)
+  })
 })

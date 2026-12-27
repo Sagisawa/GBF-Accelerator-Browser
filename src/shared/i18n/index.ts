@@ -64,6 +64,11 @@ export function translate(
 const CACHE_DIR_VALIDATION_KEY_MAP: Record<string, string> = {
   ERR_DIRECTORY_NOT_WRITABLE: 'accelerator.cacheDirErrNotWritable',
   CACHE_DIR_NOT_WRITABLE: 'accelerator.cacheDirErrNotWritable',
+  ERR_DIRECTORY_NOT_READABLE: 'accelerator.cacheDirErrNotReadable',
+  ERR_NOT_A_DIRECTORY: 'accelerator.cacheDirErrNotADirectory',
+  ERR_CACHE_DIR_IN_INSTALL_DIR: 'accelerator.cacheDirErrInInstallDir',
+  ERR_CACHE_DIR_IN_PORTABLE_MANAGED_DIR: 'accelerator.cacheDirErrInPortableManagedDir',
+  ERR_CACHE_DIR_IN_PORTABLE_ROOT: 'accelerator.cacheDirErrInPortableRoot',
   ERR_SYSTEM_DIRECTORY: 'accelerator.cacheDirErrSystemDir',
   ERR_ROOT_DIRECTORY: 'accelerator.cacheDirErrRootDir',
   ERR_DRIVE_ROOT: 'accelerator.cacheDirErrRootDir',
