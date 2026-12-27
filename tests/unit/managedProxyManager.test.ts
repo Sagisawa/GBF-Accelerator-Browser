@@ -342,3 +342,268 @@ describe('ManagedProxyManager sync generations', () => {
     expect(mgr.getState().followSystemProxy).toBe(false)
   })
 })
+
+describe('ManagedProxyManager startup seeding & focus throttling', () => {
+  it('pre-resolves OS system proxy for spawn when followSystemProxy is enabled and consumes the seed once on startup sync', async () => {
+    const dir = makeTempDir()
+    let now = 10_000
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/config')) {
+        return new Response(
+          JSON.stringify({ ok: true, config: { upstream_proxy: 'http://127.0.0.1:7897', direct_mode: false } }),
+          { status: 200 },
+        )
+      }
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+    const resolveProxyFn = vi.fn(async () => 'PROXY 127.0.0.1:7897; DIRECT')
+
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn,
+      fetchFn: fetchMock as unknown as typeof fetch,
+      nowFn: () => now,
+    })
+
+    const seed = await mgr.resolveInitialUpstreamForSpawn([8124, 8125])
+    expect(seed).not.toBeNull()
+    expect(seed).toMatchObject({
+      directMode: false,
+      upstreamProxy: 'http://127.0.0.1:7897',
+    })
+    expect(seed!.isSelfLoopForPorts?.([8124, 8125])).toBe(false)
+    expect(seed!.isSelfLoopForPorts?.([7897, 8125])).toBe(true)
+
+    seed!.onApplied?.({ proxyPort: 8124, controlPort: 8125 })
+
+    // Initial startup sync accepts the fresh spawn seed with zero HTTP or extra resolveProxy calls
+    now += 200
+    const startupRes = await mgr.syncIfNeeded({ force: true, acceptSeededStartup: true })
+    expect(startupRes.changed).toBe(false)
+    expect(startupRes.state).toMatchObject({
+      appliedMode: 'system',
+      appliedUpstreamProxy: 'http://127.0.0.1:7897',
+      appliedDirectMode: false,
+      resolvedProxyUrl: 'http://127.0.0.1:7897',
+    })
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(resolveProxyFn).toHaveBeenCalledTimes(1)
+
+    // Subsequent manual force refresh must NOT reuse the consumed seed and queries /api/config
+    now += 500
+    await mgr.syncIfNeeded({ force: true })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(resolveProxyFn).toHaveBeenCalledTimes(2)
+  })
+
+  it('returns null from resolveInitialUpstreamForSpawn when followSystemProxy is false or OS proxy is DIRECT', async () => {
+    const customDir = makeTempDir()
+    fs.mkdirSync(path.join(customDir, 'engine'), { recursive: true })
+    fs.writeFileSync(
+      path.join(customDir, 'engine', 'config.json'),
+      JSON.stringify({ upstream_proxy: 'http://127.0.0.1:9999', direct_mode: false }),
+    )
+    const resolveMock = vi.fn(async () => 'PROXY 127.0.0.1:7897')
+    const customMgr = new ManagedProxyManager({
+      userDataDir: customDir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn: resolveMock,
+    })
+    expect(await customMgr.resolveInitialUpstreamForSpawn()).toBeNull()
+    expect(resolveMock).not.toHaveBeenCalled()
+
+    const directDir = makeTempDir()
+    const directMgr = new ManagedProxyManager({
+      userDataDir: directDir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn: async () => 'DIRECT',
+    })
+    expect(await directMgr.resolveInitialUpstreamForSpawn()).toBeNull()
+  })
+
+  it('skips /api/config on non-forced focus checks when OS system proxy is unchanged, and still reacts to proxy changes', async () => {
+    const dir = makeTempDir()
+    let now = 10_000
+    let currentRule = 'PROXY 127.0.0.1:7897; DIRECT'
+    let goCfg = { upstream_proxy: 'auto', direct_mode: false }
+    const fetchedPaths: string[] = []
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      fetchedPaths.push(new URL(url).pathname)
+      if (url.endsWith('/api/config')) {
+        return new Response(JSON.stringify({ ok: true, config: goCfg }), { status: 200 })
+      }
+      if (url.endsWith('/api/config/apply')) {
+        const patch = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        goCfg = {
+          upstream_proxy: String(patch.upstream_proxy ?? ''),
+          direct_mode: Boolean(patch.direct_mode),
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn: async () => currentRule,
+      fetchFn: fetchMock as unknown as typeof fetch,
+      nowFn: () => now,
+      cooldownMs: 3000,
+    })
+
+    await mgr.syncIfNeeded({ force: true })
+    expect(fetchedPaths).toEqual(['/api/config', '/api/config/apply'])
+    fetchedPaths.length = 0
+
+    // Non-forced focus check after cooldown with unchanged system proxy makes zero HTTP calls
+    now += 5000
+    const steady = await mgr.syncIfNeeded()
+    expect(steady.changed).toBe(false)
+    expect(fetchedPaths).toEqual([])
+
+    // Changing OS system proxy triggers immediate apply on next focus check after cooldown
+    currentRule = 'PROXY 127.0.0.1:10809; DIRECT'
+    now += 5000
+    const switched = await mgr.syncIfNeeded()
+    expect(switched.changed).toBe(true)
+    expect(switched.state.appliedUpstreamProxy).toBe('http://127.0.0.1:10809')
+    expect(fetchedPaths).toEqual(['/api/config', '/api/config/apply'])
+  })
+
+  it('throttles /api/upstream/detect during steady DIRECT focus checks while probing immediately on system->DIRECT transitions and forced refreshes', async () => {
+    const dir = makeTempDir()
+    let now = 10_000
+    let currentRule = 'PROXY 127.0.0.1:7897; DIRECT'
+    let goCfg = { upstream_proxy: 'http://127.0.0.1:7897', direct_mode: false }
+    let detectCalls = 0
+    let configCalls = 0
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/upstream/detect')) {
+        detectCalls += 1
+        return new Response(JSON.stringify({ ok: true, found: false, primary: '' }), { status: 200 })
+      }
+      if (url.endsWith('/api/config')) {
+        configCalls += 1
+        return new Response(JSON.stringify({ ok: true, config: goCfg }), { status: 200 })
+      }
+      if (url.endsWith('/api/config/apply')) {
+        const patch = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        goCfg = {
+          upstream_proxy: String(patch.upstream_proxy ?? ''),
+          direct_mode: Boolean(patch.direct_mode),
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn: async () => currentRule,
+      fetchFn: fetchMock as unknown as typeof fetch,
+      nowFn: () => now,
+      cooldownMs: 3000,
+      detectCooldownMs: 60_000,
+    })
+
+    // Start in system proxy mode
+    await mgr.syncIfNeeded({ force: true })
+    expect(mgr.getState().appliedMode).toBe('system')
+    expect(detectCalls).toBe(0)
+
+    // Transition system -> DIRECT must probe /api/upstream/detect immediately after focus cooldown
+    currentRule = 'DIRECT'
+    now += 4000
+    const switchedToDirect = await mgr.syncIfNeeded()
+    expect(switchedToDirect.changed).toBe(true)
+    expect(switchedToDirect.state.appliedMode).toBe('direct')
+    expect(detectCalls).toBe(1)
+
+    // Repeated Alt-Tab focus checks within 60s detectCooldownMs skip both /api/upstream/detect and /api/config
+    const prevConfigCalls = configCalls
+    now += 10_000
+    await mgr.syncIfNeeded()
+    now += 20_000
+    await mgr.syncIfNeeded()
+    expect(detectCalls).toBe(1)
+    expect(configCalls).toBe(prevConfigCalls)
+
+    // After 60s detectCooldownMs elapses, periodic detect runs again; unchanged direct still skips /api/config
+    now += 35_000
+    await mgr.syncIfNeeded()
+    expect(detectCalls).toBe(2)
+    expect(configCalls).toBe(prevConfigCalls)
+
+    // Forced manual refresh always bypasses detectCooldownMs and reconciles /api/config
+    now += 1000
+    await mgr.syncIfNeeded({ force: true })
+    expect(detectCalls).toBe(3)
+    expect(configCalls).toBe(prevConfigCalls + 1)
+  })
+
+  it('preserves pending spawn seed across cooldown-skipped polls and reconciles after invalidateAppliedCache()', async () => {
+    const dir = makeTempDir()
+    let now = 20_000
+    let goCfg = { upstream_proxy: 'http://127.0.0.1:7897', direct_mode: false }
+    const fetchedPaths: string[] = []
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      fetchedPaths.push(new URL(url).pathname)
+      if (url.endsWith('/api/config')) {
+        return new Response(JSON.stringify({ ok: true, config: goCfg }), { status: 200 })
+      }
+      if (url.endsWith('/api/config/apply')) {
+        const patch = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        goCfg = {
+          upstream_proxy: String(patch.upstream_proxy ?? ''),
+          direct_mode: Boolean(patch.direct_mode),
+        }
+        return new Response(JSON.stringify({ ok: true }), { status: 200 })
+      }
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+
+    const mgr = new ManagedProxyManager({
+      userDataDir: dir,
+      getEngineInfo: () => makeEngineInfo('spawned'),
+      resolveProxyFn: async () => 'PROXY 127.0.0.1:7897; DIRECT',
+      fetchFn: fetchMock as unknown as typeof fetch,
+      nowFn: () => now,
+      cooldownMs: 3000,
+    })
+
+    // Seed once and establish lastCheckedAt
+    const seed1 = await mgr.resolveInitialUpstreamForSpawn([8124, 8125])
+    seed1!.onApplied?.({ proxyPort: 8124, controlPort: 8125 })
+    await mgr.syncIfNeeded({ force: true, acceptSeededStartup: true })
+
+    // Simulate a new spawn seed arriving while inside the 3s focus cooldown
+    now += 500
+    const seed2 = await mgr.resolveInitialUpstreamForSpawn([8124, 8125])
+    seed2!.onApplied?.({ proxyPort: 8124, controlPort: 8125 })
+
+    // Cooldown-skipped non-forced poll must NOT wipe seed2
+    now += 500
+    await mgr.syncIfNeeded()
+    await mgr.syncIfNeeded({ force: true, acceptSeededStartup: true })
+    expect(fetchedPaths).toEqual([])
+
+    // Out-of-band Go proxy edit invalidates cached snapshot -> next focus check reconciles /api/config
+    goCfg = { upstream_proxy: '', direct_mode: true }
+    mgr.invalidateAppliedCache()
+    now += 5000
+    const reconciled = await mgr.syncIfNeeded()
+    expect(reconciled.changed).toBe(true)
+    expect(fetchedPaths).toEqual(['/api/config', '/api/config/apply'])
+    expect(goCfg).toEqual({ upstream_proxy: 'http://127.0.0.1:7897', direct_mode: false })
+  })
+})

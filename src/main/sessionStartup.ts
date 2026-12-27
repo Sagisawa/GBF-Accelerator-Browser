@@ -2,13 +2,14 @@ import type { EngineInfo } from '@shared/types'
 import type { LocalCaBundle } from './certVerifier'
 
 export interface SessionBootstrapper {
-  configureBaseline(): Promise<void>
+  configureBaseline(options?: { deferPreconnect?: boolean }): Promise<void>
   configure(
     proxyPort: number,
     controlPort: number,
     caLoader: () => Promise<LocalCaBundle>,
   ): Promise<string | null>
   resetToSystemProxy(reason: string): Promise<void>
+  preconnectGreeAuthOrigins?: () => void
 }
 
 export interface EngineInfoSource {
@@ -41,9 +42,10 @@ export async function configureGameSession(options: {
   const { sessionCtrl, engineManager } = options
   let configured = false
   try {
-    await sessionCtrl.configureBaseline()
     const engineInfo = engineManager.getInfo()
-    if (engineInfo.mode === 'unavailable') {
+    const willConfigureProxy = engineInfo.mode !== 'unavailable'
+    await sessionCtrl.configureBaseline(willConfigureProxy ? { deferPreconnect: true } : undefined)
+    if (!willConfigureProxy) {
       return { configured: false }
     }
     const sha256 = await sessionCtrl.configure(
@@ -63,6 +65,7 @@ export async function configureGameSession(options: {
   } catch (error) {
     // Never leave the session pointed at a proxy whose CA is not pinned.
     await sessionCtrl.resetToSystemProxy('session-configure-failed')
+    sessionCtrl.preconnectGreeAuthOrigins?.()
     options.onDiagnostics?.('session-configure-failed', {
       engineMode: engineManager.getInfo().mode,
     })

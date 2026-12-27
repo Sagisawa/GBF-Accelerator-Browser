@@ -1,7 +1,9 @@
 import { isExternalBrowsingUrl, TRUSTED_GBF_AUTH_DOMAIN_SUFFIXES } from '@shared/addressBar'
 import {
   DEFAULT_GAME_ENTRY,
+  getGameEntryOrigin,
   resolveGBFGameOrigin,
+  sanitizeGameEntry,
   type GameEntryId,
 } from '@shared/types'
 
@@ -11,26 +13,60 @@ import {
  * `isGBFAkamaiNormalized`, `isGBFDomain`).
  */
 
-const EXACT_AKAMAI_SHARDS = new Set([
+const GBF_WEB_AKAMAI_SHARDS: readonly string[] = [
   'prd-game-a-granbluefantasy.akamaized.net',
   'prd-game-a1-granbluefantasy.akamaized.net',
   'prd-game-a2-granbluefantasy.akamaized.net',
   'prd-game-a3-granbluefantasy.akamaized.net',
   'prd-game-a4-granbluefantasy.akamaized.net',
   'prd-game-a5-granbluefantasy.akamaized.net',
+]
+
+const GBF_STEAM_AKAMAI_SHARDS: readonly string[] = [
   'prd-game-a-granbluefantasy-steam.akamaized.net',
   'prd-game-a1-granbluefantasy-steam.akamaized.net',
   'prd-game-a2-granbluefantasy-steam.akamaized.net',
   'prd-game-a3-granbluefantasy-steam.akamaized.net',
   'prd-game-a4-granbluefantasy-steam.akamaized.net',
   'prd-game-a5-granbluefantasy-steam.akamaized.net',
+]
+
+const GBF_LEGACY_AKAMAI_SHARDS: readonly string[] = [
   'prd-game-a-gbf.akamaized.net',
   'prd-game-a1-gbf.akamaized.net',
   'prd-game-a2-gbf.akamaized.net',
   'prd-game-a3-gbf.akamaized.net',
   'prd-game-a4-gbf.akamaized.net',
   'prd-game-a5-gbf.akamaized.net',
+]
+
+const EXACT_AKAMAI_SHARDS = new Set([
+  ...GBF_WEB_AKAMAI_SHARDS,
+  ...GBF_STEAM_AKAMAI_SHARDS,
+  ...GBF_LEGACY_AKAMAI_SHARDS,
 ])
+
+const GBF_WEB_MITM_PRECONNECT_ORIGINS: readonly string[] = [
+  getGameEntryOrigin('web'),
+  ...GBF_WEB_AKAMAI_SHARDS.map((host) => `https://${host}`),
+]
+
+const GBF_STEAM_MITM_PRECONNECT_ORIGINS: readonly string[] = [
+  getGameEntryOrigin('steam'),
+  ...GBF_STEAM_AKAMAI_SHARDS.map((host) => `https://${host}`),
+]
+
+/**
+ * Returns the active GBF entry origin and its corresponding Akamai CDN shards
+ * terminated locally by Go's MITM proxy (zero upstream bytes sent on CONNECT).
+ */
+export function getGameMitmPreconnectOrigins(
+  entry: GameEntryId = DEFAULT_GAME_ENTRY,
+): readonly string[] {
+  return sanitizeGameEntry(entry) === 'steam'
+    ? GBF_STEAM_MITM_PRECONNECT_ORIGINS
+    : GBF_WEB_MITM_PRECONNECT_ORIGINS
+}
 
 export function normalizeHost(rawHost: string): string {
   let h = rawHost.trim()

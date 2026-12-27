@@ -1176,3 +1176,140 @@ describe('EngineManager cache directory safety guard & diagnostics', () => {
     expect(JSON.stringify(riskEvt)).not.toContain(riskyPersistedDir)
   })
 })
+
+describe('EngineManager initial upstream proxy seeding', () => {
+  it('seeds pre-resolved upstream proxy into engine/config.json before spawning and notifies onApplied only after boot', async () => {
+    const root = makeTempDir('gbf-em-initial-upstream-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.mkdirSync(path.join(userDataDir, 'engine'), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+    fs.writeFileSync(
+      path.join(userDataDir, 'engine', 'config.json'),
+      JSON.stringify({ upstream_proxy: 'auto', direct_mode: true }),
+      'utf8',
+    )
+
+    let ready = false
+    const onApplied = vi.fn()
+    let configAtSpawn: Record<string, unknown> | null = null
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          port === 8125 && ready ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        resolveInitialUpstreamFn: async () => ({
+          directMode: false,
+          upstreamProxy: 'http://127.0.0.1:7897',
+          isSelfLoopForPorts: (ports) => ports.includes(7897),
+          onApplied,
+        }),
+        spawnFn: (() => {
+          configAtSpawn = JSON.parse(
+            fs.readFileSync(path.join(userDataDir, 'engine', 'config.json'), 'utf8'),
+          ) as Record<string, unknown>
+          expect(onApplied).not.toHaveBeenCalled()
+          ready = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const info = await manager.start()
+    expect(info.mode).toBe('spawned')
+    expect(configAtSpawn).toMatchObject({
+      direct_mode: false,
+      upstream_proxy: 'http://127.0.0.1:7897',
+    })
+    expect(onApplied).toHaveBeenCalledWith({ proxyPort: 8124, controlPort: 8125 })
+  })
+
+  it('skips self-loop or timed-out initial upstream seeds without stalling spawn', async () => {
+    const root = makeTempDir('gbf-em-initial-upstream-guard-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.mkdirSync(path.join(userDataDir, 'engine'), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+    fs.writeFileSync(
+      path.join(userDataDir, 'engine', 'config.json'),
+      JSON.stringify({ upstream_proxy: 'http://127.0.0.1:9999', direct_mode: false }),
+      'utf8',
+    )
+
+    // 1) Self-loop seed against dynamically allocated port is ignored
+    let ready1 = false
+    const onAppliedSelfLoop = vi.fn()
+    const mgrSelfLoop = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => (preferred === 8124 ? 17897 : 18125),
+        probeFn: async (port) =>
+          port === 18125 && ready1
+            ? { engine: 'go', listen_port: 17897, control_port: 18125 }
+            : null,
+        resolveInitialUpstreamFn: async () => ({
+          directMode: false,
+          upstreamProxy: 'http://127.0.0.1:17897',
+          isSelfLoopForPorts: (ports) => ports.includes(17897),
+          onApplied: onAppliedSelfLoop,
+        }),
+        spawnFn: (() => {
+          ready1 = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+    await mgrSelfLoop.start()
+    expect(onAppliedSelfLoop).not.toHaveBeenCalled()
+    const cfgAfterSelfLoop = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, 'engine', 'config.json'), 'utf8'),
+    ) as Record<string, unknown>
+    expect(cfgAfterSelfLoop.upstream_proxy).toBe('http://127.0.0.1:9999')
+
+    // 2) Slow proxy resolution times out cleanly and preserves persisted config
+    let ready2 = false
+    const onAppliedTimeout = vi.fn()
+    const mgrTimeout = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          port === 8125 && ready2 ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        initialUpstreamTimeoutMs: 25,
+        resolveInitialUpstreamFn: () =>
+          new Promise((resolve) => {
+            const t = setTimeout(
+              () =>
+                resolve({
+                  directMode: false,
+                  upstreamProxy: 'http://127.0.0.1:7897',
+                  onApplied: onAppliedTimeout,
+                }),
+              200,
+            )
+            t.unref?.()
+          }),
+        spawnFn: (() => {
+          ready2 = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+    const info2 = await mgrTimeout.start()
+    expect(info2.mode).toBe('spawned')
+    expect(onAppliedTimeout).not.toHaveBeenCalled()
+    const cfgAfterTimeout = JSON.parse(
+      fs.readFileSync(path.join(userDataDir, 'engine', 'config.json'), 'utf8'),
+    ) as Record<string, unknown>
+    expect(cfgAfterTimeout.upstream_proxy).toBe('http://127.0.0.1:9999')
+  })
+})

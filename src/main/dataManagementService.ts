@@ -173,6 +173,7 @@ export interface DataManagementServiceDeps {
   managedProxyManager: {
     getState(): { followSystemProxy: boolean }
     setFollowSystemProxy(enabled: boolean): Promise<unknown>
+    invalidateAppliedCache?: () => void
   }
   engineManager: {
     getInfo(): EngineInfo
@@ -385,6 +386,9 @@ export class DataManagementService {
   }
 
   private async applyEnginePolicySnapshot(policy: EnginePolicySnapshot): Promise<void> {
+    if ('upstream_proxy' in policy || 'direct_mode' in policy) {
+      this.deps.managedProxyManager.invalidateAppliedCache?.()
+    }
     const info = this.deps.engineManager.getInfo()
     if (info.mode !== 'unavailable' && info.controlPort > 0) {
       try {

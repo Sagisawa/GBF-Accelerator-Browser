@@ -171,11 +171,13 @@ export class ProfileRuntime {
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
 
+    const initialGameEntry = this.getEffectiveGameEntry()
     this.sessionCtrl = new GameSessionController(this.profile.partition, {
       onDiagnostics: options.diagnosticsSink,
       canAllowUserscriptClipboard: (targetUrl, details) =>
         this.userscriptHost?.canAllowClipboardAccess(targetUrl, details) ?? false,
-      initialMobileUaMode: isMobileGameEntry(this.getEffectiveGameEntry()),
+      initialGameEntry,
+      initialMobileUaMode: isMobileGameEntry(initialGameEntry),
     })
     this.downloadManager = new DownloadManager({
       onChanged: (items) => {
@@ -1042,6 +1044,7 @@ export class ProfileRuntime {
 
   syncGameEntry(options?: { navigateIfChanged?: boolean }): void {
     const nextEntry = this.getEffectiveGameEntry()
+    this.sessionCtrl.setGameEntry(nextEntry)
     const targetUa = this.sessionCtrl.setMobileUaMode(isMobileGameEntry(nextEntry))
     this.windowManager.syncGameUserAgent(targetUa)
     this.companionWindows.syncUserAgent(targetUa)

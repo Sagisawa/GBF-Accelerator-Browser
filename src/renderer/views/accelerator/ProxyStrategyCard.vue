@@ -639,7 +639,7 @@ onBeforeUnmount(() => {
           v-model="upstreamInput"
           type="text"
           :disabled="!isConnected || directMode"
-          placeholder="socks5://127.0.0.1:7897"
+          placeholder="http://127.0.0.1:7897"
           class="flex-1 px-2.5 py-1 font-mono text-fs-12"
           @input="onUpstreamInput"
           @focus="upstreamInputFocused = true"

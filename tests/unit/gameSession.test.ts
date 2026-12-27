@@ -444,8 +444,9 @@ describe('GameSessionController', () => {
       },
     })
 
-    // Switching off mobile mode makes the same handler a zero-touch no-op
+    // Switching off mobile mode unregisters onBeforeSendHeaders and keeps any in-flight callback a no-op
     greeCtrl.setMobileUaMode(false)
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenLastCalledWith(null)
     const cbDisabled = vi.fn()
     listener(
       {
@@ -459,27 +460,30 @@ describe('GameSessionController', () => {
     )
     expect(cbDisabled).toHaveBeenCalledWith({})
 
-    // Recreating a desktop controller on the same Session singleton replaces the listener with a no-op listener
+    // Toggling mobile mode back on re-registers the GREE-only onBeforeSendHeaders rule
+    greeCtrl.setMobileUaMode(true)
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenLastCalledWith(
+      {
+        urls: [
+          'https://*.gree.net/*',
+          'https://gree.net/*',
+          'https://*.gree.jp/*',
+          'https://gree.jp/*',
+        ],
+      },
+      expect.any(Function),
+    )
+
+    // Recreating a desktop controller on the same Session singleton unregisters onBeforeSendHeaders
+    fake.session.webRequest.onBeforeSendHeaders.mockClear()
     new GameSessionController('persist:gree-popup-headers', {
       initialMobileUaMode: false,
     })
-    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenCalledTimes(2)
-    const latestListener = fake.session.webRequest.onBeforeSendHeaders.mock.calls[1][1] as typeof listener
-    const cbWeb = vi.fn()
-    latestListener(
-      {
-        url: 'https://link.gree.net/authorize',
-        requestHeaders: {
-          Accept: 'text/html',
-          'User-Agent': 'Mozilla/5.0 Desktop/1.0',
-        },
-      },
-      cbWeb,
-    )
-    expect(cbWeb).toHaveBeenCalledWith({})
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenCalledTimes(1)
+    expect(fake.session.webRequest.onBeforeSendHeaders).toHaveBeenCalledWith(null)
   })
 
-  it('preconnects GREE auth/SSO origins only when mobileUaMode is enabled', async () => {
+  it('preconnects GREE auth/SSO origins only when mobileUaMode is enabled and supports deferred preconnect', async () => {
     const webCtrl = new GameSessionController('persist:web-preconnect', {
       initialMobileUaMode: false,
     })
@@ -490,6 +494,9 @@ describe('GameSessionController', () => {
     const greeCtrl = new GameSessionController('persist:gree-preconnect', {
       initialMobileUaMode: true,
     })
+    await greeCtrl.configureBaseline({ deferPreconnect: true })
+    expect(fake.session.preconnect).not.toHaveBeenCalled()
+
     await greeCtrl.configureBaseline()
     expect(fake.session.preconnect).toHaveBeenCalledWith({
       url: 'https://link.gree.net',
@@ -507,5 +514,64 @@ describe('GameSessionController', () => {
       url: 'https://gree.jp',
       numSockets: 1,
     })
+  })
+
+  it('preconnects active GBF MITM entry origin and Akamai shards only after setProxy configures the local proxy', async () => {
+    const ca = createTestCa('GBF Test CA')
+    const webCtrl = new GameSessionController('persist:mitm-preconnect-web', {
+      initialGameEntry: 'web',
+    })
+
+    // Before setProxy, preconnectGameOrigins is a no-op so no external connections are opened
+    await webCtrl.configureBaseline()
+    webCtrl.preconnectGameOrigins()
+    expect(fake.session.preconnect).not.toHaveBeenCalled()
+
+    await webCtrl.configure(8124, 8125, async () => ({
+      caCert: ca.cert,
+      sha256: ca.sha256,
+    }))
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://game.granbluefantasy.jp',
+      numSockets: 1,
+    })
+    for (const shard of ['', '1', '2', '3', '4', '5']) {
+      expect(fake.session.preconnect).toHaveBeenCalledWith({
+        url: `https://prd-game-a${shard}-granbluefantasy.akamaized.net`,
+        numSockets: 1,
+      })
+    }
+
+    // Switching between web and gree shares the exact same MITM origin set and skips redundant preconnects
+    fake.session.preconnect.mockClear()
+    webCtrl.setGameEntry('gree')
+    expect(fake.session.preconnect).not.toHaveBeenCalled()
+
+    // Switching gameEntry to steam after proxy is active warms Steam MITM origins
+    webCtrl.setGameEntry('steam')
+    expect(fake.session.preconnect).toHaveBeenCalledWith({
+      url: 'https://steam.granbluefantasy.com',
+      numSockets: 1,
+    })
+    for (const shard of ['', '1', '2', '3', '4', '5']) {
+      expect(fake.session.preconnect).toHaveBeenCalledWith({
+        url: `https://prd-game-a${shard}-granbluefantasy-steam.akamaized.net`,
+        numSockets: 1,
+      })
+    }
+  })
+
+  it('does not scan Mobage CHIPS cookies twice across configureBaseline() followed by configure()', async () => {
+    const ca = createTestCa('GBF Test CA')
+    const controller = new GameSessionController('persist:chips-once')
+
+    await controller.configureBaseline()
+    expect(fake.session.cookies.get).toHaveBeenCalledTimes(1)
+
+    await controller.configure(8124, 8125, async () => ({
+      caCert: ca.cert,
+      sha256: ca.sha256,
+    }))
+    expect(fake.session.cookies.get).toHaveBeenCalledTimes(1)
   })
 })

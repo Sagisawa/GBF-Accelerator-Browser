@@ -13,6 +13,7 @@ import {
   writeJsonAtomicSync,
   type CorruptJsonFileReport,
 } from './atomicFile'
+import type { InitialUpstreamSeed } from './engineManager'
 
 const SYSTEM_PROXY_PROBE_URLS = [
   'https://game.granbluefantasy.jp/',
@@ -20,6 +21,8 @@ const SYSTEM_PROXY_PROBE_URLS = [
 ] as const
 
 const DEFAULT_SYNC_COOLDOWN_MS = 3000
+const DEFAULT_DETECT_COOLDOWN_MS = 60_000
+const SEEDED_STARTUP_MAX_AGE_MS = 15_000
 
 export interface ResolvedSystemProxy {
   found: boolean
@@ -56,6 +59,7 @@ export interface ManagedProxyManagerOptions {
   fetchFn?: typeof fetch
   nowFn?: () => number
   cooldownMs?: number
+  detectCooldownMs?: number
   onStateChanged?: (state: ManagedProxyState) => void
   onCorruptStorage?: (report: CorruptJsonFileReport) => void
 }
@@ -180,6 +184,7 @@ export class ManagedProxyManager {
   private readonly fetchFn: typeof fetch
   private readonly nowFn: () => number
   private readonly cooldownMs: number
+  private readonly detectCooldownMs: number
   private readonly onStateChanged?: (state: ManagedProxyState) => void
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
 
@@ -188,9 +193,18 @@ export class ManagedProxyManager {
   private appliedMode: ManagedProxyAppliedMode = 'none'
   private appliedUpstreamProxy = ''
   private appliedDirectMode = false
+  private appliedCacheDirty = false
   private lastCheckedAt: number | null = null
+  private lastDetectAt: number | null = null
   private noteCode: ManagedProxyNoteCode | null = null
   private noteDetail: string | null = null
+  private seededSpawnState: {
+    generation: number
+    proxyPort: number
+    controlPort: number
+    proxyUrl: string
+    checkedAt: number
+  } | null = null
   private inFlightSync: Promise<ManagedProxySyncResult> | null = null
   /** Bumped by explicit follow-mode changes; stale in-flight syncs must not apply. */
   private syncGeneration = 0
@@ -203,6 +217,7 @@ export class ManagedProxyManager {
     this.fetchFn = options.fetchFn ?? fetch
     this.nowFn = options.nowFn ?? Date.now
     this.cooldownMs = options.cooldownMs ?? DEFAULT_SYNC_COOLDOWN_MS
+    this.detectCooldownMs = options.detectCooldownMs ?? DEFAULT_DETECT_COOLDOWN_MS
     this.onStateChanged = options.onStateChanged
     this.onCorruptStorage = options.onCorruptStorage
     this.followSystemProxy = this.loadInitialFollowSetting()
@@ -269,6 +284,63 @@ export class ManagedProxyManager {
     this.onStateChanged?.(this.getState())
   }
 
+  /**
+   * Marks the cached Go proxy snapshot dirty when Go's `upstream_proxy` or
+   * `direct_mode` is modified out-of-band (e.g., via IPC `/api/config/apply` or
+   * settings import) so the next focus check reconciles against `/api/config`.
+   */
+  invalidateAppliedCache(): void {
+    this.appliedCacheDirty = true
+    this.seededSpawnState = null
+  }
+
+  /**
+   * Pre-resolves the OS system proxy before Go sidecar startup so `engine/config.json`
+   * can be seeded directly before `spawn()`, avoiding Go's cold auto-detect scan and
+   * a redundant post-boot `POST /api/config/apply` client rebuild.
+   *
+   * Returns `null` when `followSystemProxy` is disabled or no OS system proxy is set
+   * (post-boot `syncIfNeeded` handles `/api/upstream/detect` and `direct_mode` fallback).
+   */
+  async resolveInitialUpstreamForSpawn(
+    selfPorts: readonly number[] = [8124, 8125],
+  ): Promise<InitialUpstreamSeed | null> {
+    if (!this.followSystemProxy) {
+      return null
+    }
+    const generation = this.syncGeneration
+    const resolved = await this.resolveForGameTargets([...selfPorts])
+    if (generation !== this.syncGeneration || !this.followSystemProxy) {
+      return null
+    }
+    if (!resolved.found || !resolved.proxyUrl) {
+      return null
+    }
+    const proxyUrl = resolved.proxyUrl
+    const rawRule = resolved.rawRule
+    const checkedAt = this.nowFn()
+    return {
+      directMode: false,
+      upstreamProxy: proxyUrl,
+      isSelfLoopForPorts: (ports) => {
+        const reparsed = parseChromiumProxyResolution(rawRule, ports)
+        return !reparsed.found || reparsed.proxyUrl !== proxyUrl
+      },
+      onApplied: ({ proxyPort, controlPort }) => {
+        if (generation !== this.syncGeneration || !this.followSystemProxy) {
+          return
+        }
+        this.seededSpawnState = {
+          generation,
+          proxyPort,
+          controlPort,
+          proxyUrl,
+          checkedAt,
+        }
+      },
+    }
+  }
+
   async setFollowSystemProxy(enabled: boolean): Promise<ManagedProxySyncResult> {
     const info = this.getEngineInfo()
     if (info.mode !== 'spawned') {
@@ -277,6 +349,9 @@ export class ManagedProxyManager {
 
     // Any sync that started before this toggle now reports against stale settings.
     this.syncGeneration += 1
+    this.seededSpawnState = null
+    this.appliedCacheDirty = false
+    this.lastDetectAt = null
     const next = Boolean(enabled)
     const toggled = this.followSystemProxy !== next
     this.followSystemProxy = next
@@ -293,7 +368,10 @@ export class ManagedProxyManager {
     return this.syncIfNeeded({ force: true })
   }
 
-  async syncIfNeeded(options?: { force?: boolean }): Promise<ManagedProxySyncResult> {
+  async syncIfNeeded(options?: {
+    force?: boolean
+    acceptSeededStartup?: boolean
+  }): Promise<ManagedProxySyncResult> {
     const generation = this.syncGeneration
     const previous = this.inFlightSync
     if (previous && !options?.force) {
@@ -319,6 +397,7 @@ export class ManagedProxyManager {
       }
 
       if (!this.followSystemProxy) {
+        this.seededSpawnState = null
         if (options?.force || this.appliedMode === 'none') {
           await this.refreshAppliedSnapshotFromEngine(info.controlPort)
           this.emitChanged()
@@ -327,24 +406,54 @@ export class ManagedProxyManager {
       }
 
       const now = this.nowFn()
+      if (options?.acceptSeededStartup) {
+        const seededResult = this.tryConsumeSeededStartup(generation, info, now)
+        if (seededResult) {
+          return seededResult
+        }
+      }
+
       if (!options?.force && this.lastCheckedAt !== null && now - this.lastCheckedAt < this.cooldownMs) {
         return { state: this.getState(), changed: false }
       }
+      // Proceeding past cooldown into a live probe supersedes any unused spawn seed.
+      this.seededSpawnState = null
 
       const resolved = await this.resolveForGameTargets([info.proxyPort, info.controlPort])
       if (generation !== this.syncGeneration) {
         return { state: this.getState(), changed: false }
       }
-      this.lastCheckedAt = this.nowFn()
+      const checkedNow = this.nowFn()
+      const prevNoteCode = this.noteCode
+      const prevNoteDetail = this.noteDetail
+      this.lastCheckedAt = checkedNow
       this.resolvedProxyUrl = resolved.proxyUrl
-      this.noteCode = null
-      this.noteDetail = null
 
-      if (resolved.skippedSelfLoop && !resolved.found) {
-        this.noteCode = 'selfLoopSkipped'
-      } else if (resolved.unsupportedScheme === 'socks4' && !resolved.found) {
-        this.noteCode = 'unsupportedSocks4'
+      const nextNoteCode = this.resolveProxyNoteCode(resolved)
+      const nextNoteDetail: string | null = null
+      const canUseFastPath =
+        !options?.force && !this.appliedCacheDirty && prevNoteCode !== 'syncFailed'
+
+      // Fast path A/B: non-forced focus check with unchanged active OS system proxy
+      // (skip `GET /api/config`), or steady DIRECT/auto within `detectCooldownMs`
+      // (throttle Go's multi-port `/api/upstream/detect` scan).
+      const steadySystemProxy =
+        resolved.found &&
+        Boolean(resolved.proxyUrl) &&
+        this.appliedMode === 'system' &&
+        this.appliedUpstreamProxy === resolved.proxyUrl &&
+        !this.appliedDirectMode
+      const steadyDirectWithinDetectCooldown =
+        !resolved.found &&
+        (this.appliedMode === 'direct' || this.appliedMode === 'auto') &&
+        this.lastDetectAt !== null &&
+        checkedNow - this.lastDetectAt < this.detectCooldownMs
+      if (canUseFastPath && (steadySystemProxy || steadyDirectWithinDetectCooldown)) {
+        return this.commitFastPathUnchanged(prevNoteCode, prevNoteDetail, nextNoteCode, nextNoteDetail)
       }
+
+      this.noteCode = nextNoteCode
+      this.noteDetail = nextNoteDetail
 
       let targetDirectMode = false
       let targetUpstreamProxy = ''
@@ -358,6 +467,10 @@ export class ManagedProxyManager {
         nextMode = 'system'
       } else {
         const detected = await this.detectCommonUpstreamProxy(info.controlPort)
+        if (generation !== this.syncGeneration) {
+          return { state: this.getState(), changed: false }
+        }
+        this.lastDetectAt = this.nowFn()
         if (detected.found && detected.primary) {
           targetDirectMode = false
           targetUpstreamProxy = 'auto'
@@ -374,6 +487,17 @@ export class ManagedProxyManager {
       if (generation !== this.syncGeneration) {
         return { state: this.getState(), changed: false }
       }
+
+      // If a periodic non-forced probe confirmed the exact same already-applied mode, skip `/api/config`.
+      if (
+        canUseFastPath &&
+        this.appliedMode === nextMode &&
+        this.appliedUpstreamProxy === displayUpstreamProxy &&
+        this.appliedDirectMode === targetDirectMode
+      ) {
+        return this.commitFastPathUnchanged(prevNoteCode, prevNoteDetail, nextNoteCode, nextNoteDetail)
+      }
+
       const currentCfg = await this.fetchGoConfig(info.controlPort)
       const currentDirect = Boolean(currentCfg?.direct_mode)
       const currentUpstream = (currentCfg?.upstream_proxy ?? '').trim()
@@ -402,8 +526,16 @@ export class ManagedProxyManager {
       this.appliedMode = nextMode
       this.appliedUpstreamProxy = displayUpstreamProxy
       this.appliedDirectMode = targetDirectMode
+      this.appliedCacheDirty = false
 
-      if (changed || prevMode !== nextMode || prevUpstream !== displayUpstreamProxy || prevDirect !== targetDirectMode) {
+      if (
+        changed ||
+        prevMode !== nextMode ||
+        prevUpstream !== displayUpstreamProxy ||
+        prevDirect !== targetDirectMode ||
+        prevNoteCode !== this.noteCode ||
+        prevNoteDetail !== this.noteDetail
+      ) {
         this.emitChanged()
       }
       return { state: this.getState(), changed }
@@ -416,6 +548,58 @@ export class ManagedProxyManager {
     })
     this.inFlightSync = promise
     return promise
+  }
+
+  private tryConsumeSeededStartup(
+    generation: number,
+    info: EngineInfo,
+    now: number,
+  ): ManagedProxySyncResult | null {
+    const seeded = this.seededSpawnState
+    this.seededSpawnState = null
+    if (
+      !seeded ||
+      seeded.generation !== generation ||
+      seeded.proxyPort !== info.proxyPort ||
+      seeded.controlPort !== info.controlPort ||
+      now - seeded.checkedAt > SEEDED_STARTUP_MAX_AGE_MS
+    ) {
+      return null
+    }
+    this.lastCheckedAt = seeded.checkedAt
+    this.resolvedProxyUrl = seeded.proxyUrl
+    this.noteCode = null
+    this.noteDetail = null
+    this.appliedMode = 'system'
+    this.appliedUpstreamProxy = seeded.proxyUrl
+    this.appliedDirectMode = false
+    this.appliedCacheDirty = false
+    this.emitChanged()
+    return { state: this.getState(), changed: false }
+  }
+
+  private resolveProxyNoteCode(resolved: ResolvedSystemProxy): ManagedProxyNoteCode | null {
+    if (resolved.skippedSelfLoop && !resolved.found) {
+      return 'selfLoopSkipped'
+    }
+    if (resolved.unsupportedScheme === 'socks4' && !resolved.found) {
+      return 'unsupportedSocks4'
+    }
+    return null
+  }
+
+  private commitFastPathUnchanged(
+    prevNoteCode: ManagedProxyNoteCode | null,
+    prevNoteDetail: string | null,
+    nextNoteCode: ManagedProxyNoteCode | null,
+    nextNoteDetail: string | null,
+  ): ManagedProxySyncResult {
+    this.noteCode = nextNoteCode
+    this.noteDetail = nextNoteDetail
+    if (prevNoteCode !== nextNoteCode || prevNoteDetail !== nextNoteDetail) {
+      this.emitChanged()
+    }
+    return { state: this.getState(), changed: false }
   }
 
   private async resolveForGameTargets(selfPorts: number[]): Promise<ResolvedSystemProxy> {

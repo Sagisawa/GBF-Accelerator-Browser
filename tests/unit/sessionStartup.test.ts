@@ -123,4 +123,49 @@ describe('configureGameSession', () => {
     expect(onDiagnostics).toHaveBeenCalledWith('session-configure-failed', { engineMode: 'spawned' })
     expect(engineManager.setCaFingerprint).not.toHaveBeenCalled()
   })
+
+  it('defers baseline preconnect when engine proxy will be configured, and preconnects fallback on failure', async () => {
+    const baselineCalls: Array<{ deferPreconnect?: boolean } | undefined> = []
+    const preconnectGree = vi.fn()
+    const sessionCtrl = {
+      configureBaseline: vi.fn(async (opts?: { deferPreconnect?: boolean }) => {
+        baselineCalls.push(opts)
+      }),
+      configure: vi.fn(async () => caBundle.sha256),
+      resetToSystemProxy: vi.fn(async () => {}),
+      preconnectGreeAuthOrigins: preconnectGree,
+    }
+
+    await configureGameSession({
+      sessionCtrl,
+      engineManager: {
+        getInfo: () => engineInfo('unavailable'),
+        getOrLoadPinnedCa: vi.fn(async () => caBundle),
+        setCaFingerprint: vi.fn(),
+      },
+    })
+    expect(baselineCalls[0]).toBeUndefined()
+
+    await configureGameSession({
+      sessionCtrl,
+      engineManager: {
+        getInfo: () => engineInfo('spawned'),
+        getOrLoadPinnedCa: vi.fn(async () => caBundle),
+        setCaFingerprint: vi.fn(),
+      },
+    })
+    expect(baselineCalls[1]).toEqual({ deferPreconnect: true })
+    expect(preconnectGree).not.toHaveBeenCalled()
+
+    sessionCtrl.configure.mockRejectedValueOnce(new Error('ca down'))
+    await configureGameSession({
+      sessionCtrl,
+      engineManager: {
+        getInfo: () => engineInfo('spawned'),
+        getOrLoadPinnedCa: vi.fn(async () => caBundle),
+        setCaFingerprint: vi.fn(),
+      },
+    })
+    expect(preconnectGree).toHaveBeenCalledTimes(1)
+  })
 })

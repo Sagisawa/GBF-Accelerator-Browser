@@ -651,6 +651,16 @@ export function registerEngineIpc(ctx: IpcContext): void {
           parsed = text
         }
         if (resp.ok) {
+          if (
+            method === 'POST' &&
+            normalizedPathname === '/api/config/apply' &&
+            outboundBody &&
+            typeof outboundBody === 'object' &&
+            !Array.isArray(outboundBody) &&
+            ('upstream_proxy' in outboundBody || 'direct_mode' in outboundBody)
+          ) {
+            ctx.managedProxyManager.invalidateAppliedCache?.()
+          }
           if (pendingValidatedCacheDir) {
             ctx.engineManager.updateDetectedCacheDir?.(pendingValidatedCacheDir)
           } else if (

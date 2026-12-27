@@ -4,6 +4,8 @@ import { isGBFMitmDomain } from './gbfDomains'
 export interface CertVerifyInput {
   hostname: string
   certificateData: string | Buffer
+  /** Optional Chromium-provided DER fingerprint (`request.certificate.fingerprint`). */
+  certificateFingerprint?: string
   errorCode: number
   verificationResult: string
 }
@@ -15,6 +17,8 @@ export interface LocalCaBundle {
 
 const ERR_CERT_AUTHORITY_INVALID = -202
 const MAX_VERIFIED_LEAF_CACHE_ENTRIES = 64
+/** Exact format of Chromium's `net::HashValue(SHA256).ToString()` (`sha256/` + 44-char base64). */
+const CHROMIUM_SHA256_FINGERPRINT_RE = /^sha256\/[A-Za-z0-9+/]{43}=$/
 
 interface VerifiedLeafCacheEntry {
   validFromMs: number
@@ -26,9 +30,18 @@ const verifiedLeafCacheByCa = new WeakMap<
   Map<string, VerifiedLeafCacheEntry>
 >()
 
-function computeCertificateCacheKey(hostname: string, certificateData: string | Buffer): string {
+function computeCertificateCacheKey(
+  hostname: string,
+  certificateData: string | Buffer,
+  certificateFingerprint?: string,
+): string {
+  const normalizedHost = hostname.trim().toLowerCase()
+  const trimmedFp = typeof certificateFingerprint === 'string' ? certificateFingerprint.trim() : ''
+  if (CHROMIUM_SHA256_FINGERPRINT_RE.test(trimmedFp)) {
+    return `${normalizedHost}\0fp:${trimmedFp}`
+  }
   const hash = crypto.createHash('sha256').update(certificateData).digest('hex')
-  return `${hostname.trim().toLowerCase()}\0${hash}`
+  return `${normalizedHost}\0${hash}`
 }
 
 function lookupVerifiedLeafCache(
@@ -104,7 +117,11 @@ export function verifyPinnedLocalCert(
     return -2
   }
 
-  const cacheKey = computeCertificateCacheKey(request.hostname, request.certificateData)
+  const cacheKey = computeCertificateCacheKey(
+    request.hostname,
+    request.certificateData,
+    request.certificateFingerprint,
+  )
   const cached = lookupVerifiedLeafCache(pinnedCa, cacheKey)
   if (cached) {
     if (nowMs >= cached.validFromMs && nowMs <= cached.validToMs) {

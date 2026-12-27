@@ -533,6 +533,109 @@ describe('certVerifier cryptographic CA pinning', () => {
       parseSpy.mockRestore()
     }
   })
+
+  it('uses Chromium certificateFingerprint for the verified-leaf cache key without hashing PEM on cache hits', () => {
+    const leafPem = buildSyntheticX509Pem({
+      commonName: 'game.granbluefantasy.jp',
+      issuerName: 'GBF Local Accelerator CA',
+      issuerPrivateKey: localCaKeys.privateKey,
+      subjectPublicKey: leafKeys.publicKey,
+      notBefore: validFrom,
+      notAfter: validTo,
+      sanDnsNames: ['game.granbluefantasy.jp'],
+      serial: 777,
+    })
+    const fp = `sha256/${crypto.createHash('sha256').update('leaf-777').digest('base64')}`
+    const hashSpy = vi.spyOn(crypto, 'createHash')
+    const parseSpy = vi.spyOn(Date, 'parse')
+    try {
+      // First call parses & cryptographically verifies leaf, without calling crypto.createHash for cache key.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            certificateFingerprint: fp,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+      expect(hashSpy).not.toHaveBeenCalled()
+
+      // Repeat hit with same fingerprint skips both X509 parsing and SHA-256 hashing.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'GAME.GRANBLUEFANTASY.JP',
+            certificateData: leafPem,
+            certificateFingerprint: fp,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime() + 1000,
+        ),
+      ).toBe(0)
+      expect(parseSpy).toHaveBeenCalledTimes(2)
+      expect(hashSpy).not.toHaveBeenCalled()
+
+      // Malformed / non-SHA-256 fingerprint falls back to hashing certificateData instead of trusting it.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            certificateFingerprint: 'sha256/too-short',
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(0)
+      expect(hashSpy).toHaveBeenCalledTimes(1)
+      expect(parseSpy).toHaveBeenCalledTimes(4)
+
+      // Different hostname with same fingerprint must still miss cache and fail checkHost().
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'connect.mobage.jp',
+            certificateData: leafPem,
+            certificateFingerprint: fp,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          now.getTime(),
+        ),
+      ).toBe(-2)
+      expect(parseSpy).toHaveBeenCalledTimes(6)
+
+      // Expired timestamp invalidates fingerprint-keyed cache entry immediately.
+      expect(
+        verifyPinnedLocalCert(
+          {
+            hostname: 'game.granbluefantasy.jp',
+            certificateData: leafPem,
+            certificateFingerprint: fp,
+            errorCode: -202,
+            verificationResult: 'net::ERR_CERT_AUTHORITY_INVALID',
+          },
+          pinnedCa,
+          validTo.getTime() + 1000,
+        ),
+      ).toBe(-2)
+      expect(parseSpy).toHaveBeenCalledTimes(6)
+    } finally {
+      hashSpy.mockRestore()
+      parseSpy.mockRestore()
+    }
+  })
 })
 
 describe('loadAndVerifyLocalCa (cross-plane SHA-256 pinning)', () => {

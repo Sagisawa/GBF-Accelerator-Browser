@@ -164,6 +164,15 @@ export async function probeCertStatus(
   }
 }
 
+export interface InitialUpstreamSeed {
+  directMode: boolean
+  upstreamProxy: string
+  /** Optional check so EngineManager can verify against dynamically allocated ports. */
+  isSelfLoopForPorts?: (ports: readonly number[]) => boolean
+  /** Called only after the spawned Go sidecar boots successfully with this seeded config. */
+  onApplied?: (ports: { proxyPort: number; controlPort: number }) => void
+}
+
 export interface EngineManagerDeps {
   spawnFn?: typeof spawn
   probeFn?: typeof probeRunningEngine
@@ -179,6 +188,10 @@ export interface EngineManagerDeps {
   fastProbeFn?: typeof probeCertStatus
   /** Optional background status fetch used to fill in details the fast probe lacks. */
   statusDetailFn?: typeof probeRunningEngine
+  /** Optional pre-spawn OS upstream proxy resolver to seed `engine/config.json` before boot. */
+  resolveInitialUpstreamFn?: (selfPorts: readonly number[]) => Promise<InitialUpstreamSeed | null>
+  /** Timeout guard (ms) so slow WPAD/PAC proxy resolution never stalls engine spawn. */
+  initialUpstreamTimeoutMs?: number
 }
 
 export interface EngineManagerRuntimeEnv {
@@ -208,6 +221,10 @@ export class EngineManager {
   private readonly fastProbeFallbackDelayMs: number
   private readonly fastProbeFn?: typeof probeCertStatus
   private readonly statusDetailFn?: typeof probeRunningEngine
+  private readonly resolveInitialUpstreamFn?: (
+    selfPorts: readonly number[],
+  ) => Promise<InitialUpstreamSeed | null>
+  private readonly initialUpstreamTimeoutMs: number
   private readonly diagnosticsSink?: DiagnosticsSink
   private cachedCaBundle: { key: string; bundle: LocalCaBundle } | null = null
   private caFetchInFlight: { key: string; promise: Promise<LocalCaBundle> } | null = null
@@ -245,6 +262,8 @@ export class EngineManager {
     this.fastProbeFallbackDelayMs = options.deps?.fastProbeFallbackDelayMs ?? 1_500
     this.fastProbeFn = options.deps?.fastProbeFn
     this.statusDetailFn = options.deps?.statusDetailFn
+    this.resolveInitialUpstreamFn = options.deps?.resolveInitialUpstreamFn
+    this.initialUpstreamTimeoutMs = options.deps?.initialUpstreamTimeoutMs ?? 300
     this.diagnosticsSink = options.diagnosticsSink
     this.info = {
       mode: 'unavailable',
@@ -425,6 +444,7 @@ export class EngineManager {
     this.stopping = false
     this.cachedCaBundle = null
     this.caFetchInFlight = null
+    let cancelInitialUpstream: () => void = () => {}
     try {
       const engineBaseDir = path.join(this.userDataDir, 'engine')
       const cfgPath = path.join(engineBaseDir, 'config.json')
@@ -506,6 +526,28 @@ export class EngineManager {
           ? existingCfg.cache_dir.trim()
           : null
 
+      // Start OS proxy pre-resolution concurrently with cache discovery and port allocation
+      // so Go boots directly with the active system proxy without an extra config/apply rebuild.
+      const initialUpstreamPromise: Promise<InitialUpstreamSeed | null> =
+        this.resolveInitialUpstreamFn
+          ? new Promise<InitialUpstreamSeed | null>((resolve) => {
+              let settled = false
+              const finish = (value: InitialUpstreamSeed | null) => {
+                if (settled) return
+                settled = true
+                clearTimeout(timer)
+                resolve(value)
+              }
+              cancelInitialUpstream = () => finish(null)
+              const timer = setTimeout(() => finish(null), this.initialUpstreamTimeoutMs)
+              timer.unref?.()
+              void Promise.resolve()
+                .then(() => this.resolveInitialUpstreamFn!([8124, 8125]))
+                .then((seed) => finish(seed ?? null))
+                .catch(() => finish(null))
+            })
+          : Promise.resolve(null)
+
       const bootstrap = await discoverEngineBootstrapConfigAsync({
         userDataDir: this.userDataDir,
         resourcesPath: this.resourcesPath,
@@ -585,10 +627,15 @@ export class EngineManager {
       try {
         const proxyPort = await this.allocateFreePortFn(8124)
         const controlPort = await this.allocateFreePortFn(8125, proxyPort)
-        await Promise.all([
+        const [rawInitialUpstream] = await Promise.all([
+          initialUpstreamPromise,
           fs.promises.mkdir(engineBaseDir, { recursive: true }),
           fs.promises.mkdir(effectiveCacheDir, { recursive: true }),
         ])
+        const initialUpstream =
+          rawInitialUpstream && !rawInitialUpstream.isSelfLoopForPorts?.([proxyPort, controlPort])
+            ? rawInitialUpstream
+            : null
 
         // Seed initial settings on first launch, and ALWAYS disable system-global side effects
         const mergedCfg: Record<string, unknown> = {
@@ -608,6 +655,12 @@ export class EngineManager {
           shimakaze_mode: bootstrap.shimakazeMode,
           enable_api_telemetry: true,
           ...existingCfg,
+          ...(initialUpstream
+            ? {
+                direct_mode: initialUpstream.directMode,
+                upstream_proxy: initialUpstream.upstreamProxy,
+              }
+            : {}),
           // Managed sidecar invariants
           listen_port: proxyPort,
           control_port: controlPort,
@@ -626,6 +679,7 @@ export class EngineManager {
             controlPort,
             cacheDir: path.basename(effectiveCacheDir),
             hasUpstreamProxy: Boolean(mergedCfg.upstream_proxy),
+            seededInitialUpstream: Boolean(initialUpstream),
             cleanZombies: false,
             autoSystemProxy: false,
             autoStart: false,
@@ -698,6 +752,7 @@ export class EngineManager {
           caFingerprint256: null,
           error: null,
         }
+        initialUpstream?.onApplied?.({ proxyPort, controlPort })
         this.emitInfoChanged()
         this.diagnosticsSink?.({
           category: 'engine',
@@ -720,6 +775,7 @@ export class EngineManager {
         throw err
       }
     } finally {
+      cancelInitialUpstream()
       this.markBootstrapDispatched()
     }
   }

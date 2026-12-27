@@ -1081,6 +1081,28 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  // Initialize before EngineManager.start() so upgrade detection reads existing
+  // engine/config.json cleanly and pre-spawn OS proxy resolution can seed Go's boot config.
+  managedProxyManager = new ManagedProxyManager({
+    userDataDir,
+    getEngineInfo: () => engineManager!.getInfo(),
+    onCorruptStorage: reportCorruptStorage,
+    onStateChanged: (state) => {
+      diagnostics.record({
+        category: 'engine',
+        event: 'managed-proxy-changed',
+        data: {
+          appliedMode: state.appliedMode,
+          appliedUpstreamProxy: state.appliedUpstreamProxy,
+          appliedDirectMode: state.appliedDirectMode,
+          followSystemProxy: state.followSystemProxy,
+          noteCode: state.noteCode,
+        },
+      })
+      broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
+    },
+  })
+
   engineManager = new EngineManager({
     userDataDir,
     resourcesPath: process.resourcesPath,
@@ -1095,6 +1117,8 @@ async function bootstrap(): Promise<void> {
       attachPortCheckFn: isTcpPortOpen,
       fastProbeFn: probeConfigReady,
       statusDetailFn: probeRunningEngine,
+      resolveInitialUpstreamFn: (selfPorts) =>
+        managedProxyManager?.resolveInitialUpstreamForSpawn(selfPorts) ?? Promise.resolve(null),
     },
   })
   engineManager.setOnUnexpectedExit(() => {
@@ -1183,25 +1207,6 @@ async function bootstrap(): Promise<void> {
   // are enabled and a modifier trigger is selected (see macModifierGesture.ts).
   disposeModifierGestureBinding = bindModifierGestureDispatcher(gestureManager)
 
-  managedProxyManager = new ManagedProxyManager({
-    userDataDir,
-    getEngineInfo: () => engineManager!.getInfo(),
-    onCorruptStorage: reportCorruptStorage,
-    onStateChanged: (state) => {
-      diagnostics.record({
-        category: 'engine',
-        event: 'managed-proxy-changed',
-        data: {
-          appliedMode: state.appliedMode,
-          appliedUpstreamProxy: state.appliedUpstreamProxy,
-          appliedDirectMode: state.appliedDirectMode,
-          followSystemProxy: state.followSystemProxy,
-          noteCode: state.noteCode,
-        },
-      })
-      broadcastToAllShells(IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED, state)
-    },
-  })
   // Shell/window creation must not wait for the engine. The first managed-proxy
   // sync is chained here because syncIfNeeded() is a no-op until mode=spawned.
   engineSessionReady = engineStartPromise.then(async (info) => {
@@ -1211,9 +1216,11 @@ async function bootstrap(): Promise<void> {
         .catch(() => {})
       ipcBridge?.wakeSseBridge()
     }
-    await managedProxyManager?.syncIfNeeded({ force: true }).catch((err) => {
-      console.warn('[ManagedProxy] Initial sync failed:', err)
-    })
+    await managedProxyManager
+      ?.syncIfNeeded({ force: true, acceptSeededStartup: true })
+      .catch((err) => {
+        console.warn('[ManagedProxy] Initial sync failed:', err)
+      })
   })
 
   const coordinator: RuntimeCoordinator = {

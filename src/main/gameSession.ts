@@ -1,5 +1,11 @@
 import crypto from 'node:crypto'
 import { redactUrlForDiagnostics } from '@shared/diagnostics'
+import {
+  DEFAULT_GAME_ENTRY,
+  isMobileGameEntry,
+  sanitizeGameEntry,
+  type GameEntryId,
+} from '@shared/types'
 import fs from 'node:fs'
 import path from 'node:path'
 import { app, session, type Session } from 'electron'
@@ -8,11 +14,14 @@ import { retryAsync } from './asyncRetry'
 import {
   buildCleanChromeUserAgent,
   buildMobileChromeUserAgent,
+  getGameMitmPreconnectOrigins,
   isTrustedAuthOrigin,
   sanitizeMobageAuthSetCookieHeaders,
   shouldResetMobageChipsCookies,
 } from './gbfDomains'
 import type { DiagnosticsSink } from './diagnostics'
+
+export { getGameMitmPreconnectOrigins }
 
 export const GAME_PARTITION = 'persist:gbf-game'
 
@@ -46,6 +55,7 @@ export interface GameSessionOptions {
   onDiagnostics?: DiagnosticsSink
   canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
   initialMobileUaMode?: boolean
+  initialGameEntry?: GameEntryId
 }
 
 function isExtensionOrigin(rawUrl: string): boolean {
@@ -65,9 +75,12 @@ export class GameSessionController {
   private pinnedSha256: string | null = null
   private handlersRegistered = false
   private baselineHeadersRegistered = false
+  private chipsCookiesChecked = false
+  private chipsMarkerPresent = false
   private readonly onDiagnostics?: DiagnosticsSink
   private readonly canAllowUserscriptClipboard?: UserscriptClipboardPermissionChecker
   private readonly desktopUa: string
+  private gameEntry: GameEntryId
   private mobileUaMode: boolean
 
   constructor(
@@ -78,12 +91,21 @@ export class GameSessionController {
     this.gameSession = session.fromPartition(this.partition)
     if (typeof onDiagnosticsOrOptions === 'function') {
       this.onDiagnostics = onDiagnosticsOrOptions
+      this.gameEntry = DEFAULT_GAME_ENTRY
       this.mobileUaMode = false
     } else if (onDiagnosticsOrOptions) {
       this.onDiagnostics = onDiagnosticsOrOptions.onDiagnostics
       this.canAllowUserscriptClipboard = onDiagnosticsOrOptions.canAllowUserscriptClipboard
-      this.mobileUaMode = Boolean(onDiagnosticsOrOptions.initialMobileUaMode)
+      this.gameEntry = sanitizeGameEntry(
+        onDiagnosticsOrOptions.initialGameEntry ??
+          (onDiagnosticsOrOptions.initialMobileUaMode ? 'gree' : DEFAULT_GAME_ENTRY),
+      )
+      this.mobileUaMode =
+        onDiagnosticsOrOptions.initialMobileUaMode !== undefined
+          ? Boolean(onDiagnosticsOrOptions.initialMobileUaMode)
+          : isMobileGameEntry(this.gameEntry)
     } else {
+      this.gameEntry = DEFAULT_GAME_ENTRY
       this.mobileUaMode = false
     }
     let resolvedDesktopUa = sessionDesktopUaCache.get(this.gameSession) ?? ''
@@ -106,7 +128,7 @@ export class GameSessionController {
     this.desktopUa = resolvedDesktopUa
     // Apply effective UA synchronously before any WebContentsView is constructed on this partition.
     this.applyEffectiveUserAgent()
-    this.registerGreeMobileAuthUaHeader()
+    this.syncGreeMobileAuthUaHeader()
   }
 
   getEffectiveUserAgent(): string {
@@ -124,12 +146,23 @@ export class GameSessionController {
     return targetUa
   }
 
+  setGameEntry(entry: GameEntryId): void {
+    const next = sanitizeGameEntry(entry)
+    if (this.gameEntry === next) return
+    const prevWasSteam = this.gameEntry === 'steam'
+    this.gameEntry = next
+    if (this.proxyConfigured && prevWasSteam !== (next === 'steam')) {
+      this.preconnectGameOrigins(next)
+    }
+  }
+
   setMobileUaMode(enabled: boolean): string {
     const next = Boolean(enabled)
     const changed = this.mobileUaMode !== next
     this.mobileUaMode = next
     const applied = this.applyEffectiveUserAgent()
     if (changed) {
+      this.syncGreeMobileAuthUaHeader()
       this.onDiagnostics?.({
         category: 'session',
         event: 'user-agent-mode-applied',
@@ -140,6 +173,39 @@ export class GameSessionController {
       }
     }
     return applied
+  }
+
+  /**
+   * Pre-warms 1 local MITM TLS 1.3 + HTTP/2 socket per active GBF entry origin and
+   * its Akamai asset shards against the local Go proxy (`127.0.0.1:<proxyPort>`).
+   * Go terminates CONNECT + TLS locally for MITM hosts without dialing upstream,
+   * so this sends zero bytes to Cygames/Akamai while overlapping handshake & cert
+   * verification with MV3 extension startup.
+   *
+   * Strictly no-op when the session is not routed through the local proxy.
+   */
+  preconnectGameOrigins(entry: GameEntryId = this.gameEntry): void {
+    if (!this.proxyConfigured || typeof this.gameSession.preconnect !== 'function') {
+      return
+    }
+    const normalized = sanitizeGameEntry(entry)
+    const origins = getGameMitmPreconnectOrigins(normalized)
+    for (const url of origins) {
+      try {
+        this.gameSession.preconnect({ url, numSockets: 1 })
+      } catch {
+        // Ignore transient session teardown / preconnect errors
+      }
+    }
+    this.onDiagnostics?.({
+      category: 'session',
+      event: 'game-mitm-preconnected',
+      data: {
+        partition: this.partition,
+        gameEntry: normalized,
+        originCount: origins.length,
+      },
+    })
   }
 
   /**
@@ -176,7 +242,7 @@ export class GameSessionController {
     return this.pinnedSha256
   }
 
-  async configureBaseline(): Promise<void> {
+  async configureBaseline(options?: { deferPreconnect?: boolean }): Promise<void> {
     this.applyEffectiveUserAgent()
     this.registerMobageHeaderSanitizer()
     // Security and permission handlers must exist even when the engine is unavailable or
@@ -191,7 +257,7 @@ export class GameSessionController {
       event: 'mobage-baseline-configured',
       data: { partition: this.partition, mobileUaMode: this.mobileUaMode },
     })
-    if (this.mobileUaMode) {
+    if (this.mobileUaMode && !options?.deferPreconnect) {
       this.preconnectGreeAuthOrigins()
     }
   }
@@ -246,7 +312,7 @@ export class GameSessionController {
           })
         },
       }),
-      this.clearStaleChipsMobageCookies(),
+      this.chipsCookiesChecked ? Promise.resolve() : this.clearStaleChipsMobageCookies(),
     ])
 
     await this.gameSession.setProxy({
@@ -270,6 +336,7 @@ export class GameSessionController {
       this.handlersRegistered = true
       this.registerSecurityAndPermissionHandlers()
     }
+    this.preconnectGameOrigins()
     if (this.mobileUaMode) {
       this.preconnectGreeAuthOrigins()
     }
@@ -297,6 +364,7 @@ export class GameSessionController {
         {
           hostname: request.hostname,
           certificateData: request.certificate.data,
+          certificateFingerprint: request.certificate.fingerprint,
           errorCode: request.errorCode,
           verificationResult: request.verificationResult,
         },
@@ -428,8 +496,14 @@ export class GameSessionController {
     )
   }
 
-  private registerGreeMobileAuthUaHeader(): void {
+  private syncGreeMobileAuthUaHeader(): void {
     if (typeof this.gameSession.webRequest?.onBeforeSendHeaders !== 'function') {
+      return
+    }
+    if (!this.mobileUaMode) {
+      // Unregister any prior GREE listener on this Session singleton so web/steam
+      // sessions carry zero onBeforeSendHeaders rules in Chromium's WebRequestAPI.
+      this.gameSession.webRequest.onBeforeSendHeaders(null)
       return
     }
     this.gameSession.webRequest.onBeforeSendHeaders(
@@ -457,9 +531,19 @@ export class GameSessionController {
   }
 
   private async clearStaleChipsMobageCookies(): Promise<void> {
+    if (this.chipsCookiesChecked) {
+      this.onDiagnostics?.({
+        category: 'session',
+        event: 'mobage-chips-check-skipped',
+        data: { markerPresent: this.chipsMarkerPresent, partition: this.partition },
+      })
+      return
+    }
     const storagePath = this.gameSession.getStoragePath?.() ?? null
     const markerPath = storagePath ? path.join(storagePath, '.mobage-chips-checked-v1') : null
     if (markerPath && fs.existsSync(markerPath)) {
+      this.chipsCookiesChecked = true
+      this.chipsMarkerPresent = true
       this.onDiagnostics?.({
         category: 'session',
         event: 'mobage-chips-check-skipped',
@@ -483,7 +567,9 @@ export class GameSessionController {
         if (markerPath) {
           fs.mkdirSync(path.dirname(markerPath), { recursive: true })
           fs.writeFileSync(markerPath, '1', 'utf8')
+          this.chipsMarkerPresent = true
         }
+        this.chipsCookiesChecked = true
         return
       }
       for (const cookie of mobageCookies) {
@@ -508,7 +594,9 @@ export class GameSessionController {
       if (markerPath) {
         fs.mkdirSync(path.dirname(markerPath), { recursive: true })
         fs.writeFileSync(markerPath, '1', 'utf8')
+        this.chipsMarkerPresent = true
       }
+      this.chipsCookiesChecked = true
       console.warn(
         `[MobageOAuth] Cleared ${mobageCookies.length} stale CHIPS/USE_CHIPS Mobage cookies so unpartitioned session cookies can be issued.`,
       )
