@@ -77,8 +77,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const gameWc = { id: 20, isDestroyed: () => false }
     const companionGameWc = { id: 21, isDestroyed: () => false }
     const handleOverlayWc = { id: 22, isDestroyed: () => false }
-    const floatingBallOverlayWc = { id: 23, isDestroyed: () => false }
-    const bookmarkOverlayWc = { id: 24, isDestroyed: () => false }
+    const gameSurfaceOverlayWc = { id: 23, isDestroyed: () => false }
     const topToastOverlayWc = { id: 25, isDestroyed: () => false }
     const unknownWc = { id: 99, isDestroyed: () => false }
 
@@ -206,9 +205,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       floatingBallManager,
       bookmarkManager,
       gestureManager,
-      // Overlay channels are gated on the owning overlay, not just the runtime.
-      ownsBookmarkOverlayWebContents: (wc: unknown) => wc === bookmarkOverlayWc,
-      ownsFloatingBallOverlayWebContents: (wc: unknown) => wc === floatingBallOverlayWc,
+      // Overlay channels are gated on the owning unified game-surface overlay, not just the runtime.
+      ownsGameSurfaceOverlayWebContents: (wc: unknown) => wc === gameSurfaceOverlayWc,
       isTouchEmulationAppliedForWebContents: () => touchEmulationApplied,
       companionWindows: {
         isAliveGameWebContents: (wc: unknown) => wc === companionGameWc,
@@ -321,8 +319,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         sender === gameWc ||
         sender === companionGameWc ||
         sender === handleOverlayWc ||
-        sender === floatingBallOverlayWc ||
-        sender === bookmarkOverlayWc ||
+        sender === gameSurfaceOverlayWc ||
         sender === topToastOverlayWc
           ? (runtime as never)
           : null,
@@ -420,8 +417,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       gameEvent: { sender: gameWc },
       companionEvent: { sender: companionGameWc },
       handleOverlayEvent: { sender: handleOverlayWc },
-      floatingBallOverlayEvent: { sender: floatingBallOverlayWc },
-      bookmarkOverlayEvent: { sender: bookmarkOverlayWc },
+      gameSurfaceOverlayEvent: { sender: gameSurfaceOverlayWc },
       topToastOverlayEvent: { sender: topToastOverlayWc },
       unknownEvent: { sender: unknownWc },
       setTopToastInteractive,
@@ -916,7 +912,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
   })
 
   it('rejects non-shell senders on shell-only app settings, gesture, bookmark, companion and floating-ball management channels', async () => {
-    const { bridge, shellEvent, gameEvent, handleOverlayEvent, unknownEvent, floatingBallOverlayEvent } =
+    const { bridge, shellEvent, gameEvent, handleOverlayEvent, unknownEvent, gameSurfaceOverlayEvent } =
       setupBridge()
 
     const shellOnlyHandles: Array<[string, () => unknown[]]> = [
@@ -963,10 +959,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ).toBeUndefined()
     }
 
-    // Floating-ball overlay senders may not mutate the ball configuration through shell APIs.
+    // Game-surface overlay senders may not mutate ball configuration through shell APIs.
     expect(() =>
       ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL)!(
-        floatingBallOverlayEvent,
+        gameSurfaceOverlayEvent,
         'ball-1',
         { label: 'x' },
       ),
@@ -1003,8 +999,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       bridge,
       shellEvent,
       gameEvent,
-      floatingBallOverlayEvent,
-      bookmarkOverlayEvent,
+      gameSurfaceOverlayEvent,
       unknownEvent,
       bookmarkManager,
       gestureManager,
@@ -1014,33 +1009,33 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       setTouchEmulationApplied,
     } = setupBridge()
 
-    // Floating ball overlay: save current url / navigate saved / snapshot must stay permitted.
+    // Game-surface overlay (floating ball layer): save current url / navigate saved / snapshot must stay permitted.
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(floatingBallOverlayEvent, 'ball-1'),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(gameSurfaceOverlayEvent, 'ball-1'),
     ).toEqual({ ok: true })
     expect(floatingBallManager.saveCurrentUrl).toHaveBeenCalledWith('ball-1', 'default')
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(floatingBallOverlayEvent, 'ball-1'),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(gameSurfaceOverlayEvent, 'ball-1'),
     ).toEqual({ ok: true, navigated: true })
     expect(floatingBallManager.navigateSaved).toHaveBeenCalledWith('ball-1', 'default')
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(floatingBallOverlayEvent),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(gameSurfaceOverlayEvent),
     ).toEqual({ visible: true })
     ipcOnListeners.get(IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION)!(
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
       'ball-1',
       { x: 12, y: 34 },
     )
     expect(floatingBallManager.commitPosition).toHaveBeenCalledWith('ball-1', { x: 12, y: 34 }, 'default')
 
-    // Bookmark overlay: state / activation / hover stay permitted.
-    expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_GET_STATE)!(bookmarkOverlayEvent)).toEqual({
+    // Game-surface overlay (bookmark layer): state / activation / hover stay permitted.
+    expect(ipcHandlers.get(IPC_CHANNELS.BOOKMARK_GET_STATE)!(gameSurfaceOverlayEvent)).toEqual({
       items: [],
       config: {},
     })
-    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(bookmarkOverlayEvent, 2)
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(gameSurfaceOverlayEvent, 2)
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(2, 'default')
-    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX)!(bookmarkOverlayEvent, 1)
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_SET_HOVERED_INDEX)!(gameSurfaceOverlayEvent, 1)
     expect(bookmarkManager.setHoveredIndex).toHaveBeenCalledWith(1, 'default')
 
     // Game view: gesture pointer & mouse keymap & input focus stay permitted.
@@ -1152,14 +1147,15 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     bridge.dispose()
   })
 
-  it('keeps overlay-only bookmark and floating-ball channels bound to their own overlay senders', () => {
+  it('keeps overlay-only bookmark and floating-ball channels bound to gameSurfaceOverlay', () => {
     const {
       bridge,
       shellEvent,
       gameEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
       unknownEvent,
-      bookmarkOverlayEvent,
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
       bookmarkManager,
       floatingBallManager,
     } = setupBridge()
@@ -1177,7 +1173,13 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.FLOATING_BALL_CONTEXT_MENU, ['ball-1']],
     ]
 
-    for (const badEvent of [shellEvent, gameEvent, unknownEvent]) {
+    for (const badEvent of [
+      shellEvent,
+      gameEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
+      unknownEvent,
+    ]) {
       for (const [channel, args] of overlayListeners) {
         const listener = ipcOnListeners.get(channel)!
         expect(listener, channel).toBeTypeOf('function')
@@ -1197,13 +1199,13 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(floatingBallManager.setOverlayInteractionActive).not.toHaveBeenCalled()
     expect(floatingBallManager.showContextMenu).not.toHaveBeenCalled()
 
-    // Their own overlay senders keep working.
-    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(bookmarkOverlayEvent, 3)
+    // The owning unified game-surface overlay sender keeps working.
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!(gameSurfaceOverlayEvent, 3)
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(3, 'default')
-    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION)!(bookmarkOverlayEvent, 4)
+    ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_OPEN_IN_COMPANION)!(gameSurfaceOverlayEvent, 4)
     expect(bookmarkManager.openBookmarkInCompanion).toHaveBeenCalledWith(4, 'default')
     ipcOnListeners.get(IPC_CHANNELS.FLOATING_BALL_COMMIT_POSITION)!(
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
       'ball-1',
       { x: 5, y: 6 },
     )
@@ -1213,7 +1215,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       'default',
     )
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(floatingBallOverlayEvent),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_GET_OVERLAY_SNAPSHOT)!(gameSurfaceOverlayEvent),
     ).toEqual({ visible: true })
 
     // BOOKMARK_GET_STATE intentionally keeps serving both shell and overlay senders.
@@ -1225,18 +1227,19 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     bridge.dispose()
   })
 
-  it('restricts floating-ball save/navigate to the shell and the floating-ball overlay', () => {
+  it('restricts floating-ball save/navigate to the shell and gameSurfaceOverlay', () => {
     const {
       bridge,
       shellEvent,
       gameEvent,
-      bookmarkOverlayEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
       unknownEvent,
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
       floatingBallManager,
     } = setupBridge()
 
-    for (const badEvent of [gameEvent, bookmarkOverlayEvent]) {
+    for (const badEvent of [gameEvent, handleOverlayEvent, topToastOverlayEvent]) {
       expect(() =>
         ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(badEvent, 'ball-1'),
       ).toThrow('Unauthorized IPC sender')
@@ -1255,7 +1258,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(unknownEvent, 'ball-1'),
     ).toEqual({ ok: false, navigated: false, reason: 'noRuntime' })
 
-    // Shell surfaces and the floating-ball overlay itself keep working.
+    // Shell surfaces and gameSurfaceOverlay itself keep working.
     expect(
       ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(shellEvent, 'ball-1'),
     ).toEqual({ ok: true })
@@ -1263,10 +1266,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(shellEvent, 'ball-1'),
     ).toEqual({ ok: true, navigated: true })
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(floatingBallOverlayEvent, 'ball-2'),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL)!(gameSurfaceOverlayEvent, 'ball-2'),
     ).toEqual({ ok: true })
     expect(
-      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(floatingBallOverlayEvent, 'ball-2'),
+      ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_NAVIGATE_SAVED)!(gameSurfaceOverlayEvent, 'ball-2'),
     ).toEqual({ ok: true, navigated: true })
     expect(floatingBallManager.saveCurrentUrl).toHaveBeenCalledWith('ball-1', 'default')
     expect(floatingBallManager.navigateSaved).toHaveBeenCalledWith('ball-1', 'default')
@@ -1276,7 +1279,13 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const toolbarOverflowHandler = ipcHandlers.get(
       IPC_CHANNELS.FLOATING_BALL_POPUP_TOOLBAR_OVERFLOW_MENU,
     )!
-    for (const badEvent of [gameEvent, bookmarkOverlayEvent, floatingBallOverlayEvent, unknownEvent]) {
+    for (const badEvent of [
+      gameEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
+      gameSurfaceOverlayEvent,
+      unknownEvent,
+    ]) {
       expect(() => toolbarCtxHandler(badEvent, 'ball-1', 80)).toThrow('Unauthorized IPC sender')
       expect(() => toolbarOverflowHandler(badEvent, ['ball-2'], 120)).toThrow(
         'Unauthorized IPC sender',
@@ -1339,7 +1348,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       bookmarkManager,
       shellEvent,
       gameEvent,
-      bookmarkOverlayEvent,
+      gameSurfaceOverlayEvent,
       unknownEvent,
     } = setupBridge()
 
@@ -1351,7 +1360,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const popupBookmarkHandler = ipcHandlers.get(IPC_CHANNELS.TOOLBAR_POPUP_BOOKMARK_MENU)!
     const overlayActivateListener = ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!
 
-    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+    for (const badEvent of [gameEvent, gameSurfaceOverlayEvent, unknownEvent]) {
       expect(() => setTierHandler(badEvent, 2)).toThrow('Unauthorized IPC sender')
       expect(() => setOrderHandler(badEvent, 'bookmarks-first')).toThrow('Unauthorized IPC sender')
       expect(() => shellActivateHandler(badEvent, 0)).toThrow('Unauthorized IPC sender')
@@ -1394,7 +1403,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     // Prewarm channel must ignore non-shell senders and accept shell sender.
     const prewarmListener = ipcOnListeners.get(IPC_CHANNELS.TOOLBAR_PREWARM_BOOKMARK_OVERFLOW)!
     const prewarmSpy = vi.spyOn(bridge.getBookmarkOverflowMenu(), 'prewarm').mockImplementation(() => {})
-    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+    for (const badEvent of [gameEvent, gameSurfaceOverlayEvent, unknownEvent]) {
       prewarmListener(badEvent)
     }
     expect(prewarmSpy).not.toHaveBeenCalled()
@@ -1406,18 +1415,18 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const syncOverflowSpy = vi
       .spyOn(bridge.getBookmarkOverflowMenu(), 'syncOverflowIndices')
       .mockImplementation(() => {})
-    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+    for (const badEvent of [gameEvent, gameSurfaceOverlayEvent, unknownEvent]) {
       syncOverflowListener(badEvent, [1, 2])
     }
     expect(syncOverflowSpy).not.toHaveBeenCalled()
     syncOverflowListener(shellEvent, [2, -1, 2, 5])
     expect(syncOverflowSpy).toHaveBeenCalledWith(null, [2, 5])
 
-    // Overlay-only channel must ignore shell senders and accept owning bookmarkOverlayWc.
+    // Overlay-only channel must ignore shell senders and accept owning gameSurfaceOverlayWc.
     bookmarkManager.activateBookmarkByIndex.mockClear()
     overlayActivateListener(shellEvent, 1)
     expect(bookmarkManager.activateBookmarkByIndex).not.toHaveBeenCalled()
-    overlayActivateListener(bookmarkOverlayEvent, 1)
+    overlayActivateListener(gameSurfaceOverlayEvent, 1)
     expect(bookmarkManager.activateBookmarkByIndex).toHaveBeenCalledWith(1, 'default')
 
     bridge.dispose()
@@ -1431,16 +1440,18 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       inlineToolPanelEvent,
       gameEvent,
       companionEvent,
-      bookmarkOverlayEvent,
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
+      topToastOverlayEvent,
+      handleOverlayEvent,
       unknownEvent,
     } = setupBridge()
 
     const unauthorizedSenders = [
       gameEvent,
       companionEvent,
-      bookmarkOverlayEvent,
-      floatingBallOverlayEvent,
+      gameSurfaceOverlayEvent,
+      topToastOverlayEvent,
+      handleOverlayEvent,
       unknownEvent,
     ]
 

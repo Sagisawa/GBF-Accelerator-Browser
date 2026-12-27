@@ -105,10 +105,18 @@ export type OverlayCursorForwardEvent =
  *   the main process and only switches interactive on target entry.
  * - `'ipc'`: pushes `OverlayCursorForwardEvent` samples to `channel` for dynamic DOM
  *   hit-testing (e.g. side bookmark strip) without invoking Chromium's input/cursor path.
+ * - `'hybrid'`: combines `'main-hit-test'` (checked first via `shouldBeInteractiveAt`) with
+ *   `'ipc'` forwarding gated by `shouldForwardIpcAt`, so blank central pixels produce zero
+ *   IPC and zero `sendInputEvent` calls.
  */
 export type WinClickThroughCursorMode =
   | { kind: 'main-hit-test' }
   | { kind: 'ipc'; channel: string }
+  | {
+      kind: 'hybrid'
+      channel: string
+      shouldForwardIpcAt: (localPoint: { x: number; y: number }) => boolean
+    }
 
 export interface TransparentOverlayWindowOptions {
   preloadDir: string
@@ -130,6 +138,23 @@ export interface TransparentOverlayWindowOptions {
   diagnosticsSink?: DiagnosticsSink
   diagnosticsLabel?: string
   shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
+  /**
+   * Optional callback invoked whenever main-process hit-testing (`shouldBeInteractiveAt`)
+   * evaluates the cursor. When set, the owner arbitrates `setInteractive(...)` instead of
+   * letting `TransparentOverlayWindow` directly overwrite interactive state owned by another layer.
+   */
+  onMainHitTestChanged?: (hit: boolean) => void
+  /**
+   * win32 `'hybrid'` only: controls whether leaving `shouldBeInteractiveAt` while
+   * `interactive && !interactionActive` auto-disarms back to click-through. Return `false`
+   * when another layer (e.g. bookmark strip) currently owns interactive state.
+   */
+  shouldAutoDisarmOnMainHitTestLeave?: () => boolean
+  /**
+   * Called when an unfocused overlay force-disarms because the cursor moved outside bounds.
+   * Owners should clear per-layer interactive flags and call `setInteractive(false)`.
+   */
+  onUnfocusedForceDisarm?: () => void
   /**
    * win32 only: when the cursor poller samples a point where `shouldBeInteractiveAt` is true,
    * flip the overlay interactive synchronously instead of waiting for a renderer IPC round-trip.
@@ -163,7 +188,7 @@ export class TransparentOverlayWindow {
   private readonly preloadFile: string
   private readonly htmlFile: string
   private forwardMouseEvents: boolean
-  private readonly backgroundThrottling: boolean
+  private backgroundThrottling: boolean
   private readonly raiseOnShow: boolean
   private readonly deferShowWhenParentUnfocusedOnMac: boolean
   private readonly alwaysOnTop: boolean
@@ -172,6 +197,9 @@ export class TransparentOverlayWindow {
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly diagnosticsLabel: string
   private readonly shouldBeInteractiveAt?: (localPoint: { x: number; y: number }) => boolean
+  private readonly onMainHitTestChanged?: (hit: boolean) => void
+  private readonly shouldAutoDisarmOnMainHitTestLeave?: () => boolean
+  private readonly onUnfocusedForceDisarm?: () => void
   private readonly preArmInteractiveFromCursorPoll: boolean
   private readonly winClickThroughCursorMode?: WinClickThroughCursorMode
   private readonly idleDestroyMs: number | null
@@ -197,6 +225,7 @@ export class TransparentOverlayWindow {
   private opacity = 1
   private opacityFloor: number | null = null
   private cursorWasInside = false
+  private cursorWasInIpcZone = false
   private lastForwardedLocal: { x: number; y: number } | null = null
   private unregisterMacMouseListener: (() => void) | null = null
   private unregisterWinParentCursorListener: (() => void) | null = null
@@ -221,6 +250,9 @@ export class TransparentOverlayWindow {
     this.diagnosticsSink = options.diagnosticsSink
     this.diagnosticsLabel = options.diagnosticsLabel ?? options.htmlFile
     this.shouldBeInteractiveAt = options.shouldBeInteractiveAt
+    this.onMainHitTestChanged = options.onMainHitTestChanged
+    this.shouldAutoDisarmOnMainHitTestLeave = options.shouldAutoDisarmOnMainHitTestLeave
+    this.onUnfocusedForceDisarm = options.onUnfocusedForceDisarm
     this.preArmInteractiveFromCursorPoll = Boolean(options.preArmInteractiveFromCursorPoll)
     this.winClickThroughCursorMode = options.winClickThroughCursorMode
     this.idleDestroyMs =
@@ -402,6 +434,7 @@ export class TransparentOverlayWindow {
       this.clearIdleDestroyTimer()
       this.stopCursorTracking()
       this.cursorWasInside = false
+      this.cursorWasInIpcZone = false
       this.lastForwardedLocal = null
       this.overlayWindow = null
       this.parentWindow = null
@@ -524,6 +557,7 @@ export class TransparentOverlayWindow {
     this.interactive = false
     this.interactionActive = false
     this.cursorWasInside = false
+    this.cursorWasInIpcZone = false
     this.lastForwardedLocal = null
     this.opacityFloor = null
     this.onClosed?.()
@@ -683,6 +717,30 @@ export class TransparentOverlayWindow {
     return this.interactive
   }
 
+  setBackgroundThrottling(throttled: boolean): void {
+    const next = Boolean(throttled)
+    if (this.backgroundThrottling === next) return
+    this.backgroundThrottling = next
+    if (
+      this.overlayWindow &&
+      !this.overlayWindow.isDestroyed() &&
+      !this.overlayWindow.webContents.isDestroyed() &&
+      typeof this.overlayWindow.webContents.setBackgroundThrottling === 'function'
+    ) {
+      this.overlayWindow.webContents.setBackgroundThrottling(next)
+    }
+  }
+
+  raiseIfParentFocused(): void {
+    if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (
+      typeof this.overlayWindow.moveTop === 'function' &&
+      !this.isParentWindowUnfocused()
+    ) {
+      this.overlayWindow.moveTop()
+    }
+  }
+
   setForwardMouseEvents(enabled: boolean): void {
     const next = Boolean(enabled)
     if (this.forwardMouseEvents === next) return
@@ -690,6 +748,7 @@ export class TransparentOverlayWindow {
     if (!next) {
       this.stopCursorTracking()
       this.cursorWasInside = false
+      this.cursorWasInIpcZone = false
       this.lastForwardedLocal = null
       if (this.interactive) {
         this.setInteractive(false)
@@ -755,6 +814,7 @@ export class TransparentOverlayWindow {
     } else {
       // Native OS events reach the overlay while interactive; discard any synthetic cursor state.
       this.cursorWasInside = false
+      this.cursorWasInIpcZone = false
       this.lastForwardedLocal = null
     }
     this.applyIgnoreMouseEvents(this.overlayWindow, interactive)
@@ -764,6 +824,7 @@ export class TransparentOverlayWindow {
       !this.isForwardingCursor &&
       !this.preArmInteractiveFromCursorPoll &&
       !this.isWinMainProcessHitTestOnly() &&
+      !this.isWinHybridClickThrough() &&
       this.usingNativeWinCursorWatch &&
       this.isVisible()
     ) {
@@ -852,6 +913,7 @@ export class TransparentOverlayWindow {
     this.shown = false
     this.stopCursorTracking()
     this.cursorWasInside = false
+    this.cursorWasInIpcZone = false
     this.lastForwardedLocal = null
     this.interactionActive = false
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
@@ -882,6 +944,7 @@ export class TransparentOverlayWindow {
     this.clearIdleDestroyTimer()
     this.stopCursorTracking()
     this.cursorWasInside = false
+    this.cursorWasInIpcZone = false
     this.lastForwardedLocal = null
     this.interactionActive = false
     this.opacityFloor = null
@@ -908,6 +971,7 @@ export class TransparentOverlayWindow {
       this.overlayWindow.isDestroyed()
     ) {
       this.cursorWasInside = false
+      this.cursorWasInIpcZone = false
       this.lastForwardedLocal = null
       return
     }
@@ -931,37 +995,67 @@ export class TransparentOverlayWindow {
       pt.y < bounds.y + bounds.height
 
     if (this.interactive && !shouldForwardCursorWhileInteractive(process.platform)) {
+      const localX = Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x)))
+      const localY = Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y)))
+      const hybridMode = this.getWinHybridClickThroughMode()
       this.cursorWasInside = false
       this.lastForwardedLocal = null
       if (
-        (this.preArmInteractiveFromCursorPoll || this.isWinMainProcessHitTestOnly()) &&
+        (this.preArmInteractiveFromCursorPoll || this.isWinMainProcessHitTestOnly() || hybridMode) &&
         this.shouldBeInteractiveAt &&
         !this.interactionActive
       ) {
-        const stillOverTarget =
-          inside &&
-          this.shouldBeInteractiveAt({
-            x: Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x))),
-            y: Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y))),
-          })
-        if (!stillOverTarget) {
-          this.setInteractive(false)
-          this.dispatchLeaveToOverlay(wc, { fromInteractive: true })
+        const allowAutoDisarm = hybridMode
+          ? (this.shouldAutoDisarmOnMainHitTestLeave?.() ?? true)
+          : true
+        if (allowAutoDisarm) {
+          const stillOverTarget = inside && this.shouldBeInteractiveAt({ x: localX, y: localY })
+          if (!stillOverTarget) {
+            const enteringIpcZone = Boolean(
+              hybridMode && inside && hybridMode.shouldForwardIpcAt({ x: localX, y: localY }),
+            )
+            if (enteringIpcZone && hybridMode) {
+              // Deliver a mouseMove before disarming to clear :hover without emitting an
+              // out-of-order mouseLeave that could race and close the newly entered IPC layer.
+              wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+              this.notifyMainHitTestChanged(false)
+              if (!this.interactive) {
+                this.cursorWasInIpcZone = true
+                this.lastForwardedLocal = { x: localX, y: localY }
+                wc.send(hybridMode.channel, {
+                  type: 'move',
+                  x: localX,
+                  y: localY,
+                } satisfies OverlayCursorForwardEvent)
+              }
+              return
+            }
+            this.notifyMainHitTestChanged(false)
+            if (!this.interactive) {
+              this.dispatchLeaveToOverlay(wc, { fromInteractive: true })
+            }
+            return
+          }
+          return
         }
-        return
       }
       // Un-wedge an occluded unfocused overlay if the cursor moved outside its bounds
       // and never delivered native mouseleave, while leaving focused drags and inside clicks intact.
       if (
         !inside &&
         !this.interactionActive &&
-        this.parentWindow &&
-        !this.parentWindow.isDestroyed() &&
-        typeof this.parentWindow.isFocused === 'function' &&
-        !this.parentWindow.isFocused()
+        this.isParentWindowUnfocused()
       ) {
-        this.setInteractive(false)
-        this.dispatchLeaveToOverlay(wc, { fromInteractive: true })
+        if (this.onUnfocusedForceDisarm) {
+          this.onUnfocusedForceDisarm()
+        }
+        if (this.interactive) {
+          this.setInteractive(false)
+        }
+        this.dispatchLeaveToOverlay(wc, {
+          fromInteractive: true,
+          forceIpcLeave: Boolean(hybridMode),
+        })
       }
       return
     }
@@ -989,19 +1083,63 @@ export class TransparentOverlayWindow {
       this.cursorWasInside = true
       const localX = Math.max(0, Math.min(Math.max(0, bounds.width - 1), Math.round(pt.x - bounds.x)))
       const localY = Math.max(0, Math.min(Math.max(0, bounds.height - 1), Math.round(pt.y - bounds.y)))
+      const hybridMode = this.getWinHybridClickThroughMode()
       if (process.platform === 'darwin' && this.shouldBeInteractiveAt && !this.interactionActive) {
         const shouldInteract = this.shouldBeInteractiveAt({ x: localX, y: localY })
-        if (shouldInteract !== this.interactive) {
+        if (this.onMainHitTestChanged) {
+          this.onMainHitTestChanged(shouldInteract)
+        } else if (shouldInteract !== this.interactive) {
           this.setInteractive(shouldInteract)
         }
+      } else if (hybridMode) {
+        if (
+          !this.interactive &&
+          !this.interactionActive &&
+          this.shouldBeInteractiveAt!({ x: localX, y: localY })
+        ) {
+          if (this.cursorWasInIpcZone) {
+            this.cursorWasInIpcZone = false
+            wc.send(hybridMode.channel, { type: 'leave' } satisfies OverlayCursorForwardEvent)
+          }
+          this.notifyMainHitTestChanged(true)
+          if (this.interactive) {
+            wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+          }
+          return
+        }
+        if (hybridMode.shouldForwardIpcAt({ x: localX, y: localY })) {
+          this.cursorWasInIpcZone = true
+          if (
+            this.lastForwardedLocal &&
+            this.lastForwardedLocal.x === localX &&
+            this.lastForwardedLocal.y === localY
+          ) {
+            return
+          }
+          this.lastForwardedLocal = { x: localX, y: localY }
+          wc.send(hybridMode.channel, {
+            type: 'move',
+            x: localX,
+            y: localY,
+          } satisfies OverlayCursorForwardEvent)
+        } else {
+          this.lastForwardedLocal = null
+          if (this.cursorWasInIpcZone) {
+            this.cursorWasInIpcZone = false
+            wc.send(hybridMode.channel, { type: 'leave' } satisfies OverlayCursorForwardEvent)
+          }
+        }
+        return
       } else if (this.isWinMainProcessHitTestOnly()) {
         if (
           !this.interactive &&
           !this.interactionActive &&
           this.shouldBeInteractiveAt!({ x: localX, y: localY })
         ) {
-          this.setInteractive(true)
-          wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+          this.notifyMainHitTestChanged(true)
+          if (this.interactive) {
+            wc.sendInputEvent({ type: 'mouseMove', x: localX, y: localY })
+          }
         }
         return
       } else if (
@@ -1012,7 +1150,7 @@ export class TransparentOverlayWindow {
         this.shouldBeInteractiveAt({ x: localX, y: localY })
       ) {
         // win32: arm immediately; native WM_MOUSEMOVE/WM_MOUSELEAVE handles disarming afterwards.
-        this.setInteractive(true)
+        this.notifyMainHitTestChanged(true)
       }
       if (
         this.lastForwardedLocal &&
@@ -1035,8 +1173,10 @@ export class TransparentOverlayWindow {
       return
     }
 
-    if (this.cursorWasInside) {
+    if (this.cursorWasInside || this.cursorWasInIpcZone) {
+      const hadIpcZone = this.cursorWasInIpcZone
       this.cursorWasInside = false
+      this.cursorWasInIpcZone = false
       this.lastForwardedLocal = null
       if (
         process.platform === 'darwin' &&
@@ -1044,13 +1184,45 @@ export class TransparentOverlayWindow {
         !this.interactionActive &&
         this.interactive
       ) {
-        this.setInteractive(false)
+        if (this.isParentWindowUnfocused() && this.onUnfocusedForceDisarm) {
+          this.onUnfocusedForceDisarm()
+          if (this.interactive) {
+            this.setInteractive(false)
+          }
+        } else {
+          this.notifyMainHitTestChanged(false)
+        }
       }
-      this.dispatchLeaveToOverlay(wc, { fromInteractive: false })
+      this.dispatchLeaveToOverlay(wc, {
+        fromInteractive: false,
+        forceIpcLeave: hadIpcZone,
+      })
     }
   }
 
-  private dispatchLeaveToOverlay(wc: WebContents, options: { fromInteractive: boolean }): void {
+  private notifyMainHitTestChanged(hit: boolean): void {
+    if (this.onMainHitTestChanged) {
+      this.onMainHitTestChanged(hit)
+      return
+    }
+    this.setInteractive(hit)
+  }
+
+  private dispatchLeaveToOverlay(
+    wc: WebContents,
+    options: { fromInteractive: boolean; forceIpcLeave?: boolean },
+  ): void {
+    const hybridMode = this.getWinHybridClickThroughMode()
+    if (hybridMode) {
+      if (options.forceIpcLeave || this.cursorWasInIpcZone) {
+        this.cursorWasInIpcZone = false
+        wc.send(hybridMode.channel, { type: 'leave' } satisfies OverlayCursorForwardEvent)
+      }
+      if (options.fromInteractive) {
+        wc.sendInputEvent({ type: 'mouseLeave', x: -1, y: -1 })
+      }
+      return
+    }
     const winCursorChannel = this.getWinCursorIpcChannel()
     if (winCursorChannel) {
       wc.send(winCursorChannel, { type: 'leave' } satisfies OverlayCursorForwardEvent)
@@ -1074,15 +1246,44 @@ export class TransparentOverlayWindow {
     )
   }
 
-  private getWinCursorIpcChannel(): string | null {
-    if (process.platform !== 'win32' || this.winClickThroughCursorMode?.kind !== 'ipc') {
+  private getWinHybridClickThroughMode(): Extract<
+    WinClickThroughCursorMode,
+    { kind: 'hybrid' }
+  > | null {
+    if (
+      process.platform !== 'win32' ||
+      this.winClickThroughCursorMode?.kind !== 'hybrid' ||
+      !this.winClickThroughCursorMode.channel ||
+      !this.shouldBeInteractiveAt
+    ) {
       return null
     }
-    return this.winClickThroughCursorMode.channel || null
+    return this.winClickThroughCursorMode
+  }
+
+  private isWinHybridClickThrough(): boolean {
+    return this.getWinHybridClickThroughMode() !== null
+  }
+
+  private getWinCursorIpcChannel(): string | null {
+    if (process.platform !== 'win32') {
+      return null
+    }
+    if (
+      this.winClickThroughCursorMode?.kind === 'ipc' ||
+      this.winClickThroughCursorMode?.kind === 'hybrid'
+    ) {
+      return this.winClickThroughCursorMode.channel || null
+    }
+    return null
   }
 
   private usesSilentWinClickThrough(): boolean {
-    return this.isWinMainProcessHitTestOnly() || this.getWinCursorIpcChannel() !== null
+    return (
+      this.isWinMainProcessHitTestOnly() ||
+      this.isWinHybridClickThrough() ||
+      this.getWinCursorIpcChannel() !== null
+    )
   }
 
   private applyIgnoreMouseEvents(overlay: BrowserWindow, interactive: boolean): void {

@@ -157,9 +157,7 @@ vi.mock('electron', () => ({
 }))
 
 import { screen } from 'electron'
-import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
-import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
-import { GestureOverlay } from '../../src/main/gestureOverlay'
+import { GameSurfaceOverlay } from '../../src/main/gameSurfaceOverlay'
 import {
   CURSOR_POLL_INTERVAL_MS,
   CursorPollRegistry,
@@ -197,8 +195,8 @@ describe('TransparentOverlayWindow', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
       onReady,
       onClosed,
@@ -208,7 +206,7 @@ describe('TransparentOverlayWindow', () => {
     host.init(parent)
     expect(createdWindows).toHaveLength(2)
     const win = createdWindows[1]
-    expect(win.loadURL).toHaveBeenCalledWith('http://localhost:5173/bookmarkOverlay.html')
+    expect(win.loadURL).toHaveBeenCalledWith('http://localhost:5173/gameSurfaceOverlay.html')
     expect(win.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true })
     expect(win.setMenuBarVisibility).toHaveBeenCalledWith(false)
     expect(mockSetMacWindowExcludedFromWindowsMenu).toHaveBeenCalledWith(win, true)
@@ -466,14 +464,15 @@ describe('ExtensionNotificationOverlay', () => {
   })
 })
 
-describe('BookmarkOverlay', () => {
-  it('widens overlay bounds and forwards effectiveScale when gameScale changes (e.g. GBF Size 3)', () => {
-    const overlay = new BookmarkOverlay({
+describe('GameSurfaceOverlay.bookmarks', () => {
+  it('forwards effectiveScale, stripWidthPx, and topSafeInsetPx while keeping full clipBounds window', () => {
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.bookmarks
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
-    overlay.init(parent)
+    surface.init(parent)
     // Lazy contract: init() only records the host window, no hidden Chromium is spawned.
     expect(createdWindows).toHaveLength(1)
 
@@ -496,16 +495,21 @@ describe('BookmarkOverlay', () => {
 
     expect(win.setBounds).toHaveBeenLastCalledWith({
       x: 56,
-      y: 68,
-      width: 244,
-      height: 866,
+      y: 34,
+      width: 640,
+      height: 900,
     })
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'bookmark:stateChanged',
-      expect.objectContaining({ effectiveScale: 2 }),
+      expect.objectContaining({
+        effectiveScale: 2,
+        overlayVisible: true,
+        topSafeInsetPx: 34,
+        stripWidthPx: 244,
+      }),
     )
 
-    // Right-docked overlay anchors flush to right edge of clipBounds
+    // Right-docked overlay keeps full clipBounds and pushes stripWidthPx + right position
     overlay.syncLayout({
       visible: true,
       clipBounds: { x: 56, y: 34, width: 640, height: 900 },
@@ -517,17 +521,22 @@ describe('BookmarkOverlay', () => {
     })
 
     expect(win.setBounds).toHaveBeenLastCalledWith({
-      x: 56 + 640 - 150,
-      y: 68,
-      width: 150,
-      height: 866,
+      x: 56,
+      y: 34,
+      width: 640,
+      height: 900,
     })
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'bookmark:stateChanged',
-      expect.objectContaining({ effectiveScale: 1 }),
+      expect.objectContaining({
+        effectiveScale: 1,
+        overlayVisible: true,
+        topSafeInsetPx: 34,
+        stripWidthPx: 150,
+      }),
     )
 
-    // Custom width is forwarded when computing overlay bounds
+    // Custom width is forwarded when computing stripWidthPx
     overlay.syncLayout({
       visible: true,
       clipBounds: { x: 56, y: 34, width: 640, height: 900 },
@@ -544,27 +553,29 @@ describe('BookmarkOverlay', () => {
       gameScale: 2,
     })
 
-    expect(win.setBounds).toHaveBeenLastCalledWith({
-      x: 56,
-      y: 68,
-      width: 296,
-      height: 866,
-    })
+    expect(win.webContents.send).toHaveBeenLastCalledWith(
+      'bookmark:stateChanged',
+      expect.objectContaining({
+        effectiveScale: 2,
+        stripWidthPx: 296,
+      }),
+    )
 
-    overlay.dispose()
+    surface.dispose()
   })
 })
 
 describe('lazy overlay creation', () => {
   it('keeps the bookmark overlay dormant until a visible, enabled layout arrives', () => {
-    const overlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.bookmarks
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       expect(createdWindows).toHaveLength(1)
 
       const enabledState = {
@@ -594,19 +605,20 @@ describe('lazy overlay creation', () => {
       overlay.syncLayout({ visible: true, clipBounds, state: enabledState })
       expect(createdWindows).toHaveLength(2)
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
   it('keeps syncAlwaysOnTop a no-op while dormant and mirrors the parent pin state once live', () => {
-    const overlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.bookmarks
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       // Syncing while dormant must never spawn a window.
       overlay.syncAlwaysOnTop(true)
       expect(createdWindows).toHaveLength(1)
@@ -627,19 +639,20 @@ describe('lazy overlay creation', () => {
       overlay.syncAlwaysOnTop(false)
       expect(win.isAlwaysOnTop()).toBe(false)
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
   it('keeps the floating ball overlay dormant while disabled and materialises on first show', () => {
-    const overlay = new FloatingBallOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.floatingBall
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       expect(createdWindows).toHaveLength(1)
 
       const clipBounds = { x: 0, y: 0, width: 600, height: 800 }
@@ -667,8 +680,8 @@ describe('lazy overlay creation', () => {
         language: 'zh',
       })
       expect(createdWindows).toHaveLength(1)
-      // Snapshot stays available for IPC callers even with no window materialised.
-      expect(overlay.getCurrentSnapshot()).not.toBeNull()
+      // Snapshot stays available (fail-closed overlayVisible: false) even with no window materialised.
+      expect(overlay.getCurrentSnapshot()).toMatchObject({ overlayVisible: false, balls: [] })
 
       // Syncing while dormant must not spawn a window; pinning the parent is inherited on first show.
       overlay.syncAlwaysOnTop(true)
@@ -682,21 +695,22 @@ describe('lazy overlay creation', () => {
       win.webContents.emit('did-finish-load')
       expect(win.webContents.send).toHaveBeenCalledWith(
         'floatingBall:overlaySnapshot',
-        expect.objectContaining({ viewportWidth: 600, viewportHeight: 800 }),
+        expect.objectContaining({ viewportWidth: 600, viewportHeight: 800, overlayVisible: true }),
       )
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
   it('prewarm materialises the gesture overlay once, before any frame is drawn', () => {
-    const overlay = new GestureOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.gesture
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
-    overlay.init(parent)
+    surface.init(parent)
     expect(createdWindows).toHaveLength(1)
 
     overlay.prewarm()
@@ -706,7 +720,7 @@ describe('lazy overlay creation', () => {
     overlay.prewarm()
     expect(createdWindows).toHaveLength(2)
 
-    overlay.dispose()
+    surface.dispose()
     overlay.prewarm()
     expect(createdWindows).toHaveLength(2)
   })
@@ -811,8 +825,8 @@ describe('win32 cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
@@ -857,8 +871,8 @@ describe('win32 cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'floatingBallOverlayPreload.js',
-      htmlFile: 'floatingBallOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
@@ -901,8 +915,8 @@ describe('win32 cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'floatingBallOverlayPreload.js',
-      htmlFile: 'floatingBallOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({})
@@ -1012,8 +1026,8 @@ describe('darwin cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
@@ -1053,8 +1067,8 @@ describe('darwin cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
@@ -1103,8 +1117,8 @@ describe('darwin cursor forwarding', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
-      preloadFile: 'floatingBallOverlayPreload.js',
-      htmlFile: 'floatingBallOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
@@ -1130,14 +1144,15 @@ describe('darwin cursor forwarding', () => {
 
   it('pre-arms interactive on darwin hover over floating ball and forwards native drag events', () => {
     withDarwin()
-    const overlay = new FloatingBallOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
     })
+    const overlay = surface.floatingBall
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       expect(createdWindows).toHaveLength(1)
 
       const state = createDefaultFloatingBallState()
@@ -1192,20 +1207,21 @@ describe('darwin cursor forwarding', () => {
       emitMacMouseMove()
       expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
   it('finishes stale interaction when darwin mouseMove resumes with primary button released', () => {
     withDarwin()
-    const overlay = new FloatingBallOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
     })
+    const overlay = surface.floatingBall
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       expect(createdWindows).toHaveLength(1)
 
       const state = createDefaultFloatingBallState()
@@ -1234,12 +1250,12 @@ describe('darwin cursor forwarding', () => {
         clientY: 50,
       })
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 })
 
-describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
+describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () => {
   it('recreates overlay on render-process-gone, preserves bounds, and delivers pending frames', () => {
     const events: Array<{ category: string; event: string }> = []
     const sink = Object.assign(
@@ -1248,15 +1264,16 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       },
       { isEnabled: () => true },
     )
-    const overlay = new GestureOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
       diagnosticsSink: sink,
     })
+    const overlay = surface.gesture
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
 
     try {
-      overlay.init(parent)
+      surface.init(parent)
       // Lazy contract: init() must not create the gesture overlay window.
       expect(createdWindows).toHaveLength(1)
 
@@ -1306,7 +1323,7 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       thirdWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
       expect(createdWindows).toHaveLength(4)
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
@@ -1316,8 +1333,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'gestureOverlayPreload.js',
-      htmlFile: 'gestureOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: false,
       raiseOnShow: true,
       diagnosticsSink: sink,
@@ -1331,7 +1348,7 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       expect(win.isAlwaysOnTop()).toBe(true)
 
       // Transient load failure schedules reload retry
-      win.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'file:///gestureOverlay.html', true)
+      win.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'file:///gameSurfaceOverlay.html', true)
       expect(host.isReady()).toBe(false)
       vi.advanceTimersByTime(250)
       expect(win.loadFile).toHaveBeenCalledTimes(2)
@@ -1355,8 +1372,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: false,
       onClosed,
     })
@@ -1500,8 +1517,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'floatingBallOverlayPreload.js',
-      htmlFile: 'floatingBallOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
     })
 
@@ -1559,7 +1576,7 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     }
   })
 
-  it('BookmarkOverlay recovers content via lastLayoutParams after render-process-gone and CursorPollRegistry unrefs its timer', () => {
+  it('GameSurfaceOverlay.bookmarks recovers content via lastLayoutParams after render-process-gone and CursorPollRegistry unrefs its timer', () => {
     vi.useFakeTimers()
     const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
     const unrefSpy = vi.fn()
@@ -1576,13 +1593,14 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     setIntervalSpy.mockRestore()
     vi.useRealTimers()
 
-    const overlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const overlay = surface.bookmarks
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
     try {
-      overlay.init(parent)
+      surface.init(parent)
       overlay.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 0, width: 640, height: 900 },
@@ -1600,10 +1618,10 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       recreatedWin.webContents.emit('did-finish-load')
       expect(recreatedWin.webContents.send).toHaveBeenCalledWith(
         'bookmark:stateChanged',
-        expect.objectContaining({ list: expect.any(Array) }),
+        expect.objectContaining({ list: expect.any(Array), overlayVisible: true }),
       )
     } finally {
-      overlay.dispose()
+      surface.dispose()
       vi.useRealTimers()
     }
   })
@@ -1619,8 +1637,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
         const host = new TransparentOverlayWindow({
           preloadDir: 'C:/app/preload',
           rendererDir: 'C:/app/renderer',
-          preloadFile: 'gestureOverlayPreload.js',
-          htmlFile: 'gestureOverlay.html',
+          preloadFile: 'gameSurfaceOverlayPreload.js',
+          htmlFile: 'gameSurfaceOverlay.html',
           forwardMouseEvents: false,
           raiseOnShow: true,
         })
@@ -1737,8 +1755,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'floatingBallOverlayPreload.js',
-      htmlFile: 'floatingBallOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
       preArmInteractiveFromCursorPoll: true,
       winClickThroughCursorMode: { kind: 'main-hit-test' },
@@ -1804,8 +1822,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       const standaloneHost = new TransparentOverlayWindow({
         preloadDir: 'C:/app/preload',
         rendererDir: 'C:/app/renderer',
-        preloadFile: 'floatingBallOverlayPreload.js',
-        htmlFile: 'floatingBallOverlay.html',
+        preloadFile: 'gameSurfaceOverlayPreload.js',
+        htmlFile: 'gameSurfaceOverlay.html',
         forwardMouseEvents: true,
         winClickThroughCursorMode: { kind: 'main-hit-test' },
         shouldBeInteractiveAt: (pt) => pt.x >= 200 && pt.x < 248 && pt.y >= 300 && pt.y < 348,
@@ -1859,8 +1877,8 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     const host = new TransparentOverlayWindow({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
-      preloadFile: 'bookmarkOverlayPreload.js',
-      htmlFile: 'bookmarkOverlay.html',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
       forwardMouseEvents: true,
       winClickThroughCursorMode: { kind: 'ipc', channel: 'bookmark:overlayCursor' },
     })
@@ -1918,21 +1936,19 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     }
   })
 
-  it('re-arms darwin cursor tracking for BookmarkOverlay and FloatingBallOverlay after OS minimize/restore hides and resurfaces child windows', () => {
+  it('re-arms darwin cursor tracking for GameSurfaceOverlay after OS minimize/restore hides and resurfaces child window', () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
     cursorState.x = 0
     cursorState.y = 0
 
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
-    const bookmarkOverlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/app/preload',
       rendererDir: '/app/renderer',
     })
-    const floatingBallOverlay = new FloatingBallOverlay({
-      preloadDir: '/app/preload',
-      rendererDir: '/app/renderer',
-    })
+    const bookmarkOverlay = surface.bookmarks
+    const floatingBallOverlay = surface.floatingBall
 
     const clipBounds = { x: 100, y: 50, width: 400, height: 600 }
     const bookmarkState = {
@@ -1949,13 +1965,9 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     }
 
     try {
-      bookmarkOverlay.init(parent)
-      floatingBallOverlay.init(parent)
+      surface.init(parent)
 
       bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
-      const bookmarkWin = createdWindows[createdWindows.length - 1]
-      bookmarkWin.webContents.emit('did-finish-load')
-
       floatingBallOverlay.syncLayout({
         visible: true,
         clipBounds,
@@ -1963,17 +1975,16 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
         theme: 'dark',
         language: 'zh',
       })
-      const ballWin = createdWindows[createdWindows.length - 1]
-      ballWin.webContents.emit('did-finish-load')
+      const sharedWin = createdWindows[createdWindows.length - 1]
+      sharedWin.webContents.emit('did-finish-load')
 
-      expect(macMouseListeners.size).toBe(2)
+      // Single shared macOS mouse-move monitor per host window.
+      expect(macMouseListeners.size).toBe(1)
 
-      // Simulate AppKit miniaturizing parent: OS flips child windows' isVisible() to false
+      // Simulate AppKit miniaturizing parent: OS flips child window's isVisible() to false
       // BEFORE Electron emits mainWindow's `minimize` event.
-      ;(bookmarkWin as unknown as { visible: boolean }).visible = false
-      ;(ballWin as unknown as { visible: boolean }).visible = false
-      bookmarkWin.hide.mockClear()
-      ballWin.hide.mockClear()
+      ;(sharedWin as unknown as { visible: boolean }).visible = false
+      sharedWin.hide.mockClear()
 
       bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
       floatingBallOverlay.syncLayout({
@@ -1985,20 +1996,15 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       })
 
       expect(macMouseListeners.size).toBe(0)
-      // Must still call native hide() once so AppKit/Win32 does not auto-resurface hidden overlays.
-      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
-      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+      expect(sharedWin.hide).toHaveBeenCalledTimes(1)
 
       // Repeated hide while already hidden must remain a no-op.
-      bookmarkOverlay.hideImmediate()
-      floatingBallOverlay.hideImmediate()
-      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
-      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+      surface.hideImmediate()
+      expect(sharedWin.hide).toHaveBeenCalledTimes(1)
 
-      // Even if the OS still auto-resurfaces the child windows before `restore` fires
+      // Even if the OS auto-resurfaces the child window before `restore` fires
       // (isVisible() already true), syncLayout must still re-arm cursor tracking.
-      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
-      ;(ballWin as unknown as { visible: boolean }).visible = true
+      ;(sharedWin as unknown as { visible: boolean }).visible = true
 
       bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
       floatingBallOverlay.syncLayout({
@@ -2009,33 +2015,32 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
         language: 'zh',
       })
 
-      expect(macMouseListeners.size).toBe(2)
+      expect(macMouseListeners.size).toBe(1)
 
-      // Verify both overlays actively respond to cursor moves again after restore.
-      bookmarkWin.webContents.sendInputEvent.mockClear()
+      // Verify both layers respond to cursor moves again after restore.
+      sharedWin.webContents.sendInputEvent.mockClear()
       cursorState.x = 120
       cursorState.y = 140
       emitMacMouseMove()
-      expect(bookmarkWin.webContents.sendInputEvent).toHaveBeenCalledWith({
+      expect(sharedWin.webContents.sendInputEvent).toHaveBeenCalledWith({
         type: 'mouseMove',
         x: 20,
-        y: 56,
+        y: 90,
       })
 
       const ballPos = floatingBallOverlay.getCurrentSnapshot()!.balls[0].pixelPos
-      ballWin.setIgnoreMouseEvents.mockClear()
+      sharedWin.setIgnoreMouseEvents.mockClear()
       cursorState.x = clipBounds.x + ballPos.x + 20
       cursorState.y = clipBounds.y + ballPos.y + 20
       emitMacMouseMove()
-      expect(ballWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(sharedWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
     } finally {
-      bookmarkOverlay.dispose()
-      floatingBallOverlay.dispose()
+      surface.dispose()
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 
-  it('re-arms win32 native cursor watch for BookmarkOverlay and FloatingBallOverlay after minimize/restore and hides unexpectedly resurfaced overlays', async () => {
+  it('re-arms win32 native cursor watch for GameSurfaceOverlay after minimize/restore and hides unexpectedly resurfaced overlay', async () => {
     const originalPlatform = process.platform
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
     vi.useFakeTimers()
@@ -2044,14 +2049,12 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     cursorState.y = 0
 
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
-    const bookmarkOverlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
-    const floatingBallOverlay = new FloatingBallOverlay({
-      preloadDir: 'C:/app/preload',
-      rendererDir: 'C:/app/renderer',
-    })
+    const bookmarkOverlay = surface.bookmarks
+    const floatingBallOverlay = surface.floatingBall
 
     const clipBounds = { x: 100, y: 50, width: 400, height: 600 }
     const bookmarkState = {
@@ -2062,13 +2065,9 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
     ballState.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
 
     try {
-      bookmarkOverlay.init(parent)
-      floatingBallOverlay.init(parent)
+      surface.init(parent)
 
       bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
-      const bookmarkWin = createdWindows[createdWindows.length - 1]
-      bookmarkWin.webContents.emit('did-finish-load')
-
       floatingBallOverlay.syncLayout({
         visible: true,
         clipBounds,
@@ -2076,17 +2075,16 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
         theme: 'light',
         language: 'zh',
       })
-      const ballWin = createdWindows[createdWindows.length - 1]
-      ballWin.webContents.emit('did-finish-load')
+      const sharedWin = createdWindows[createdWindows.length - 1]
+      sharedWin.webContents.emit('did-finish-load')
       await Promise.resolve()
 
-      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(2)
+      // Single native Win32 cursor watch on parent per host window.
+      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(1)
 
       // Simulate Win32 ShowOwnedPopups(FALSE) clearing visibility before `minimize` runs.
-      ;(bookmarkWin as unknown as { visible: boolean }).visible = false
-      ;(ballWin as unknown as { visible: boolean }).visible = false
-      bookmarkWin.hide.mockClear()
-      ballWin.hide.mockClear()
+      ;(sharedWin as unknown as { visible: boolean }).visible = false
+      sharedWin.hide.mockClear()
 
       bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
       floatingBallOverlay.syncLayout({
@@ -2098,19 +2096,16 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       })
 
       expect(winCursorWatchState.listenersByWin.has(parent)).toBe(false)
-      expect(bookmarkWin.hide).toHaveBeenCalledTimes(1)
-      expect(ballWin.hide).toHaveBeenCalledTimes(1)
+      expect(sharedWin.hide).toHaveBeenCalledTimes(1)
 
-      // If the OS resurfaces a still-hidden overlay (e.g. feature disabled while minimized),
-      // the `show` guard hides it immediately so it cannot linger as a click-through ghost.
-      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
-      bookmarkWin.emit('show')
-      expect(bookmarkWin.hide).toHaveBeenCalledTimes(2)
-      expect(bookmarkWin.isVisible()).toBe(false)
+      // If the OS resurfaces a still-hidden overlay, the `show` guard hides it immediately.
+      ;(sharedWin as unknown as { visible: boolean }).visible = true
+      sharedWin.emit('show')
+      expect(sharedWin.hide).toHaveBeenCalledTimes(2)
+      expect(sharedWin.isVisible()).toBe(false)
 
-      // Even if the OS resurfaces both overlays before `restore` runs, syncLayout re-arms watches.
-      ;(bookmarkWin as unknown as { visible: boolean }).visible = true
-      ;(ballWin as unknown as { visible: boolean }).visible = true
+      // Even if the OS resurfaces before `restore` runs, syncLayout re-arms the watch.
+      ;(sharedWin as unknown as { visible: boolean }).visible = true
 
       bookmarkOverlay.syncLayout({ visible: true, clipBounds, state: bookmarkState })
       floatingBallOverlay.syncLayout({
@@ -2122,27 +2117,26 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       })
       await Promise.resolve()
 
-      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(2)
+      expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(1)
 
-      bookmarkWin.webContents.send.mockClear()
+      sharedWin.webContents.send.mockClear()
       cursorState.x = 120
       cursorState.y = 140
       winCursorWatchState.emit(parent)
-      expect(bookmarkWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+      expect(sharedWin.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
         type: 'move',
         x: 20,
-        y: 56,
+        y: 90,
       })
 
       const ballPos = floatingBallOverlay.getCurrentSnapshot()!.balls[0].pixelPos
-      ballWin.setIgnoreMouseEvents.mockClear()
+      sharedWin.setIgnoreMouseEvents.mockClear()
       cursorState.x = clipBounds.x + ballPos.x + 20
       cursorState.y = clipBounds.y + ballPos.y + 20
       winCursorWatchState.emit(parent)
-      expect(ballWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(sharedWin.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
     } finally {
-      bookmarkOverlay.dispose()
-      floatingBallOverlay.dispose()
+      surface.dispose()
       vi.useRealTimers()
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
@@ -2201,14 +2195,15 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
   })
 
   it('reuses cached bookmark state snapshot across bounds-only syncLayout calls', () => {
-    const bookmarkOverlay = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
     })
+    const bookmarkOverlay = surface.bookmarks
     const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
     const mapSpy = vi.spyOn(Array.prototype, 'map')
     try {
-      bookmarkOverlay.init(parent)
+      surface.init(parent)
       const state = {
         config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
         list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
@@ -2232,7 +2227,7 @@ describe('GestureOverlay & TransparentOverlayWindow recovery', () => {
       expect(mapSpy).toHaveBeenCalledTimes(firstMapCalls)
     } finally {
       mapSpy.mockRestore()
-      bookmarkOverlay.dispose()
+      surface.dispose()
     }
   })
 })

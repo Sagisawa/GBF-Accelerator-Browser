@@ -56,6 +56,13 @@ vi.mock('../../src/main/transparentOverlayWindow', () => ({
       hostState.interactive = next
     }
     setInteractionActive(): void {}
+    setForwardMouseEvents(): void {}
+    setBackgroundThrottling(): void {}
+    raiseIfParentFocused(): void {}
+    recycleIfHidden(): boolean {
+      return false
+    }
+    recoverIfNeeded(): void {}
     setBoundsIfChanged(): void {}
     syncAlwaysOnTop(): void {}
     ownsWebContents(): boolean {
@@ -70,11 +77,11 @@ vi.mock('../../src/main/transparentOverlayWindow', () => ({
   },
 }))
 
-import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import { GameSurfaceOverlay } from '../../src/main/gameSurfaceOverlay'
 import { createDefaultFloatingBallState } from '../../src/shared/floatingBall'
 import type { BaseWindow } from 'electron'
 
-describe('FloatingBallOverlay hideImmediate', () => {
+describe('GameSurfaceOverlay.floatingBall hideImmediate', () => {
   beforeEach(() => {
     hostState.visible = false
     hostState.ready = true
@@ -94,8 +101,9 @@ describe('FloatingBallOverlay hideImmediate', () => {
 
   it('drops the pending feedback flush so the ball cannot reappear after a boss-key hide', () => {
     vi.useFakeTimers()
-    const overlay = new FloatingBallOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
-    overlay.init({} as unknown as BaseWindow)
+    const host = new GameSurfaceOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
+    host.init({} as unknown as BaseWindow)
+    const overlay = host.floatingBall
 
     const state = createDefaultFloatingBallState()
     state.enabled = true
@@ -120,8 +128,9 @@ describe('FloatingBallOverlay hideImmediate', () => {
   })
 
   it('re-syncs via lastLayoutParams after renderer crash wipes pendingSnapshot', () => {
-    const overlay = new FloatingBallOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
-    overlay.init({} as unknown as BaseWindow)
+    const host = new GameSurfaceOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
+    host.init({} as unknown as BaseWindow)
+    const overlay = host.floatingBall
 
     const state = createDefaultFloatingBallState()
     state.enabled = true
@@ -146,12 +155,23 @@ describe('FloatingBallOverlay hideImmediate', () => {
     const unsubscribeDrag = vi.fn()
     macMocks.registerDrag.mockReturnValueOnce(unsubscribeDrag)
     try {
-      const overlay = new FloatingBallOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
-      hostState.interactive = true
+      const host = new GameSurfaceOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
+      host.init({} as unknown as BaseWindow)
+      const overlay = host.floatingBall
+      const state = createDefaultFloatingBallState()
+      state.enabled = true
+      overlay.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 0, width: 480, height: 800 },
+        state,
+        theme: 'light',
+        language: 'zh',
+      })
+      overlay.setInteractive(true)
       overlay.setInteractionActive(true)
       expect(macMocks.registerDrag).toHaveBeenCalledTimes(1)
 
-      hostState.interactive = false
+      overlay.setInteractive(false)
       overlay.setInteractionActive(false)
       expect(unsubscribeDrag).toHaveBeenCalledTimes(1)
     } finally {
@@ -160,8 +180,9 @@ describe('FloatingBallOverlay hideImmediate', () => {
   })
 
   it('stays hidden when all enabled balls are pinned to toolbar, and renders only overlay balls when mixed', () => {
-    const overlay = new FloatingBallOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
-    overlay.init({} as unknown as BaseWindow)
+    const host = new GameSurfaceOverlay({ preloadDir: 'C:/app/preload', rendererDir: 'C:/app/renderer' })
+    host.init({} as unknown as BaseWindow)
+    const overlay = host.floatingBall
 
     const state = createDefaultFloatingBallState()
     state.enabled = true

@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:;"
     />
-    <title>Bookmark Overlay</title>
+    <title>Game Surface Overlay</title>
     <style>
       html,
       body {
@@ -19,18 +19,37 @@
         background: transparent;
         user-select: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft JhengHei UI", sans-serif;
+        text-rendering: optimizeLegibility;
+      }
+
+      /* Layer 1: Bookmark strip viewport (z-index: 10) */
+      #bookmark-viewport {
+        --bm-top-inset: 0px;
+        --bm-strip-width: 150px;
+        position: fixed;
+        top: var(--bm-top-inset);
+        bottom: 0;
+        left: 0;
+        width: var(--bm-strip-width);
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 10;
+      }
+
+      #bookmark-viewport.bookmark-right {
+        left: auto;
+        right: 0;
       }
 
       #gbf-bookmark-lacia {
         --bookmark-idle-opacity: 1;
         --bm-scale: 1;
         --bm-pad-x: calc(5px * var(--bm-scale));
-        position: fixed;
+        position: absolute;
         top: 0;
         left: -58px;
         width: 2px;
         height: 100%;
-        z-index: 9999999;
         opacity: var(--bookmark-idle-opacity);
         pointer-events: none;
         transition: left 0.12s ease-out, right 0.12s ease-out, opacity 0.2s ease-out;
@@ -373,10 +392,297 @@
         font-weight: 700;
         pointer-events: none;
       }
+
+      /* Layer 2: Floating balls (z-index: 20) */
+      #floating-ball-root {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 20;
+      }
+
+      #floating-ball-layer {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .floating-ball-btn {
+        --ball-r: 100;
+        --ball-g: 116;
+        --ball-b: 139;
+        --ball-alpha: 0.78;
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 46px;
+        height: 46px;
+        padding: 0;
+        border-radius: 13px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: auto;
+        cursor: pointer;
+        outline: none;
+        border: 1px solid rgba(255, 255, 255, 0.26);
+        background:
+          radial-gradient(circle at 28% 18%, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0) 56%),
+          linear-gradient(
+            155deg,
+            rgba(var(--ball-r), var(--ball-g), var(--ball-b), calc(var(--ball-alpha) * 0.44)),
+            rgba(15, 23, 42, calc(var(--ball-alpha) * 0.54))
+          );
+        backdrop-filter: blur(18px) saturate(165%);
+        -webkit-backdrop-filter: blur(18px) saturate(165%);
+        box-shadow:
+          0 8px 22px -6px rgba(0, 0, 0, 0.48),
+          0 0 0 0.5px rgba(255, 255, 255, 0.14),
+          inset 0 1px 1px rgba(255, 255, 255, 0.36),
+          inset 0 -1px 2px rgba(0, 0, 0, 0.24);
+        opacity: calc(var(--ball-alpha) * 0.92 + 0.08);
+        transition:
+          opacity 0.18s ease,
+          box-shadow 0.2s ease,
+          border-color 0.2s ease,
+          filter 0.18s ease;
+        will-change: transform;
+      }
+
+      .floating-ball-btn[data-saved="true"] {
+        border-color: rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.62);
+        box-shadow:
+          0 8px 24px -5px rgba(0, 0, 0, 0.5),
+          0 0 14px -3px rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.45),
+          inset 0 1px 1px rgba(255, 255, 255, 0.44),
+          inset 0 -1px 2px rgba(0, 0, 0, 0.22);
+      }
+
+      .floating-ball-btn:hover {
+        opacity: 1;
+        filter: brightness(1.07);
+      }
+
+      .floating-ball-btn.is-dragging {
+        cursor: grabbing;
+        opacity: 1;
+      }
+
+      .ios-ring-outer {
+        position: relative;
+        width: 32px;
+        height: 32px;
+        border-radius: 9999px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.11);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.16);
+        pointer-events: none;
+      }
+
+      .ios-ring-mid {
+        width: 24px;
+        height: 24px;
+        border-radius: 9999px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.18);
+        box-shadow: 0 0 8px rgba(255, 255, 255, 0.14);
+        pointer-events: none;
+      }
+
+      .ios-core {
+        width: 15px;
+        height: 15px;
+        border-radius: 9999px;
+        background: radial-gradient(
+          circle at 35% 30%,
+          rgba(255, 255, 255, 0.72) 0%,
+          rgba(226, 232, 240, 0.46) 100%
+        );
+        border: 1px dashed rgba(255, 255, 255, 0.5);
+        box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+        transition: all 0.18s ease;
+        pointer-events: none;
+      }
+
+      .floating-ball-btn[data-saved="true"] .ios-core {
+        background: radial-gradient(
+          circle at 35% 30%,
+          #ffffff 0%,
+          rgba(248, 250, 252, 0.94) 68%,
+          rgba(226, 232, 240, 0.88) 100%
+        );
+        border: 1px solid rgba(255, 255, 255, 0.9);
+        box-shadow:
+          0 0 10px rgba(255, 255, 255, 0.78),
+          0 0 12px rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.5),
+          inset 0 1px 1px #ffffff;
+      }
+
+      .ball-progress-svg {
+        position: absolute;
+        inset: -1px;
+        width: 46px;
+        height: 46px;
+        pointer-events: none;
+      }
+
+      .ball-progress-rect {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.92);
+        stroke-width: 2.2;
+        stroke-linecap: round;
+        stroke-dasharray: 100;
+        stroke-dashoffset: 100;
+        opacity: 0;
+        filter: drop-shadow(0 0 4px rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.9));
+        transition: opacity 0.1s ease;
+      }
+
+      .floating-ball-btn.is-pressing .ball-progress-rect {
+        opacity: 1;
+      }
+
+      #floating-ball-toast {
+        position: absolute;
+        left: 0;
+        top: 0;
+        max-width: 240px;
+        padding: 5px 11px;
+        border-radius: 9999px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.15s ease;
+        backdrop-filter: blur(14px) saturate(150%);
+        -webkit-backdrop-filter: blur(14px) saturate(150%);
+      }
+
+      #floating-ball-root[data-theme="dark"] #floating-ball-toast {
+        background: rgba(15, 23, 42, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        color: #f8fafc;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      }
+
+      #floating-ball-root[data-theme="light"] #floating-ball-toast {
+        background: rgba(255, 255, 255, 0.92);
+        border: 1px solid rgba(15, 23, 42, 0.14);
+        color: #0f172a;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.18);
+      }
+
+      #floating-ball-toast[data-kind="saved"] {
+        border-color: rgba(16, 185, 129, 0.6) !important;
+      }
+
+      #floating-ball-toast[data-kind="empty"],
+      #floating-ball-toast[data-kind="sameUrl"] {
+        border-color: rgba(56, 189, 248, 0.55) !important;
+      }
+
+      #floating-ball-toast[data-kind="error"] {
+        border-color: rgba(244, 63, 94, 0.6) !important;
+      }
+
+      #floating-ball-toast.is-visible {
+        opacity: 1;
+      }
+
+      /* Layer 3: Mouse gesture trail & HUD (z-index: 30, always pointer-events: none) */
+      #gesture-root {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 30;
+        opacity: 1;
+      }
+
+      #gesture-root.fading {
+        opacity: 0;
+        transition: opacity 120ms ease-out;
+      }
+
+      #trail {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        pointer-events: none;
+      }
+
+      #hud {
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        display: none;
+        flex-direction: column;
+        align-items: center;
+        gap: 6px;
+        padding: 12px 20px;
+        border-radius: 16px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 45%), rgba(17, 25, 42, 0.84);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.14),
+          0 14px 34px -8px rgba(2, 6, 23, 0.6);
+        backdrop-filter: blur(18px) saturate(160%);
+        min-width: 132px;
+        text-align: center;
+        pointer-events: none;
+      }
+
+      #hud.unmatched {
+        border-color: rgba(148, 163, 184, 0.35);
+      }
+
+      #arrows {
+        font-size: 24px;
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: 3px;
+        color: #f8fafc;
+      }
+
+      #label {
+        font-size: 13px;
+        font-weight: 600;
+        color: #7dd3fc;
+        white-space: nowrap;
+      }
+
+      #hud.unmatched #label {
+        color: #94a3b8;
+        font-weight: 500;
+      }
     </style>
   </head>
   <body>
-    <div id="gbf-bookmark-lacia"></div>
-    <script type="module" src="/bookmarkOverlay.ts"></script>
+    <div id="bookmark-viewport" style="display: none">
+      <div id="gbf-bookmark-lacia"></div>
+    </div>
+    <div id="floating-ball-root" data-theme="light" style="display: none">
+      <div id="floating-ball-layer"></div>
+      <div id="floating-ball-toast" role="status" aria-live="polite"></div>
+    </div>
+    <div id="gesture-root" style="display: none">
+      <canvas id="trail"></canvas>
+      <div id="hud">
+        <div id="arrows"></div>
+        <div id="label"></div>
+      </div>
+    </div>
+    <script type="module" src="/gameSurfaceOverlay.ts"></script>
   </body>
 </html>

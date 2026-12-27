@@ -1181,7 +1181,7 @@ describe('bookmarks', () => {
   })
 
   it('scopes expanded box-shadow strictly to anchor bookmarks rather than empty spacer divs', () => {
-    const htmlPath = path.resolve(__dirname, '../../src/renderer/bookmarkOverlay.html')
+    const htmlPath = path.resolve(__dirname, '../../src/renderer/gameSurfaceOverlay.html')
     const html = fs.readFileSync(htmlPath, 'utf8')
     expect(html).toContain('#gbf-bookmark-lacia.is-expanded a.bookmark-item-lacia {')
     expect(html).not.toMatch(/#gbf-bookmark-lacia\.is-expanded\s+\.bookmark-item-lacia\b/)

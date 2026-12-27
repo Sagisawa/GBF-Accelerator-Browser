@@ -10,9 +10,8 @@ vi.mock('electron', () => ({
 }))
 
 import { BookmarkManager } from '../../src/main/bookmarkManager'
-import type { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
 import { FloatingBallManager } from '../../src/main/floatingBallManager'
-import type { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import type { BookmarkOverlayPort, FloatingBallOverlayPort } from '../../src/main/gameSurfaceOverlay'
 import {
   consumeSuppressedMouseUp,
   dispatchBeforeMouseKeymap,
@@ -82,14 +81,14 @@ describe('mouseKeymapHelper', () => {
       setInteractive: vi.fn(),
       hideImmediate: vi.fn(),
       ownsWebContents: vi.fn(() => false),
-    } as unknown as BookmarkOverlay
+    } as unknown as BookmarkOverlayPort
     const fbOverlay = {
       syncLayout: vi.fn(),
       setInteractive: vi.fn(),
       showFeedback: vi.fn(),
       getCurrentSnapshot: vi.fn(() => null),
       hideImmediate: vi.fn(),
-    } as unknown as FloatingBallOverlay
+    } as unknown as FloatingBallOverlayPort
 
     const bookmarkManager = new BookmarkManager({ userDataDir: bmDir })
     bookmarkManager.registerRuntime('default', bmOverlay, {

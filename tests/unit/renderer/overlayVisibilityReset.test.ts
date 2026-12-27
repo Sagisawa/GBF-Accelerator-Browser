@@ -6,6 +6,7 @@ import {
   FLOATING_BALL_LONG_PRESS_MS,
   type FloatingBallOverlaySnapshot,
 } from '@shared/floatingBall'
+import type { GestureOverlayFrame } from '@shared/gestures'
 
 function setDocumentHidden(hidden: boolean): void {
   Object.defineProperty(document, 'hidden', {
@@ -14,28 +15,57 @@ function setDocumentHidden(hidden: boolean): void {
   })
 }
 
-describe('overlay renderer visibilitychange cleanup', () => {
+function mountGameSurfaceDom(): void {
+  document.body.innerHTML = `
+    <div id="bookmark-viewport" style="display: none">
+      <div id="gbf-bookmark-lacia"></div>
+    </div>
+    <div id="floating-ball-root" data-theme="light" style="display: none">
+      <div id="floating-ball-layer"></div>
+      <div id="floating-ball-toast" role="status" aria-live="polite"></div>
+    </div>
+    <div id="gesture-root" style="display: none">
+      <canvas id="trail"></canvas>
+      <div id="hud">
+        <div id="arrows"></div>
+        <div id="label"></div>
+      </div>
+    </div>
+  `
+}
+
+describe('gameSurfaceOverlay renderer visibilitychange & single-layer hide cleanup', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.resetModules()
     setDocumentHidden(false)
     document.body.innerHTML = ''
-    delete window.bookmarkOverlay
-    delete window.floatingBallOverlay
+    delete window.gameSurfaceOverlay
   })
 
-  it('resets bookmarkOverlay hover, expansion, and lastInteractive when document becomes hidden', async () => {
-    document.body.innerHTML = '<div id="gbf-bookmark-lacia"></div>'
-    const rootEl = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement
+  it('resets bookmark, floating ball, and gesture canvas on visibilitychange and single-layer overlayVisible: false', async () => {
+    vi.useFakeTimers()
+    mountGameSurfaceDom()
+    const bmViewport = document.getElementById('bookmark-viewport') as HTMLDivElement
+    const bmRoot = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement
+    const ballRoot = document.getElementById('floating-ball-root') as HTMLDivElement
+    const gestureRoot = document.getElementById('gesture-root') as HTMLDivElement
+    const gestureCanvas = document.getElementById('trail') as HTMLCanvasElement
 
-    let stateListener: ((state: BookmarkOverlayState) => void) | null = null
-    let cursorListener:
+    let bmStateListener: ((state: BookmarkOverlayState) => void) | null = null
+    let bmCursorListener:
       | ((event: { type: 'move'; x: number; y: number } | { type: 'leave' }) => void)
       | null = null
-    const setInteractive = vi.fn()
-    const setHoveredIndex = vi.fn()
+    let ballSnapshotListener: ((snapshot: FloatingBallOverlaySnapshot) => void) | null = null
+    let gestureFrameListener: ((frame: GestureOverlayFrame) => void) | null = null
 
-    const overlayState: BookmarkOverlayState = {
+    const bmSetInteractive = vi.fn()
+    const bmSetHoveredIndex = vi.fn()
+    const ballSetInteractive = vi.fn()
+    const ballSetInteractionActive = vi.fn()
+    const saveCurrentUrl = vi.fn(async () => ({ ok: true, state: createDefaultFloatingBallState() }))
+
+    const bmState: BookmarkOverlayState = {
       list: [
         {
           id: 'bm-1',
@@ -50,157 +80,204 @@ describe('overlay renderer visibilitychange cleanup', () => {
       config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, hideDelay: -1 },
       effectiveScale: 1,
       language: 'zh',
+      overlayVisible: true,
+      topSafeInsetPx: 34,
+      stripWidthPx: 150,
     }
 
-    window.bookmarkOverlay = {
-      getState: vi.fn(async () => overlayState),
-      onStateChanged: vi.fn((cb) => {
-        stateListener = cb
-        return () => {}
-      }),
-      onCursor: vi.fn((cb) => {
-        cursorListener = cb
-        return () => {}
-      }),
-      activateIndex: vi.fn(),
-      openInCompanion: vi.fn(),
-      setHoveredIndex,
-      setInteractive,
-      openContextMenu: vi.fn(),
-      bindHoveredMouse: vi.fn(),
-    }
-
-    await import('@renderer/bookmarkOverlay')
-    stateListener!(overlayState)
-
-    const anchor = rootEl.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')
-    expect(anchor).not.toBeNull()
-
-    const originalElementFromPoint = document.elementFromPoint
-    document.elementFromPoint = vi.fn(() => anchor)
-    try {
-      cursorListener!({ type: 'move', x: 10, y: 10 })
-      expect(rootEl.classList.contains('is-expanded')).toBe(true)
-      expect(setInteractive).toHaveBeenLastCalledWith(true)
-      expect(setHoveredIndex).toHaveBeenLastCalledWith(0)
-
-      // Minimizing / hiding the overlay sets document.hidden=true even when blur/mouseleave
-      // does not fire on a non-focusable overlay window.
-      setDocumentHidden(true)
-      document.dispatchEvent(new Event('visibilitychange'))
-
-      expect(rootEl.classList.contains('is-expanded')).toBe(false)
-      expect(setInteractive).toHaveBeenLastCalledWith(false)
-      expect(setHoveredIndex).toHaveBeenLastCalledWith(null)
-
-      // After restore, hovering an anchor again re-emits setInteractive(true) (not wedged).
-      setInteractive.mockClear()
-      setDocumentHidden(false)
-      document.dispatchEvent(new Event('visibilitychange'))
-      cursorListener!({ type: 'move', x: 10, y: 10 })
-      expect(setInteractive).toHaveBeenCalledWith(true)
-    } finally {
-      document.elementFromPoint = originalElementFromPoint
-    }
-  })
-
-  it('cancels active press and resets hover interactive state in floatingBallOverlay when document becomes hidden', async () => {
-    vi.useFakeTimers()
-    document.body.innerHTML = `
-      <div id="floating-ball-root">
-        <div id="floating-ball-layer"></div>
-        <div id="floating-ball-toast"></div>
-      </div>
-    `
-
-    let snapshotListener: ((snapshot: FloatingBallOverlaySnapshot) => void) | null = null
-    const setInteractive = vi.fn()
-    const setInteractionActive = vi.fn()
-    const saveCurrentUrl = vi.fn(async () => ({ ok: true, state: createDefaultFloatingBallState() }))
-
-    const state = createDefaultFloatingBallState()
-    const snapshot: FloatingBallOverlaySnapshot = {
-      state,
+    const ballState = createDefaultFloatingBallState()
+    const ballSnapshot: FloatingBallOverlaySnapshot = {
+      state: ballState,
       theme: 'dark',
       language: 'zh',
       viewportWidth: 400,
       viewportHeight: 600,
-      balls: [
-        {
-          item: state.balls[0],
-          pixelPos: { x: 100, y: 120 },
-        },
-      ],
+      balls: [{ item: ballState.balls[0], pixelPos: { x: 100, y: 120 } }],
       feedback: null,
+      overlayVisible: true,
     }
 
-    window.floatingBallOverlay = {
+    window.gameSurfaceOverlay = {
       platform: 'darwin',
-      getSnapshot: vi.fn(async () => snapshot),
-      onSnapshot: vi.fn((cb) => {
-        snapshotListener = cb
-        return () => {}
-      }),
-      onNativeDrag: vi.fn(() => () => {}),
-      saveCurrentUrl,
-      navigateSaved: vi.fn(async () => ({ ok: true, navigated: true })),
-      commitPosition: vi.fn(),
-      setInteractive,
-      setInteractionActive,
-      openContextMenu: vi.fn(),
+      bookmark: {
+        // Initial pull returns overlayVisible: false -> must NOT paint hidden layers.
+        getState: vi.fn(async () => ({ ...bmState, overlayVisible: false })),
+        onStateChanged: vi.fn((cb) => {
+          bmStateListener = cb
+          return () => {}
+        }),
+        onCursor: vi.fn((cb) => {
+          bmCursorListener = cb
+          return () => {}
+        }),
+        activateIndex: vi.fn(),
+        openInCompanion: vi.fn(),
+        setHoveredIndex: bmSetHoveredIndex,
+        setInteractive: bmSetInteractive,
+        openContextMenu: vi.fn(),
+        bindHoveredMouse: vi.fn(),
+      },
+      floatingBall: {
+        getSnapshot: vi.fn(async () => ({ ...ballSnapshot, overlayVisible: false, balls: [] })),
+        onSnapshot: vi.fn((cb) => {
+          ballSnapshotListener = cb
+          return () => {}
+        }),
+        onNativeDrag: vi.fn(() => () => {}),
+        saveCurrentUrl,
+        navigateSaved: vi.fn(async () => ({ ok: true, navigated: true })),
+        commitPosition: vi.fn(),
+        setInteractive: ballSetInteractive,
+        setInteractionActive: ballSetInteractionActive,
+        openContextMenu: vi.fn(),
+      },
+      gesture: {
+        onFrame: vi.fn((cb) => {
+          gestureFrameListener = cb
+          return () => {}
+        }),
+      },
     }
 
-    await import('@renderer/floatingBallOverlay')
-    snapshotListener!(snapshot)
+    await import('@renderer/gameSurfaceOverlay')
+    await Promise.resolve()
 
-    const btn = document.querySelector<HTMLButtonElement>('.floating-ball-btn')
-    expect(btn).not.toBeNull()
+    // Initial pull returned overlayVisible: false -> both layers remain hidden.
+    expect(bmViewport.style.display).toBe('none')
+    expect(ballRoot.style.display).toBe('none')
 
-    // Case 1: active press / long-press in progress when hidden
-    btn!.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        button: 0,
-        pointerId: 1,
-        clientX: 110,
-        clientY: 130,
-        bubbles: true,
-        cancelable: true,
-      }),
-    )
-    expect(btn!.classList.contains('is-pressing')).toBe(true)
-    expect(setInteractive).toHaveBeenLastCalledWith(true)
-    expect(setInteractionActive).toHaveBeenLastCalledWith(true)
+    // Push live visible states.
+    bmStateListener!(bmState)
+    ballSnapshotListener!(ballSnapshot)
+    gestureFrameListener!({
+      visible: true,
+      points: [
+        { x: 10, y: 10 },
+        { x: 60, y: 10 },
+      ],
+      pattern: 'R',
+      arrowsText: '→',
+      actionLabel: '前进',
+      matched: true,
+      trailColor: '#38bdf8',
+      trailWidth: 3,
+      showTrail: true,
+      showHint: true,
+    })
 
-    setDocumentHidden(true)
-    document.dispatchEvent(new Event('visibilitychange'))
+    expect(bmViewport.style.display).toBe('')
+    expect(ballRoot.style.display).toBe('')
+    expect(gestureRoot.style.display).toBe('')
 
-    expect(btn!.classList.contains('is-pressing')).toBe(false)
-    expect(setInteractionActive).toHaveBeenLastCalledWith(false)
-    expect(setInteractive).toHaveBeenLastCalledWith(false)
-
-    vi.advanceTimersByTime(FLOATING_BALL_LONG_PRESS_MS + 100)
-    expect(saveCurrentUrl).not.toHaveBeenCalled()
-
-    // Case 2: hover-only state when hidden resets lastInteractive so next hover re-arms
+    const anchor = bmRoot.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')!
+    const btn = ballRoot.querySelector<HTMLButtonElement>('.floating-ball-btn')!
     const originalElementFromPoint = document.elementFromPoint
-    document.elementFromPoint = vi.fn(() => btn)
+    document.elementFromPoint = vi.fn(() => anchor)
+
     try {
-      setDocumentHidden(false)
-      document.dispatchEvent(new Event('visibilitychange'))
-      setInteractive.mockClear()
+      // Hover bookmark & start pressing floating ball.
+      bmCursorListener!({ type: 'move', x: 10, y: 40 })
+      expect(bmRoot.classList.contains('is-expanded')).toBe(true)
+      expect(bmSetInteractive).toHaveBeenLastCalledWith(true)
+      expect(bmSetHoveredIndex).toHaveBeenLastCalledWith(0)
 
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 110, clientY: 130, bubbles: true }))
-      expect(setInteractive).toHaveBeenLastCalledWith(true)
+      btn.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          button: 0,
+          pointerId: 1,
+          clientX: 110,
+          clientY: 130,
+          bubbles: true,
+          cancelable: true,
+        }),
+      )
+      expect(btn.classList.contains('is-pressing')).toBe(true)
+      // Starting ball interaction immediately collapses bookmark hover.
+      expect(bmRoot.classList.contains('is-expanded')).toBe(false)
+      expect(ballSetInteractionActive).toHaveBeenLastCalledWith(true)
 
+      // Minimizing / hiding clears all three layers simultaneously.
       setDocumentHidden(true)
       document.dispatchEvent(new Event('visibilitychange'))
-      expect(setInteractive).toHaveBeenLastCalledWith(false)
 
-      setInteractive.mockClear()
+      expect(btn.classList.contains('is-pressing')).toBe(false)
+      expect(ballSetInteractionActive).toHaveBeenLastCalledWith(false)
+      expect(ballSetInteractive).toHaveBeenLastCalledWith(false)
+      expect(bmSetInteractive).toHaveBeenLastCalledWith(false)
+      expect(bmSetHoveredIndex).toHaveBeenLastCalledWith(null)
+      expect(gestureRoot.style.display).toBe('none')
+      expect(gestureCanvas.width).toBe(0)
+      expect(gestureCanvas.height).toBe(0)
+
+      vi.advanceTimersByTime(FLOATING_BALL_LONG_PRESS_MS + 100)
+      expect(saveCurrentUrl).not.toHaveBeenCalled()
+
+      // Restore & verify atomic ordered mousemove: moving from bookmark -> ball flushes true BEFORE false.
       setDocumentHidden(false)
       document.dispatchEvent(new Event('visibilitychange'))
+
+      const callOrder: string[] = []
+      bmSetInteractive.mockClear()
+      ballSetInteractive.mockClear()
+      bmSetInteractive.mockImplementation((v: boolean) => callOrder.push(`bm:${v}`))
+      ballSetInteractive.mockImplementation((v: boolean) => callOrder.push(`ball:${v}`))
+
+      document.elementFromPoint = vi.fn(() => anchor)
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 40, bubbles: true }))
+      expect(callOrder).toEqual(['bm:true'])
+
+      callOrder.length = 0
+      document.elementFromPoint = vi.fn(() => btn)
       document.dispatchEvent(new MouseEvent('mousemove', { clientX: 110, clientY: 130, bubbles: true }))
-      expect(setInteractive).toHaveBeenCalledWith(true)
+      expect(callOrder).toEqual(['ball:true', 'bm:false'])
+
+      // Reverse: moving from ball -> bookmark also flushes true BEFORE false (zero 1-frame drop).
+      callOrder.length = 0
+      document.elementFromPoint = vi.fn(() => anchor)
+      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 10, clientY: 40, bubbles: true }))
+      expect(callOrder).toEqual(['bm:true', 'ball:false'])
+
+      // Active gesture frame resets bookmark/ball renderer interactive caches & active press
+      // so subsequent hover on the same bookmark re-emits bm:true instead of being deduped.
+      callOrder.length = 0
+      gestureFrameListener!({
+        visible: true,
+        points: [
+          { x: 10, y: 40 },
+          { x: 80, y: 40 },
+        ],
+        pattern: 'R',
+        arrowsText: '→',
+        actionLabel: '前进',
+        matched: true,
+        trailColor: '#38bdf8',
+        trailWidth: 3,
+        showTrail: true,
+        showHint: true,
+      })
+      expect(bmRoot.classList.contains('is-expanded')).toBe(false)
+      expect(callOrder).toEqual(['bm:false'])
+
+      gestureFrameListener!({
+        visible: false,
+        points: [],
+        pattern: '',
+        arrowsText: '',
+        actionLabel: null,
+        matched: false,
+        trailColor: '#38bdf8',
+        trailWidth: 3,
+        showTrail: false,
+        showHint: false,
+      })
+      callOrder.length = 0
+      bmCursorListener!({ type: 'move', x: 10, y: 40 })
+      expect(callOrder).toEqual(['bm:true'])
+
+      // Single-layer hide of bookmark leaves floating ball intact.
+      bmStateListener!({ ...bmState, overlayVisible: false })
+      expect(bmViewport.style.display).toBe('none')
+      expect(ballRoot.style.display).toBe('')
     } finally {
       document.elementFromPoint = originalElementFromPoint
     }

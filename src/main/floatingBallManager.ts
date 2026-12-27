@@ -47,7 +47,7 @@ import {
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
-import type { FloatingBallOverlay } from './floatingBallOverlay'
+import type { FloatingBallOverlayPort } from './gameSurfaceOverlay'
 import {
   consumeSuppressedMouseUp,
   describeBeforeMouseEventKey,
@@ -79,7 +79,7 @@ export interface FloatingBallRuntimeHandlers {
 
 interface RuntimeFloatingBallContext {
   runtimeId: string
-  overlay: FloatingBallOverlay
+  overlay: FloatingBallOverlayPort
   handlers: FloatingBallRuntimeHandlers
   gameInputFocused: boolean
   lastMouseTrigger: { keyText: string; at: number } | null
@@ -118,7 +118,7 @@ export class FloatingBallManager {
 
   registerRuntime(
     runtimeId: string,
-    overlay: FloatingBallOverlay,
+    overlay: FloatingBallOverlayPort,
     handlers: FloatingBallRuntimeHandlers,
   ): void {
     this.runtimes.set(runtimeId, {

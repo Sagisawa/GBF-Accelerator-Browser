@@ -144,10 +144,8 @@ import {
   type ManagedOverlayEntry,
 } from '../../src/main/window/overlayLifecyclePool'
 import { WindowOverlayCoordinator } from '../../src/main/window/windowOverlayCoordinator'
-import { GestureOverlay } from '../../src/main/gestureOverlay'
 import { GestureManager } from '../../src/main/gestureManager'
-import { BookmarkOverlay } from '../../src/main/bookmarkOverlay'
-import { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import { GameSurfaceOverlay } from '../../src/main/gameSurfaceOverlay'
 import { DiagnosticsController } from '../../src/main/diagnostics'
 import { UpdateDialogWindow } from '../../src/main/updateDialogWindow'
 import { DEFAULT_BOOKMARK_CONFIG, DEFAULT_BOOKMARK_LIST } from '../../src/shared/bookmarks'
@@ -366,17 +364,18 @@ describe('WindowOverlayCoordinator with pooled overlays and popups', () => {
   })
 })
 
-describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverlay)', () => {
-  it('keeps active GestureOverlay warm by default for zero first-stroke delay and releases on explicit releaseIfHidden()', () => {
+describe('Overlay recycling (GameSurfaceOverlay keep-warm strategy)', () => {
+  it('keeps active gesture layer warm by default for zero first-stroke delay and releases on explicit releaseIfHidden()', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
-    const overlay = new GestureOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
     })
+    const overlay = surface.gesture
 
     try {
-      overlay.init(parent as unknown as Electron.BaseWindow)
+      surface.init(parent as unknown as Electron.BaseWindow)
       const frame = {
         visible: true,
         points: [
@@ -409,20 +408,20 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
       const secondWin = createdWindows[2]!
       expect(secondWin).not.toBe(firstWin)
     } finally {
-      overlay.dispose()
+      surface.dispose()
     }
   })
 
-  it('releases hidden GestureOverlay immediately when GestureManager disables gestures or trails', () => {
+  it('releases hidden gesture overlay immediately when GestureManager disables gestures or trails', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-gesture-recycle-'))
     const parent = new MockBrowserWindow({ show: true })
-    const overlay = new GestureOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
     })
     const manager = new GestureManager({
       userDataDir: tmpDir,
-      overlay,
+      overlay: surface.gesture,
       handlers: {
         getOverlayBounds: () => ({ x: 0, y: 34, width: 480, height: 700 }),
         goBack: vi.fn(),
@@ -437,8 +436,8 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
       },
     })
     try {
-      overlay.init(parent as unknown as Electron.BaseWindow)
-      overlay.prewarm()
+      surface.init(parent as unknown as Electron.BaseWindow)
+      surface.gesture.prewarm()
       const prewarmedWin = createdWindows[1]!
       expect(prewarmedWin.destroyed).toBe(false)
 
@@ -446,41 +445,38 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
       expect(prewarmedWin.destroy).toHaveBeenCalledTimes(1)
     } finally {
       manager.dispose()
-      overlay.dispose()
+      surface.dispose()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
-  it('keeps enabled BookmarkOverlay/FloatingBallOverlay warm on temporary hide and releases immediately when disabled', () => {
+  it('shares one warm window across bookmarks, floating balls, and gestures; recycles only when all 3 are off', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
-    const bookmark = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
     })
-    const ball = new FloatingBallOverlay({
-      preloadDir: '/tmp/preload',
-      rendererDir: '/tmp/renderer',
-    })
+    const bookmark = surface.bookmarks
+    const ball = surface.floatingBall
+    const gesture = surface.gesture
 
     try {
-      bookmark.init(parent as unknown as Electron.BaseWindow)
-      ball.init(parent as unknown as Electron.BaseWindow)
+      surface.init(parent as unknown as Electron.BaseWindow)
 
       const bookmarkState = {
         config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
         list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
         hoveredIndex: null,
       }
+      const ballState = createDefaultFloatingBallState()
+      ballState.enabled = true
+
       bookmark.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
         state: bookmarkState,
       })
-      const bookmarkWin1 = createdWindows[1]!
-
-      const ballState = createDefaultFloatingBallState()
-      ballState.enabled = true
       ball.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
@@ -488,14 +484,14 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
         theme: 'light',
         language: 'zh',
       })
-      const ballWin1 = createdWindows[2]!
+      gesture.prewarm()
 
-      // Temporary hide (e.g. unfocused/minimized while feature stays enabled) keeps windows warm
-      bookmark.syncLayout({
-        visible: false,
-        clipBounds: null,
-        state: bookmarkState,
-      })
+      // Single shared BrowserWindow for all 3 layers (parent + 1 overlay)
+      expect(createdWindows).toHaveLength(2)
+      const sharedWin1 = createdWindows[1]!
+
+      // Temporary hide (e.g. unfocused/minimized while features stay enabled) keeps window warm
+      bookmark.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
       ball.syncLayout({
         visible: false,
         clipBounds: null,
@@ -504,10 +500,9 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
         language: 'zh',
       })
       vi.advanceTimersByTime(600_000)
-      expect(bookmarkWin1.destroy).not.toHaveBeenCalled()
-      expect(ballWin1.destroy).not.toHaveBeenCalled()
+      expect(sharedWin1.destroy).not.toHaveBeenCalled()
 
-      // Explicitly disabling bookmarks or floating balls immediately releases their overlay processes
+      // Disabling bookmarks and floating balls while gesture is still kept warm does NOT destroy
       bookmark.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
@@ -520,10 +515,13 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
         theme: 'light',
         language: 'zh',
       })
-      expect(bookmarkWin1.destroy).toHaveBeenCalledTimes(1)
-      expect(ballWin1.destroy).toHaveBeenCalledTimes(1)
+      expect(sharedWin1.destroy).not.toHaveBeenCalled()
 
-      // Re-enabling recreates both seamlessly
+      // Turning off the last active layer (gesture) immediately destroys the shared window
+      expect(gesture.releaseIfHidden()).toBe(true)
+      expect(sharedWin1.destroy).toHaveBeenCalledTimes(1)
+
+      // Re-enabling recreates cleanly
       bookmark.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
@@ -536,10 +534,18 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
         theme: 'light',
         language: 'zh',
       })
-      expect(createdWindows).toHaveLength(5)
+      expect(createdWindows).toHaveLength(3)
+      const sharedWin2 = createdWindows[2]!
 
-      // Switching all floating balls out of overlay mode also releases immediately
-      const ballWin2 = createdWindows[4]!
+      // Disabling bookmark while floating ball stays on does not destroy
+      bookmark.syncLayout({
+        visible: true,
+        clipBounds: { x: 0, y: 34, width: 480, height: 700 },
+        state: { ...bookmarkState, config: { ...bookmarkState.config, enabled: false } },
+      })
+      expect(sharedWin2.destroy).not.toHaveBeenCalled()
+
+      // Switching all floating balls out of overlay mode now drops the last layer -> destroys
       ball.syncLayout({
         visible: true,
         clipBounds: { x: 0, y: 34, width: 480, height: 700 },
@@ -550,24 +556,24 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
         theme: 'light',
         language: 'zh',
       })
-      expect(ballWin2.destroy).toHaveBeenCalledTimes(1)
+      expect(sharedWin2.destroy).toHaveBeenCalledTimes(1)
     } finally {
-      bookmark.dispose()
-      ball.dispose()
+      surface.dispose()
     }
   })
 
   it('does not reset an opt-in idleDestroyMs countdown on repeated hidden syncLayout/hide calls', () => {
     vi.useFakeTimers()
     const parent = new MockBrowserWindow({ show: true })
-    const bookmark = new BookmarkOverlay({
+    const surface = new GameSurfaceOverlay({
       preloadDir: '/tmp/preload',
       rendererDir: '/tmp/renderer',
       idleDestroyMs: 120_000,
     })
+    const bookmark = surface.bookmarks
 
     try {
-      bookmark.init(parent as unknown as Electron.BaseWindow)
+      surface.init(parent as unknown as Electron.BaseWindow)
       const enabledState = {
         config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
         list: DEFAULT_BOOKMARK_LIST.map((item) => ({ ...item })),
@@ -603,7 +609,7 @@ describe('Overlay recycling (GestureOverlay, BookmarkOverlay, FloatingBallOverla
       vi.advanceTimersByTime(30_000)
       expect(firstWin.destroy).toHaveBeenCalledTimes(1)
     } finally {
-      bookmark.dispose()
+      surface.dispose()
     }
   })
 })

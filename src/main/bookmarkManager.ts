@@ -71,7 +71,7 @@ import {
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
-import type { BookmarkOverlay } from './bookmarkOverlay'
+import type { BookmarkOverlayPort } from './gameSurfaceOverlay'
 import {
   consumeSuppressedMouseUp,
   describeBeforeMouseEventKey,
@@ -100,7 +100,7 @@ export interface BookmarkActionHandlers {
 
 interface RuntimeBookmarkContext {
   runtimeId: string
-  overlay: BookmarkOverlay
+  overlay: BookmarkOverlayPort
   handlers: BookmarkActionHandlers
   hoveredBookmarkIndex: number | null
   gameInputFocused: boolean
@@ -122,7 +122,7 @@ export class BookmarkManager {
 
   constructor(options: {
     userDataDir: string
-    overlay?: BookmarkOverlay
+    overlay?: BookmarkOverlayPort
     handlers?: BookmarkActionHandlers
     onStateChanged?: (state: BookmarkState) => void
     getLanguage?: () => AppLanguage
@@ -144,7 +144,7 @@ export class BookmarkManager {
 
   registerRuntime(
     runtimeId: string,
-    overlay: BookmarkOverlay,
+    overlay: BookmarkOverlayPort,
     handlers: BookmarkActionHandlers,
   ): void {
     const existing = this.runtimes.get(runtimeId)
@@ -255,18 +255,23 @@ export class BookmarkManager {
   }
 
   /**
-   * Returns the full overlay payload (`effectiveScale` + `language`) when `sender` belongs to
-   * a registered `BookmarkOverlay`, so its initial `getState()` pull renders with the exact
-   * live scale and locale instead of briefly flashing constructor defaults (`zh` / `1x`).
+   * Returns the full overlay payload (`effectiveScale` + `language` + visibility/geometry) when
+   * `sender` belongs to a registered bookmark overlay port, so initial `getState()` pulls never
+   * paint a hidden layer or flash constructor defaults (`zh` / `1x`).
    */
   getOverlayStateBySender(sender: WebContents): BookmarkOverlayState | null {
     for (const ctx of this.runtimes.values()) {
       if (!ctx.overlay.ownsWebContents(sender)) continue
+      const current = ctx.overlay.getCurrentOverlayState?.()
+      if (current) {
+        return current
+      }
       const gameScale = ctx.handlers.getGameScale?.() ?? 1
       return {
         ...this.cloneState(),
         effectiveScale: computeBookmarkEffectiveScale(this.state.config, gameScale),
         language: this.getLanguage(),
+        overlayVisible: false,
       }
     }
     return null
