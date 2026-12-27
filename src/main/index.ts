@@ -394,6 +394,7 @@ async function launchProfileRuntime(
     engineManager,
     appSettingsManager,
     bookmarkManager,
+    bookmarkOverflowMenu: ipcBridge?.getBookmarkOverflowMenu(),
     gestureManager,
     extensionNotificationOverlay: extensionNotificationOverlay ?? undefined,
     quickSiteFaviconService: quickSiteFaviconService ?? undefined,
@@ -508,6 +509,7 @@ function handleBossKeyTriggered(): void {
 
   if (shouldHide) {
     ipcBridge?.closeTabOverflowMenu()
+    ipcBridge?.closeBookmarkOverflowMenu()
     appOverlayPool.hideForBossKey(muteOnHide)
     // Hide secondary runtimes before primary so docked secondary windows capture
     // their own visibility before the primary dock manager's onHide runs.

@@ -32,6 +32,7 @@ import {
   isTopChromeBookmarkRowVisible,
   normalizeGreeTouchEmulationMode,
   resolveCompanionStartPageUrl,
+  resolveTopChromeToggleTransition,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
   type AddressBarSearchEngine,
@@ -66,6 +67,7 @@ import {
   type TopBookmarkMenuMode,
 } from '@shared/bookmarks'
 import type { BookmarkManager } from './bookmarkManager'
+import type { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
 import { applyWindowIconForTheme, resolveAppIconPath } from './appIcon'
 import { BeforeMouseGestureTracker } from './beforeMouseGestureTracker'
 import { applyOpacityToWindow } from './windowOpacityController'
@@ -194,6 +196,7 @@ import { buildExternalTabContextMenuTemplate } from './companion/menus'
 import { getSemanticBookmarkMenuIcon } from './bookmarkMenuIcons'
 import { createToolbarMenuIconHelpers, getToolbarMenuIcon } from './toolbarMenuIcons'
 import {
+  buildBookmarkOverflowMenuPayload,
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
 } from './topBookmarkMenu'
@@ -213,6 +216,7 @@ export class CompanionWindowManager {
   private readonly rendererDir: string
   private readonly dockManager: WindowDockManager
   private readonly bookmarkManager?: BookmarkManager
+  private readonly bookmarkOverflowMenu?: BookmarkOverflowMenuWindow
   private readonly floatingBallManager?: FloatingBallManager
   private readonly gestureManager?: GestureManager
   private readonly getLanguage: () => AppLanguage
@@ -277,6 +281,7 @@ export class CompanionWindowManager {
     this.rendererDir = options.rendererDir
     this.dockManager = options.dockManager
     this.bookmarkManager = options.bookmarkManager
+    this.bookmarkOverflowMenu = options.bookmarkOverflowMenu
     this.floatingBallManager = options.floatingBallManager
     this.gestureManager = options.gestureManager
     this.getLanguage = options.getLanguage ?? (() => 'zh')
@@ -1521,6 +1526,7 @@ export class CompanionWindowManager {
       entry.topToastOverlay.hideImmediate()
     })
     win.on('hide', () => {
+      this.bookmarkOverflowMenu?.closeIfParent(entry.win)
       this.stopEntryTopChromeMotion(entry)
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
@@ -1541,6 +1547,7 @@ export class CompanionWindowManager {
       this.onWindowFocusChanged?.(false)
     })
     win.on('close', () => {
+      this.bookmarkOverflowMenu?.closeIfParent(entry.win)
       this.unparkEntryGameViewFromMinimize(entry, { destroyHost: true })
       this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
       this.clearEntryTitleSyncTimer(entry)
@@ -2982,6 +2989,7 @@ export class CompanionWindowManager {
         this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
       },
       popupBookmarkMenu: (menuPayload) => this.popupEntryBookmarkMenu(entry, menuPayload),
+      prewarmBookmarkOverflow: () => this.bookmarkOverflowMenu?.prewarm(),
       openBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
       reorderTopBarBookmark: (fromIndex, toPosition) => {
         this.bookmarkManager?.reorderTopBarBookmark(fromIndex, toPosition)
@@ -3066,43 +3074,128 @@ export class CompanionWindowManager {
     if (externalSites.length > 0) {
       this.ensureQuickSiteFavicons?.(externalSites)
     }
-    const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(this.getTheme())
-    const template = buildTopBookmarkPopupMenuTemplate({
-      mode: payload.mode,
-      list,
-      topBarOrder: bmState?.config?.topBarOrder,
-      bookmarkIndex: payload.bookmarkIndex,
-      parentId: payload.parentId,
-      overflowBookmarkIndices: payload.overflowBookmarkIndices,
-      currentTier: entry.resolvedTopChromeTier,
-      currentOrder: this.getEntryTopChromeOrder(entry),
-      language: this.getLanguage(),
-      canAddCurrentPage,
-      getSiteIcon: this.getQuickSiteIcon,
-      getSemanticIcon: (url, hasChildren) =>
-        getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
-      getActionIcon: topBookmarkActionIcon,
-      t: (key, params) => this.t(key, params),
-      onActivateBookmark: (index) => {
-        this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
-      },
-      onOpenInCompanion: (index) => {
-        this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
-      },
-      onEditBookmark: (index) => this.onOpenBookmarkManager?.(index),
-      onMoveTopBarBookmark: (index, direction) => {
-        this.bookmarkManager?.moveTopBarBookmark(index, direction)
-      },
-      onSetTopBarVisible: (index, visible) => {
-        this.bookmarkManager?.setBookmarkTopBarVisible(index, visible)
-      },
-      onAddCurrentPageToTopBar: () => {
-        this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
-      },
-      onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
-      onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
-      onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
-    })
+
+    const buildNativeTemplate = (
+      templateMode: TopBookmarkMenuMode,
+      overrideBookmarkIndex?: number,
+    ): MenuItemConstructorOptions[] => {
+      const latestBmState = this.bookmarkManager?.getState()
+      const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(this.getTheme())
+      return buildTopBookmarkPopupMenuTemplate({
+        mode: templateMode,
+        list: latestBmState?.list ?? [],
+        topBarOrder: latestBmState?.config?.topBarOrder,
+        bookmarkIndex: overrideBookmarkIndex ?? payload.bookmarkIndex,
+        parentId: payload.parentId,
+        overflowBookmarkIndices: payload.overflowBookmarkIndices,
+        currentTier: entry.resolvedTopChromeTier,
+        currentOrder: this.getEntryTopChromeOrder(entry),
+        language: this.getLanguage(),
+        canAddCurrentPage,
+        getSiteIcon: this.getQuickSiteIcon,
+        getSemanticIcon: (url, hasChildren) =>
+          getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
+        getActionIcon: topBookmarkActionIcon,
+        t: (key, params) => this.t(key, params),
+        onActivateBookmark: (index) => {
+          this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+        },
+        onOpenInCompanion: (index) => {
+          this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
+        },
+        onEditBookmark: (index) => this.onOpenBookmarkManager?.(index),
+        onMoveTopBarBookmark: (index, direction) => {
+          this.bookmarkManager?.moveTopBarBookmark(index, direction)
+        },
+        onSetTopBarVisible: (index, visible) => {
+          this.bookmarkManager?.setBookmarkTopBarVisible(index, visible)
+        },
+        onAddCurrentPageToTopBar: () => {
+          this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
+        },
+        onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
+        onSelectTier: (tier) => this.setEntryTopChromeTier(entry, tier, { animate: true }),
+        onSelectOrder: (order) => this.setEntryTopChromeOrder(entry, order, { animate: true }),
+      })
+    }
+
+    const useCustomOverflowPopup =
+      Boolean(this.bookmarkOverflowMenu) &&
+      (payload.mode === 'overflow' || payload.mode === 'all' || payload.mode === 'folder')
+
+    if (useCustomOverflowPopup && this.bookmarkOverflowMenu) {
+      const currentTier = entry.resolvedTopChromeTier
+      const currentOrder = this.getEntryTopChromeOrder(entry)
+      const overflowPayload = buildBookmarkOverflowMenuPayload({
+        mode: payload.mode as 'overflow' | 'all' | 'folder',
+        list,
+        topBarOrder: bmState?.config?.topBarOrder,
+        parentId: payload.parentId,
+        overflowBookmarkIndices: payload.overflowBookmarkIndices,
+        currentTier,
+        currentOrder,
+        theme: this.getTheme() === 'dark' ? 'dark' : 'light',
+        language: this.getLanguage(),
+        canAddCurrentPage,
+        getFaviconDataUrl: (url) => this.getFaviconDataUrl?.(url) ?? null,
+        t: (key, params) => this.t(key, params),
+      })
+      const [contentWidth] = entry.win.getContentSize()
+      const anchorX =
+        typeof payload.anchorX === 'number' && Number.isFinite(payload.anchorX)
+          ? Math.max(0, Math.min(Math.max(0, contentWidth - 1), Math.round(payload.anchorX)))
+          : undefined
+      this.bookmarkOverflowMenu.open({
+        parent: entry.win,
+        payload: overflowPayload,
+        anchorX,
+        anchorY: this.getEntryTopBookmarkBarBottomY(entry),
+        alignRight: payload.mode === 'overflow' || payload.mode === 'all',
+        callbacks: {
+          onActivateBookmark: (index) => {
+            this.bookmarkManager?.activateBookmarkByIndex(index, entry.runtimeKey)
+          },
+          onOpenInCompanion: (index) => {
+            this.bookmarkManager?.openBookmarkInCompanion(index, entry.runtimeKey)
+          },
+          onContextMenu: (bookmarkIndex) => {
+            this.bookmarkOverflowMenu?.popupContextMenu(
+              buildNativeTemplate('context', bookmarkIndex),
+            )
+          },
+          onAddCurrentPageToTopBar: () => {
+            this.bookmarkManager?.addCurrentPageToTopBar(entry.runtimeKey)
+          },
+          onOpenBookmarkManager: () => this.onOpenBookmarkManager?.('top-bar'),
+          onToggleLayoutRow: (row) => {
+            const tierNow = entry.resolvedTopChromeTier
+            const orderNow = this.getEntryTopChromeOrder(entry)
+            const { nextTier, nextOrder } = resolveTopChromeToggleTransition(
+              tierNow,
+              orderNow,
+              row,
+            )
+            if (nextOrder !== orderNow) {
+              this.setEntryTopChromeOrder(entry, nextOrder, { animate: true })
+            }
+            if (nextTier !== tierNow) {
+              this.setEntryTopChromeTier(entry, nextTier, { animate: true })
+            }
+          },
+          onToggleLayoutOrder: () => {
+            const orderNow = this.getEntryTopChromeOrder(entry)
+            this.setEntryTopChromeOrder(
+              entry,
+              orderNow === 'bookmarks-first' ? 'address-first' : 'bookmarks-first',
+              { animate: true },
+            )
+          },
+        },
+      })
+      return
+    }
+
+    const template = buildNativeTemplate(payload.mode)
 
     const [contentWidth] = entry.win.getContentSize()
     const popupOptions: { window: BrowserWindow; x?: number; y?: number } = { window: entry.win }

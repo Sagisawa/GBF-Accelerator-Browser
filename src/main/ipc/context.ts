@@ -24,6 +24,7 @@ import type { ProfileManager } from '../profileManager'
 import type { ProfileRuntime } from '../profileRuntime'
 import type { QuickSiteFaviconService } from '../quickSiteFaviconService'
 import type { RaidIdAutoPaster } from '../raidIdAutoPaste'
+import type { BookmarkOverflowMenuWindow } from '../bookmarkOverflowMenuWindow'
 import type { TabOverflowMenuWindow } from '../tabOverflowMenuWindow'
 import type { UpdateDialogWindow } from '../updateDialogWindow'
 import type { UpdaterManager } from '../updaterManager'
@@ -91,6 +92,7 @@ export interface IpcContext {
   readonly validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
   readonly probeCacheDirAccess?: (dirPath: string) => CacheDirAccessProbeResult
   readonly tabOverflowMenu: TabOverflowMenuWindow
+  readonly bookmarkOverflowMenu: BookmarkOverflowMenuWindow
   readonly raidIdAutoPaster: RaidIdAutoPaster
   resolveRuntime(sender: WebContents): ProfileRuntime | null
   resolveShellRuntime(sender: WebContents): ProfileRuntime | null

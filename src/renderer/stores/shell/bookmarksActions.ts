@@ -49,6 +49,10 @@ export function createBookmarksActions(ctx: BookmarksActionsContext) {
     await window.gbfShell?.popupTopBookmarkMenu?.(payload)
   }
 
+  function prewarmBookmarkOverflow(): void {
+    window.gbfShell?.prewarmBookmarkOverflow?.()
+  }
+
   async function openBookmarkManager(target?: number | 'top-bar'): Promise<void> {
     if (typeof window.gbfShell?.openBookmarkManager === 'function') {
       await window.gbfShell.openBookmarkManager(target)
@@ -126,6 +130,7 @@ export function createBookmarksActions(ctx: BookmarksActionsContext) {
     openBookmarkInCompanionFromShell,
     reorderTopBarBookmark,
     popupTopBookmarkMenu,
+    prewarmBookmarkOverflow,
     openBookmarkManager,
     updateBookmarkConfig,
     setBookmarkList,

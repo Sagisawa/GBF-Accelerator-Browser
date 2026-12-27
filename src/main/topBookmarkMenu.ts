@@ -1,5 +1,10 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
+import { resolveBookmarkSemanticIconKind } from '@shared/bookmarkIcons'
+import type {
+  BookmarkOverflowMenuEntry,
+  BookmarkOverflowRenderPayload,
+} from '@shared/bookmarkOverflowMenu'
 import {
   formatBookmarkKeymapLabel,
   resolveTopBarBookmarks,
@@ -468,4 +473,153 @@ export function buildTopBookmarkPopupMenuTemplate(
   )
 
   return template
+}
+
+export interface BookmarkOverflowPayloadOptions {
+  mode: 'overflow' | 'all' | 'folder'
+  list: readonly BookmarkItem[]
+  topBarOrder?: readonly string[]
+  parentId?: number
+  overflowBookmarkIndices?: readonly number[]
+  currentTier: TopChromeTier
+  currentOrder: TopChromeOrder
+  theme: 'light' | 'dark'
+  language?: AppLanguage
+  canAddCurrentPage?: boolean
+  getFaviconDataUrl?: (url: string) => string | null
+  t: (key: string, params?: Record<string, string | number>) => string
+}
+
+function buildOverflowEntry(
+  item: BookmarkItem,
+  bookmarkIndex: number,
+  language: AppLanguage,
+  hasChildren: boolean,
+  getFaviconDataUrl?: (url: string) => string | null,
+  children?: BookmarkOverflowMenuEntry[],
+): BookmarkOverflowMenuEntry {
+  const keymapLabel = item.keymap ? formatBookmarkKeymapLabel(item.keymap, language) : ''
+  const faviconDataUrl = isExternalBrowsingUrl(item.url)
+    ? (getFaviconDataUrl?.(item.url) ?? undefined)
+    : undefined
+  return {
+    bookmarkIndex,
+    label: item.name || 'NoName',
+    ...(keymapLabel ? { keymapLabel } : {}),
+    disabled: item.url === 'none' && !hasChildren,
+    canOpenInCompanion: isNavigableUrl(item.url),
+    semanticIcon: resolveBookmarkSemanticIconKind(item.url, hasChildren),
+    ...(faviconDataUrl ? { faviconDataUrl } : {}),
+    ...(children && children.length > 0 ? { children } : {}),
+  }
+}
+
+/**
+ * Builds the serializable render payload for the custom frameless bookmark overflow/folder popup.
+ */
+export function buildBookmarkOverflowMenuPayload(
+  options: BookmarkOverflowPayloadOptions,
+): BookmarkOverflowRenderPayload {
+  const language: AppLanguage = options.language ?? 'zh'
+  const indexed = options.list.map((entry, idx) => ({ entry, idx }))
+  const items: BookmarkOverflowMenuEntry[] = []
+
+  const buildTopLevelEntry = (item: BookmarkItem, originalIndex: number): BookmarkOverflowMenuEntry => {
+    const rawChildren =
+      item.parent === 0 && item.index > 0
+        ? indexed
+            .filter(({ entry: child }) => child.parent === item.index)
+            .sort((a, b) => a.entry.index - b.entry.index)
+        : []
+    const children: BookmarkOverflowMenuEntry[] = []
+    if (rawChildren.length > 0) {
+      if (item.url !== 'none') {
+        children.push(
+          buildOverflowEntry(item, originalIndex, language, false, options.getFaviconDataUrl),
+        )
+      }
+      for (const { entry: child, idx: childIdx } of rawChildren) {
+        children.push(
+          buildOverflowEntry(child, childIdx, language, false, options.getFaviconDataUrl),
+        )
+      }
+    }
+    return buildOverflowEntry(
+      item,
+      originalIndex,
+      language,
+      rawChildren.length > 0,
+      options.getFaviconDataUrl,
+      children,
+    )
+  }
+
+  if (
+    options.mode === 'folder' &&
+    typeof options.parentId === 'number' &&
+    Number.isInteger(options.parentId) &&
+    options.parentId > 0
+  ) {
+    const parentEntry = indexed.find(
+      ({ entry }) => entry.parent === 0 && entry.index === options.parentId,
+    )
+    const children = indexed
+      .filter(({ entry }) => entry.parent === options.parentId)
+      .sort((a, b) => a.entry.index - b.entry.index)
+    if (parentEntry && parentEntry.entry.url !== 'none') {
+      items.push(
+        buildOverflowEntry(
+          parentEntry.entry,
+          parentEntry.idx,
+          language,
+          false,
+          options.getFaviconDataUrl,
+        ),
+      )
+    }
+    for (const { entry, idx } of children) {
+      items.push(buildOverflowEntry(entry, idx, language, false, options.getFaviconDataUrl))
+    }
+  } else if (options.mode === 'overflow') {
+    const overflowSet = new Set(sanitizeOverflowBookmarkIndices(options.overflowBookmarkIndices))
+    if (overflowSet.size > 0) {
+      const visibleTopBar = resolveTopBarBookmarks(options.list, options.topBarOrder)
+      for (const entry of visibleTopBar) {
+        if (!overflowSet.has(entry.originalIndex)) continue
+        items.push(buildTopLevelEntry(entry.item, entry.originalIndex))
+      }
+    }
+  } else {
+    const visibleTopBar = resolveTopBarBookmarks(options.list, options.topBarOrder)
+    for (const entry of visibleTopBar) {
+      items.push(buildTopLevelEntry(entry.item, entry.originalIndex))
+    }
+  }
+
+  const currentTier = sanitizeTopChromeTier(options.currentTier)
+  const currentOrder = sanitizeTopChromeOrder(options.currentOrder)
+
+  return {
+    visible: true,
+    theme: options.theme,
+    items,
+    actions: {
+      ...(options.mode !== 'folder' && options.canAddCurrentPage
+        ? { addCurrentPage: options.t('menus.toolbar.addCurrentPageToTopBar') }
+        : {}),
+      manageBookmarks: options.t('menus.toolbar.manageBookmarks'),
+    },
+    layout: {
+      addressVisible: isTopChromeAddressRowVisible(currentTier, currentOrder),
+      bookmarksVisible: isTopChromeBookmarkRowVisible(currentTier, currentOrder),
+      bookmarksFirst: currentOrder === 'bookmarks-first',
+      orderEnabled: currentTier !== 1,
+      labels: {
+        topBarLayout: options.t('menus.toolbar.topChromeTierMenu'),
+        addressRow: options.t('settings.window.topChromeRowAddress'),
+        bookmarksRow: options.t('settings.window.topChromeRowBookmarks'),
+        bookmarksFirst: options.t('menus.toolbar.topChromeOrderBookmarksFirst'),
+      },
+    },
+  }
 }

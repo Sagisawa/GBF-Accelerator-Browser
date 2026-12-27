@@ -3,6 +3,7 @@ import path from 'node:path'
 import { app, BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import type { ProfileRuntime } from './profileRuntime'
+import { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { IpcBridgeDeps, IpcContext, RuntimeCoordinator } from './ipc/context'
@@ -22,6 +23,7 @@ export type { IpcBridgeDeps, RuntimeCoordinator }
 
 export class IpcBridge {
   private readonly tabOverflowMenu: TabOverflowMenuWindow
+  private readonly bookmarkOverflowMenu: BookmarkOverflowMenuWindow
   private readonly raidIdAutoPaster = new RaidIdAutoPaster()
   private readonly sseController: SseStreamController
   private readonly ctx: IpcContext
@@ -29,6 +31,10 @@ export class IpcBridge {
 
   constructor(deps: IpcBridgeDeps) {
     this.tabOverflowMenu = new TabOverflowMenuWindow({
+      preloadDir: path.join(__dirname, '../preload'),
+      rendererDir: path.join(__dirname, '../renderer'),
+    })
+    this.bookmarkOverflowMenu = new BookmarkOverflowMenuWindow({
       preloadDir: path.join(__dirname, '../preload'),
       rendererDir: path.join(__dirname, '../renderer'),
     })
@@ -60,6 +66,7 @@ export class IpcBridge {
       validateCacheDirReadWrite: deps.validateCacheDirReadWrite,
       probeCacheDirAccess: deps.probeCacheDirAccess,
       tabOverflowMenu: this.tabOverflowMenu,
+      bookmarkOverflowMenu: this.bookmarkOverflowMenu,
       raidIdAutoPaster: this.raidIdAutoPaster,
       resolveRuntime: (sender) => deps.coordinator.resolveRuntimeBySender(sender),
       resolveShellRuntime: (sender) => this.resolveShellRuntime(sender),
@@ -190,8 +197,17 @@ export class IpcBridge {
     this.tabOverflowMenu.closeIfParent(parent)
   }
 
+  getBookmarkOverflowMenu(): BookmarkOverflowMenuWindow {
+    return this.bookmarkOverflowMenu
+  }
+
+  closeBookmarkOverflowMenu(): void {
+    this.bookmarkOverflowMenu.close({ focusParent: false })
+  }
+
   dispose(): void {
     this.sseController.dispose()
     this.tabOverflowMenu.dispose()
+    this.bookmarkOverflowMenu.dispose()
   }
 }

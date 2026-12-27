@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:;"
+    />
+    <title>Bookmark Overflow Menu</title>
+    <style>
+      :root {
+        --menu-bg: #ffffff;
+        --menu-border: rgba(15, 23, 42, 0.12);
+        --menu-highlight: #ffffff;
+        --menu-text: #0f172a;
+        --menu-muted: #64748b;
+        --menu-disabled: rgba(100, 116, 139, 0.52);
+        --menu-hover: rgba(15, 23, 42, 0.065);
+        --menu-sep: rgba(15, 23, 42, 0.085);
+        --menu-sub-bg: #f4f6fa;
+        --menu-kbd-bg: rgba(15, 23, 42, 0.06);
+        --menu-accent: #2563eb;
+        --menu-shadow: 0 12px 32px -10px rgba(15, 23, 42, 0.22), 0 2px 6px rgba(15, 23, 42, 0.07);
+      }
+
+      html.dark {
+        --menu-bg: #161e2e;
+        --menu-border: rgba(148, 163, 184, 0.2);
+        --menu-highlight: rgba(255, 255, 255, 0.06);
+        --menu-text: #f1f5f9;
+        --menu-muted: #94a3b8;
+        --menu-disabled: rgba(148, 163, 184, 0.42);
+        --menu-hover: rgba(255, 255, 255, 0.09);
+        --menu-sep: rgba(148, 163, 184, 0.16);
+        --menu-sub-bg: #1e293b;
+        --menu-kbd-bg: rgba(255, 255, 255, 0.09);
+        --menu-accent: #60a5fa;
+        --menu-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.7), 0 2px 8px rgba(0, 0, 0, 0.44);
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        background: transparent;
+        user-select: none;
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI",
+          "PingFang SC", "HarmonyOS Sans", "HarmonyOS Sans SC", "Noto Sans SC",
+          "Source Han Sans SC", "Microsoft YaHei UI", sans-serif;
+      }
+
+      #bookmark-overflow-stage {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      #bookmark-overflow-menu {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        box-sizing: border-box;
+        width: 228px;
+        max-height: calc(100vh - 20px);
+        padding: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        overflow-y: auto;
+        overflow-x: hidden;
+        background: var(--menu-bg);
+        border: 1px solid var(--menu-border);
+        border-radius: 12px;
+        box-shadow: inset 0 1px 0 var(--menu-highlight), var(--menu-shadow);
+      }
+
+      html.flyout-left #bookmark-overflow-menu {
+        left: auto;
+        right: 10px;
+      }
+
+      #bookmark-overflow-flyout {
+        position: absolute;
+        top: 10px;
+        left: 242px;
+        box-sizing: border-box;
+        width: 216px;
+        padding: 5px;
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        background: var(--menu-bg);
+        border: 1px solid var(--menu-border);
+        border-radius: 12px;
+        box-shadow: inset 0 1px 0 var(--menu-highlight), var(--menu-shadow);
+      }
+
+      html.flyout-left #bookmark-overflow-flyout {
+        left: auto;
+        right: 242px;
+      }
+
+      #bookmark-overflow-flyout::before {
+        content: "";
+        position: absolute;
+        top: -8px;
+        bottom: -8px;
+        left: -10px;
+        width: 12px;
+      }
+
+      html.flyout-left #bookmark-overflow-flyout::before {
+        left: auto;
+        right: -10px;
+      }
+
+      #bookmark-overflow-flyout[hidden] {
+        display: none;
+      }
+
+      #bookmark-overflow-menu::-webkit-scrollbar {
+        width: 5px;
+      }
+
+      #bookmark-overflow-menu::-webkit-scrollbar-thumb {
+        background: var(--menu-sep);
+        border-radius: 999px;
+      }
+
+      #bookmark-overflow-menu[hidden] {
+        display: none;
+      }
+
+      .bm-menu-item {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        min-height: 29px;
+        height: 29px;
+        padding: 0 8px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--menu-text);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        text-align: left;
+        cursor: pointer;
+        flex: 0 0 auto;
+        transition: background-color 100ms ease;
+      }
+
+      .bm-menu-item:hover:not(:disabled),
+      .bm-menu-item:focus-visible:not(:disabled) {
+        background: var(--menu-hover);
+        outline: none;
+      }
+
+      .bm-menu-item:active:not(:disabled) {
+        opacity: 0.78;
+      }
+
+      .bm-menu-item:disabled {
+        color: var(--menu-disabled);
+        cursor: default;
+      }
+
+      .bm-menu-item.is-active {
+        background: var(--menu-hover);
+      }
+
+      .bm-menu-item.is-child {
+        padding-left: 24px;
+        height: 27px;
+        min-height: 27px;
+      }
+
+      .bm-menu-item.is-flyout {
+        padding-left: 8px;
+        height: 29px;
+        min-height: 29px;
+      }
+
+      .bm-menu-icon {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--menu-muted);
+      }
+
+      .bm-menu-item:disabled .bm-menu-icon {
+        opacity: 0.5;
+      }
+
+      .bm-menu-icon svg {
+        width: 14px;
+        height: 14px;
+        display: block;
+      }
+
+      .bm-menu-icon img {
+        width: 14px;
+        height: 14px;
+        border-radius: 3px;
+        object-fit: contain;
+        display: block;
+      }
+
+      .bm-menu-label {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        line-height: 1.25;
+      }
+
+      .bm-menu-kbd {
+        flex: 0 0 auto;
+        font-size: 10px;
+        font-weight: 500;
+        color: var(--menu-muted);
+        background: var(--menu-kbd-bg);
+        border-radius: 4px;
+        padding: 1px 4px;
+        line-height: 1.3;
+      }
+
+      .bm-menu-chevron {
+        width: 12px;
+        height: 12px;
+        flex: 0 0 auto;
+        color: var(--menu-muted);
+        transition: transform 120ms ease;
+      }
+
+      .bm-menu-chevron.is-open {
+        transform: rotate(90deg);
+      }
+
+      .bm-menu-check {
+        width: 14px;
+        height: 14px;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        color: var(--menu-accent);
+      }
+
+      .bm-menu-sep {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--menu-sep);
+        flex: 0 0 auto;
+      }
+
+      .bm-menu-sublist {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        margin: 1px 0 2px;
+        padding: 2px 0;
+        border-radius: 7px;
+        background: var(--menu-sub-bg);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bookmark-overflow-stage">
+      <div id="bookmark-overflow-menu" role="menu" hidden></div>
+      <div id="bookmark-overflow-flyout" role="menu" hidden></div>
+    </div>
+    <script type="module" src="./bookmarkOverflowMenu.ts"></script>
+  </body>
+</html>

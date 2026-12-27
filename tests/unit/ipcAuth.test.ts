@@ -1391,6 +1391,16 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       null,
     )
 
+    // Prewarm channel must ignore non-shell senders and accept shell sender.
+    const prewarmListener = ipcOnListeners.get(IPC_CHANNELS.TOOLBAR_PREWARM_BOOKMARK_OVERFLOW)!
+    const prewarmSpy = vi.spyOn(bridge.getBookmarkOverflowMenu(), 'prewarm').mockImplementation(() => {})
+    for (const badEvent of [gameEvent, bookmarkOverlayEvent, unknownEvent]) {
+      prewarmListener(badEvent)
+    }
+    expect(prewarmSpy).not.toHaveBeenCalled()
+    prewarmListener(shellEvent)
+    expect(prewarmSpy).toHaveBeenCalledTimes(1)
+
     // Overlay-only channel must ignore shell senders and accept owning bookmarkOverlayWc.
     bookmarkManager.activateBookmarkByIndex.mockClear()
     overlayActivateListener(shellEvent, 1)

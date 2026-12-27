@@ -140,6 +140,7 @@ export interface CompanionTitlebarActionHooks {
     parentId?: number
     overflowBookmarkIndices?: number[]
   }): void
+  prewarmBookmarkOverflow?(): void
   openBookmarkManager?(): void
   reorderTopBarBookmark?(fromIndex: number, toPosition: number): void
   floatingBallNavigate?(ballId: string): void
@@ -251,6 +252,9 @@ export function dispatchCompanionTitlebarAction(
       })
       return
     }
+    case 'prewarmBookmarkOverflow':
+      hooks.prewarmBookmarkOverflow?.()
+      return
     case 'openBookmarkManager':
       hooks.openBookmarkManager?.()
       return

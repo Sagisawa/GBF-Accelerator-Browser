@@ -586,6 +586,11 @@ export interface IpcSendContract {
   [IPC_CHANNELS.TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE]: [available?: unknown]
   [IPC_CHANNELS.TAB_OVERFLOW_SELECT]: [id?: unknown]
   [IPC_CHANNELS.TAB_OVERFLOW_CLOSE]: []
+  [IPC_CHANNELS.TOOLBAR_PREWARM_BOOKMARK_OVERFLOW]: []
+  [IPC_CHANNELS.BOOKMARK_OVERFLOW_ACTION]: [action?: unknown]
+  [IPC_CHANNELS.BOOKMARK_OVERFLOW_RESIZE]: [height?: unknown]
+  [IPC_CHANNELS.BOOKMARK_OVERFLOW_READY]: [seq?: unknown]
+  [IPC_CHANNELS.BOOKMARK_OVERFLOW_CLOSE]: []
   [IPC_CHANNELS.LAYOUT_TOP_CHROME_DRAG_PREVIEW]: [
     payload?: { extraHeight?: number | null; animateBack?: boolean },
   ]
@@ -638,6 +643,7 @@ export interface IpcPushContract {
   [IPC_CHANNELS.ENGINE_CACHE_MIGRATION_PROGRESS]: [progress: CacheDirMigrationProgress]
   [IPC_CHANNELS.NAV_FOCUS_ADDRESS_BAR]: []
   [IPC_CHANNELS.TAB_OVERFLOW_RENDER]: [payload: unknown]
+  [IPC_CHANNELS.BOOKMARK_OVERFLOW_RENDER]: [payload: unknown]
   [IPC_CHANNELS.GAME_STATE_CHANGED]: [state: LayoutState]
   [IPC_CHANNELS.LAYOUT_TOP_CHROME_MOTION]: [payload: TopChromeMotionPayload]
   [IPC_CHANNELS.WINDOW_MAX_BUTTON_STATE]: [state: { hovered: boolean; active: boolean }]

@@ -16,6 +16,7 @@ import type {
   WindowDockSide,
 } from '@shared/types'
 import type { BookmarkManager } from '../bookmarkManager'
+import type { BookmarkOverflowMenuWindow } from '../bookmarkOverflowMenuWindow'
 import type { BeforeMouseGestureTracker } from '../beforeMouseGestureTracker'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { FloatingBallManager } from '../floatingBallManager'
@@ -56,6 +57,7 @@ export interface CompanionWindowManagerOptions {
   rendererDir: string
   dockManager: WindowDockManager
   bookmarkManager?: BookmarkManager
+  bookmarkOverflowMenu?: BookmarkOverflowMenuWindow
   floatingBallManager?: FloatingBallManager
   gestureManager?: GestureManager
   getLanguage?: () => AppLanguage

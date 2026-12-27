@@ -56,6 +56,7 @@ const emit = defineEmits<{
   'popup-overflow': [payload: { anchorX?: number; bookmarkIndices: number[] }]
   'popup-bar': [payload: { anchorX?: number }]
   'popup-all': [payload: { anchorX?: number }]
+  'prewarm-overflow': []
   'open-manager': []
 }>()
 
@@ -123,6 +124,8 @@ interface PendingDragState {
 let pendingDrag: PendingDragState | null = null
 let suppressNextClick = false
 let suppressClickResetTimer: number | null = null
+let openedFolderOnMouseDown = false
+let openedMoreOnMouseDown = false
 const draggingFromPos = ref<number | null>(null)
 const dropInsertSlot = ref<number | null>(null)
 const dragOffsetX = ref(0)
@@ -584,17 +587,42 @@ function onBookmarkMiddleClick(entry: TopBarBookmarkEntry): void {
   emit('open-in-companion', entry.originalIndex)
 }
 
-function onBookmarkFolderClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
-  if (suppressNextClick) {
-    suppressNextClick = false
-    return
-  }
+function openBookmarkFolderMenu(entry: TopBarBookmarkEntry, event: MouseEvent): void {
   const itemEl = (event.currentTarget as HTMLElement | null)?.parentElement
   const anchorX = itemEl ? Math.round(itemEl.getBoundingClientRect().left) : getAnchorX(event)
   emit('popup-folder', {
     anchorX,
     parentId: entry.item.index,
   })
+}
+
+function onBookmarkFolderMouseDown(entry: TopBarBookmarkEntry, event: MouseEvent): void {
+  if (event.button !== 0 || suppressNextClick) return
+  openedFolderOnMouseDown = true
+  if (typeof window !== 'undefined') {
+    window.addEventListener(
+      'mouseup',
+      () => {
+        window.setTimeout(() => {
+          openedFolderOnMouseDown = false
+        }, 0)
+      },
+      { once: true },
+    )
+  }
+  openBookmarkFolderMenu(entry, event)
+}
+
+function onBookmarkFolderClick(entry: TopBarBookmarkEntry, event: MouseEvent): void {
+  if (openedFolderOnMouseDown) {
+    openedFolderOnMouseDown = false
+    if (event.detail > 0) return
+  }
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
+  openBookmarkFolderMenu(entry, event)
 }
 
 function onBookmarkContextMenu(entry: TopBarBookmarkEntry, event: MouseEvent): void {
@@ -613,7 +641,7 @@ function onStripContextMenu(event: MouseEvent): void {
   }
 }
 
-function onMoreButtonClick(event: MouseEvent): void {
+function openMoreButtonMenu(event: MouseEvent): void {
   const anchorX = getAnchorX(event)
   if (isCollapseMode.value) {
     if (overflowEntries.value.length === 0) return
@@ -624,6 +652,31 @@ function onMoreButtonClick(event: MouseEvent): void {
     return
   }
   emit('popup-all', { anchorX })
+}
+
+function onMoreButtonMouseDown(event: MouseEvent): void {
+  if (event.button !== 0) return
+  openedMoreOnMouseDown = true
+  if (typeof window !== 'undefined') {
+    window.addEventListener(
+      'mouseup',
+      () => {
+        window.setTimeout(() => {
+          openedMoreOnMouseDown = false
+        }, 0)
+      },
+      { once: true },
+    )
+  }
+  openMoreButtonMenu(event)
+}
+
+function onMoreButtonClick(event: MouseEvent): void {
+  if (openedMoreOnMouseDown) {
+    openedMoreOnMouseDown = false
+    if (event.detail > 0) return
+  }
+  openMoreButtonMenu(event)
 }
 
 function onMoreButtonContextMenu(event: MouseEvent): void {
@@ -737,6 +790,7 @@ onBeforeUnmount(() => {
               :class="draggingFromPos !== null ? '!cursor-grabbing' : ''"
               :title="formatTooltip(entry)"
               @click="onBookmarkClick(entry, $event)"
+              @mouseenter="entry.hasChildren && entry.item.url === 'none' && emit('prewarm-overflow')"
               @mousedown.middle.prevent
               @auxclick.middle.prevent="onBookmarkMiddleClick(entry)"
               @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
@@ -757,7 +811,9 @@ onBeforeUnmount(() => {
               class="h-6 w-4 -ml-1 mr-0.5 shrink-0 rounded-r-md flex items-center justify-center text-label-tertiary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] transition-colors cursor-pointer"
               :title="entry.item.name || 'NoName'"
               :aria-label="entry.item.name || 'NoName'"
+              @mousedown.left.stop="onBookmarkFolderMouseDown(entry, $event)"
               @click.stop="onBookmarkFolderClick(entry, $event)"
+              @mouseenter="emit('prewarm-overflow')"
               @contextmenu.prevent="onBookmarkContextMenu(entry, $event)"
             >
               <ChevronDown class="w-3 h-3 shrink-0" :stroke-width="1.8" />
@@ -791,7 +847,9 @@ onBeforeUnmount(() => {
         class="w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.10] active:bg-black/[0.11] dark:active:bg-white/[0.15] transition-colors cursor-pointer"
         :title="activeMoreTip"
         :aria-label="activeMoreTip"
+        @mousedown.left="onMoreButtonMouseDown"
         @click="onMoreButtonClick"
+        @mouseenter="emit('prewarm-overflow')"
         @contextmenu.prevent="onMoreButtonContextMenu"
       >
         <ChevronsRight class="w-3.5 h-3.5" :stroke-width="1.75" />

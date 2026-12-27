@@ -1152,6 +1152,7 @@ export type CompanionTitlebarAction =
   | 'activateBookmark'
   | 'openBookmarkInCompanion'
   | 'popupBookmarkMenu'
+  | 'prewarmBookmarkOverflow'
   | 'openBookmarkManager'
   | 'reorderTopBarBookmark'
   | 'floatingBallNavigate'

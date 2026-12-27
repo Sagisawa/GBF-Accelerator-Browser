@@ -16,6 +16,7 @@ import {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
+import type { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
 import { BookmarkOverlay } from './bookmarkOverlay'
 import { CompanionWindowManager } from './companionWindow'
 import type { LocalCaBundle } from './certVerifier'
@@ -79,6 +80,7 @@ export interface ProfileRuntimeOptions {
   engineManager: EngineManager
   appSettingsManager: AppSettingsManager
   bookmarkManager: BookmarkManager
+  bookmarkOverflowMenu?: BookmarkOverflowMenuWindow
   gestureManager: GestureManager
   extensionNotificationOverlay?: ExtensionNotificationOverlay
   /**
@@ -339,6 +341,7 @@ export class ProfileRuntime {
       rendererDir: options.rendererDir,
       dockManager: this.windowDockManager,
       bookmarkManager: this.bookmarkManager,
+      bookmarkOverflowMenu: options.bookmarkOverflowMenu,
       floatingBallManager: this.floatingBallManager,
       gestureManager: this.gestureManager,
       getLanguage: () => this.appSettingsManager.getSettings().language,

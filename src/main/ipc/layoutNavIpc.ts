@@ -23,8 +23,10 @@ import {
   getGameEntryUrl,
   isMobileGameEntry,
   resolveCompanionStartPageUrl,
+  resolveTopChromeToggleTransition,
   sanitizeCompanionStartPage,
   sanitizeTopChromeOrder,
+  sanitizeTopChromeTier,
   WINDOW_OPACITY_PRESETS,
   type ActiveRightTab,
   type CompanionStartPageMode,
@@ -33,6 +35,7 @@ import { getSemanticBookmarkMenuIcon } from '../bookmarkMenuIcons'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
 import { createToolbarMenuIconHelpers } from '../toolbarMenuIcons'
 import {
+  buildBookmarkOverflowMenuPayload,
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
 } from '../topBookmarkMenu'
@@ -836,6 +839,29 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     }
   })
 
+  onTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_PREWARM_BOOKMARK_OVERFLOW, (event) => {
+    if (!ctx.resolveShellRuntime(event.sender)) return
+    ctx.bookmarkOverflowMenu?.prewarm()
+  })
+
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERFLOW_ACTION, (event, action) => {
+    ctx.bookmarkOverflowMenu?.handleAction(event.sender, action)
+  })
+
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERFLOW_RESIZE, (event, height) => {
+    ctx.bookmarkOverflowMenu?.handleResize(event.sender, height)
+  })
+
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERFLOW_READY, (event, seq) => {
+    ctx.bookmarkOverflowMenu?.handleReady(event.sender, seq)
+  })
+
+  onTypedIpc(ctx, IPC_CHANNELS.BOOKMARK_OVERFLOW_CLOSE, (event) => {
+    if (ctx.bookmarkOverflowMenu?.owns(event.sender)) {
+      ctx.bookmarkOverflowMenu.close()
+    }
+  })
+
   handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, (event, anchorX) => {
     const runtime = requireShellRuntime(event.sender)
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
@@ -1032,7 +1058,6 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           !list.some((item) => item.url === normalizedCurrent && isBookmarkShownInTopBar(item)),
       )
       const settings = ctx.appSettingsManager?.getSettings?.()
-      const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(settings?.theme)
       const externalSites =
         typeof ctx.bookmarkManager?.getExternalQuickSites === 'function'
           ? ctx.bookmarkManager.getExternalQuickSites()
@@ -1040,67 +1065,158 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       if (externalSites.length > 0) {
         void ctx.quickSiteFaviconService?.ensureMissingForSites(externalSites)
       }
-      const template = buildTopBookmarkPopupMenuTemplate({
-        mode,
-        list,
-        topBarOrder: bmState?.config?.topBarOrder,
-        bookmarkIndex: payload?.bookmarkIndex,
-        parentId: payload?.parentId,
-        overflowBookmarkIndices,
-        currentTier: settings?.topChromeTier ?? 0,
-        currentOrder: sanitizeTopChromeOrder(settings?.topChromeOrder),
-        language: settings?.language ?? 'zh',
-        canAddCurrentPage,
-        getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
-        getSemanticIcon: (url, hasChildren) =>
-          getSemanticBookmarkMenuIcon(url, hasChildren, settings?.theme ?? 'light'),
-        getActionIcon: topBookmarkActionIcon,
-        t: (key, params) => ctx.t(key, params),
-        onActivateBookmark: (index) => {
-          ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)
-        },
-        onOpenInCompanion: (index) => {
-          ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId)
-        },
-        onEditBookmark: (index) => {
-          if (typeof runtime.windowManager.openBookmarkManager === 'function') {
-            runtime.windowManager.openBookmarkManager(index)
-          } else {
-            runtime.windowManager.setActiveTab('bookmarks')
-          }
-        },
-        onMoveTopBarBookmark: (index, direction) => {
-          ctx.bookmarkManager.moveTopBarBookmark?.(index, direction)
-        },
-        onSetTopBarVisible: (index, visible) => {
-          ctx.bookmarkManager.setBookmarkTopBarVisible?.(index, visible)
-        },
-        onAddCurrentPageToTopBar: () => {
-          ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
-        },
-        onOpenBookmarkManager: () => {
-          if (typeof runtime.windowManager.openBookmarkManager === 'function') {
-            runtime.windowManager.openBookmarkManager('top-bar')
-          } else if (typeof runtime.windowManager.openQuickSitesSettings === 'function') {
-            runtime.windowManager.openQuickSitesSettings()
-          } else {
-            runtime.windowManager.setActiveTab('bookmarks')
-          }
-        },
-        onSelectTier: (tier) => {
-          ctx.appSettingsManager?.setTopChromeTier?.(tier)
-        },
-        onSelectOrder: (order) => {
-          ctx.appSettingsManager?.setTopChromeOrder?.(order)
-        },
-      })
 
       const anchorY =
         anchorX !== undefined
           ? (runtime.windowManager.getTopBookmarkBarBottomY?.() ??
             runtime.windowManager.getEffectiveTopBarHeight())
           : undefined
-      runtime.windowManager.popupToolbarMenu(template, anchorX, anchorY, targetWin)
+
+      const openBookmarkManager = (target?: number | 'top-bar'): void => {
+        if (typeof runtime.windowManager.openBookmarkManager === 'function') {
+          runtime.windowManager.openBookmarkManager(target)
+        } else if (
+          target === 'top-bar' &&
+          typeof runtime.windowManager.openQuickSitesSettings === 'function'
+        ) {
+          runtime.windowManager.openQuickSitesSettings()
+        } else {
+          runtime.windowManager.setActiveTab('bookmarks')
+        }
+      }
+
+      const buildNativeTemplate = (
+        templateMode: typeof mode,
+        overrideBookmarkIndex?: number,
+      ): MenuItemConstructorOptions[] => {
+        const latestState = ctx.bookmarkManager.getState()
+        const latestSettings = ctx.appSettingsManager?.getSettings?.()
+        const { topBookmarkActionIcon } = createToolbarMenuIconHelpers(latestSettings?.theme)
+        return buildTopBookmarkPopupMenuTemplate({
+          mode: templateMode,
+          list: latestState?.list ?? [],
+          topBarOrder: latestState?.config?.topBarOrder,
+          bookmarkIndex: overrideBookmarkIndex ?? payload?.bookmarkIndex,
+          parentId: payload?.parentId,
+          overflowBookmarkIndices,
+          currentTier: latestSettings?.topChromeTier ?? 0,
+          currentOrder: sanitizeTopChromeOrder(latestSettings?.topChromeOrder),
+          language: latestSettings?.language ?? 'zh',
+          canAddCurrentPage,
+          getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
+          getSemanticIcon: (url, hasChildren) =>
+            getSemanticBookmarkMenuIcon(url, hasChildren, latestSettings?.theme ?? 'light'),
+          getActionIcon: topBookmarkActionIcon,
+          t: (key, params) => ctx.t(key, params),
+          onActivateBookmark: (index) => {
+            ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)
+          },
+          onOpenInCompanion: (index) => {
+            ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId)
+          },
+          onEditBookmark: (index) => openBookmarkManager(index),
+          onMoveTopBarBookmark: (index, direction) => {
+            ctx.bookmarkManager.moveTopBarBookmark?.(index, direction)
+          },
+          onSetTopBarVisible: (index, visible) => {
+            ctx.bookmarkManager.setBookmarkTopBarVisible?.(index, visible)
+          },
+          onAddCurrentPageToTopBar: () => {
+            ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
+          },
+          onOpenBookmarkManager: () => openBookmarkManager('top-bar'),
+          onSelectTier: (tier) => {
+            ctx.appSettingsManager?.setTopChromeTier?.(tier)
+          },
+          onSelectOrder: (order) => {
+            ctx.appSettingsManager?.setTopChromeOrder?.(order)
+          },
+        })
+      }
+
+      const useCustomOverflowPopup =
+        Boolean(ctx.bookmarkOverflowMenu) &&
+        (mode === 'overflow' || mode === 'all' || mode === 'folder') &&
+        targetWin !== null &&
+        !targetWin.isDestroyed()
+
+      if (useCustomOverflowPopup && ctx.bookmarkOverflowMenu) {
+        const currentTier = sanitizeTopChromeTier(settings?.topChromeTier ?? 0)
+        const currentOrder = sanitizeTopChromeOrder(settings?.topChromeOrder)
+        const overflowPayload = buildBookmarkOverflowMenuPayload({
+          mode,
+          list,
+          topBarOrder: bmState?.config?.topBarOrder,
+          parentId: payload?.parentId,
+          overflowBookmarkIndices,
+          currentTier,
+          currentOrder,
+          theme: settings?.theme === 'dark' ? 'dark' : 'light',
+          language: settings?.language ?? 'zh',
+          canAddCurrentPage,
+          getFaviconDataUrl: (url) =>
+            ctx.quickSiteFaviconService?.getCachedFaviconDataUrl?.(url) ?? null,
+          t: (key, params) => ctx.t(key, params),
+        })
+        ctx.bookmarkOverflowMenu.open({
+          parent: targetWin,
+          payload: overflowPayload,
+          anchorX,
+          anchorY:
+            anchorY ??
+            runtime.windowManager.getTopBookmarkBarBottomY?.() ??
+            runtime.windowManager.getEffectiveTopBarHeight(),
+          alignRight: mode === 'overflow' || mode === 'all',
+          callbacks: {
+            onActivateBookmark: (index) => {
+              ctx.bookmarkManager.activateBookmarkByIndex?.(index, runtime.profileId)
+            },
+            onOpenInCompanion: (index) => {
+              ctx.bookmarkManager.openBookmarkInCompanion?.(index, runtime.profileId)
+            },
+            onContextMenu: (bookmarkIndex) => {
+              ctx.bookmarkOverflowMenu.popupContextMenu(
+                buildNativeTemplate('context', bookmarkIndex),
+              )
+            },
+            onAddCurrentPageToTopBar: () => {
+              ctx.bookmarkManager.addCurrentPageToTopBar?.(runtime.profileId)
+            },
+            onOpenBookmarkManager: () => openBookmarkManager('top-bar'),
+            onToggleLayoutRow: (row) => {
+              const latest = ctx.appSettingsManager?.getSettings?.()
+              const tierNow = sanitizeTopChromeTier(latest?.topChromeTier ?? 0)
+              const orderNow = sanitizeTopChromeOrder(latest?.topChromeOrder)
+              const { nextTier, nextOrder } = resolveTopChromeToggleTransition(
+                tierNow,
+                orderNow,
+                row,
+              )
+              if (nextOrder !== orderNow) {
+                ctx.appSettingsManager?.setTopChromeOrder?.(nextOrder)
+              }
+              if (nextTier !== tierNow) {
+                ctx.appSettingsManager?.setTopChromeTier?.(nextTier)
+              }
+            },
+            onToggleLayoutOrder: () => {
+              const latest = ctx.appSettingsManager?.getSettings?.()
+              const orderNow = sanitizeTopChromeOrder(latest?.topChromeOrder)
+              ctx.appSettingsManager?.setTopChromeOrder?.(
+                orderNow === 'bookmarks-first' ? 'address-first' : 'bookmarks-first',
+              )
+            },
+          },
+        })
+        return
+      }
+
+      runtime.windowManager.popupToolbarMenu(
+        buildNativeTemplate(mode),
+        anchorX,
+        anchorY,
+        targetWin,
+      )
     },
   )
 

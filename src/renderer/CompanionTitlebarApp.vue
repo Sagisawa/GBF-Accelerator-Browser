@@ -1009,6 +1009,7 @@ onBeforeUnmount(() => {
                 ...$event,
               })
             "
+            @prewarm-overflow="sendAction('prewarmBookmarkOverflow')"
             @open-manager="sendAction('openBookmarkManager')"
           />
         </div>
@@ -1143,6 +1144,7 @@ onBeforeUnmount(() => {
                 ...$event,
               })
             "
+            @prewarm-overflow="sendAction('prewarmBookmarkOverflow')"
             @open-manager="sendAction('openBookmarkManager')"
           />
         </div>
