@@ -104,6 +104,96 @@ export interface CacheDirAccessStatus {
   error?: string
 }
 
+export const CACHE_MIGRATION_WHITELIST = [
+  'assets',
+  'assets_en',
+  'assets_jp',
+  'hosts',
+  '.gbf_cache',
+  '.gbf_meta_index.v1',
+] as const
+
+export type CacheDirMigrationReasonCode =
+  | 'ENGINE_NOT_SPAWNED'
+  | 'SAME_DIRECTORY'
+  | 'SOURCE_NOT_FOUND'
+  | 'TARGET_INSIDE_SOURCE'
+  | 'SOURCE_INSIDE_TARGET'
+  | 'TARGET_RISKY'
+  | 'TARGET_NOT_WRITABLE'
+  | 'TARGET_NOT_READABLE'
+  | 'TARGET_NOT_A_DIRECTORY'
+  | 'NOTHING_TO_MIGRATE'
+  | 'MIGRATION_IN_PROGRESS'
+  | 'INSUFFICIENT_DISK_SPACE'
+
+export interface CacheDirMigrationPreview {
+  ok: boolean
+  canMigrate: boolean
+  reasonCode?: CacheDirMigrationReasonCode
+  validationCode?: string
+  installDir?: string
+  recommendedDir?: string
+  sourceDir: string
+  targetDir: string
+  entries: string[]
+  totalFiles: number
+  totalBytes: number
+  sameVolume: boolean
+  targetHasExistingCache: boolean
+  targetFreeBytes?: number | null
+  error?: string
+}
+
+export type CacheDirMigrationMode = 'migrate' | 'switch_only' | 'overwrite'
+
+export type CacheDirMigrationPhase =
+  | 'idle'
+  | 'stopping-engine'
+  | 'moving'
+  | 'copying'
+  | 'restarting-engine'
+  | 'cleaning-source'
+  | 'done'
+  | 'cancelled'
+  | 'error'
+
+export interface CacheDirMigrationProgress {
+  active: boolean
+  phase: CacheDirMigrationPhase
+  sourceDir: string
+  targetDir: string
+  sameVolume: boolean
+  copiedFiles: number
+  totalFiles: number
+  copiedBytes: number
+  totalBytes: number
+  currentItem?: string
+  error?: string | null
+}
+
+export interface CacheDirMigrationInput {
+  targetDir: string
+  mode: CacheDirMigrationMode
+}
+
+export interface CacheDirMigrationResult {
+  ok: boolean
+  mode: CacheDirMigrationMode
+  newDir?: string
+  movedItems?: string[]
+  cleanupWarning?: string | null
+  cancelled?: boolean
+  conflict?: boolean
+  code?: string
+  validationCode?: string
+  installDir?: string
+  recommendedDir?: string
+  requiredBytes?: number
+  availableBytes?: number | null
+  error?: string
+}
+
 export type ActiveRightTab =
   | 'tarou'
   | 'accelerator'

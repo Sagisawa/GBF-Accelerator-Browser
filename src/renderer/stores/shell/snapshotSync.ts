@@ -122,6 +122,8 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
     pendingSseLogs = []
     bookmarkStateLoaded = false
     state.bookmarkStateLoading.value = false
+    state.pendingCacheMigration.value = null
+    state.cacheMigrationProgress.value = null
   }
 
   async function refreshAllSnapshots(): Promise<void> {
@@ -266,6 +268,9 @@ export function createShellSnapshotSync(ctx: ShellSnapshotSyncContext) {
         }
         flushPendingSseLogs()
       }),
+      api.onCacheMigrationProgress?.((progress) => {
+        state.cacheMigrationProgress.value = progress.active ? progress : null
+      }) ?? (() => {}),
       api.onGameStateChanged((nextLayout) => {
         pushTracker.markPush('layout')
         patchReactiveRecord(state.layout.value, nextLayout)

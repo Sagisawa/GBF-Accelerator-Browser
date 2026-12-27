@@ -40,6 +40,7 @@ import {
 import { installMacApplicationMenu } from './appMenu'
 import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
 import { BookmarkManager } from './bookmarkManager'
+import { CacheDirMigrationService } from './cacheDirMigration'
 import { assessCacheDirRisk } from './cacheDirSafety'
 import { CaPinningRecoveryController } from './caPinningRecovery'
 import { DataManagementService } from './dataManagementService'
@@ -103,6 +104,7 @@ if (!gotLock) {
 let engineManager: EngineManager | null = null
 let managedProxyManager: ManagedProxyManager | null = null
 let caPinningRecovery: CaPinningRecoveryController | null = null
+let cacheDirMigrationService: CacheDirMigrationService | null = null
 /**
  * Resolves when the engine is settled and startup proxies are applied.
  * Profile runtimes await this before configuring the session and navigating.
@@ -1234,6 +1236,35 @@ async function bootstrap(): Promise<void> {
     diagnosticsSink: diagnostics.getSink(),
   })
 
+  cacheDirMigrationService = new CacheDirMigrationService({
+    userDataDir,
+    platform: process.platform,
+    engineManager,
+    assessCacheDirRisk: (dirPath) =>
+      assessCacheDirRisk({
+        cacheDir: dirPath,
+        isPackaged: app.isPackaged,
+        platform: process.platform,
+        execPath: process.execPath,
+        userDataDir,
+      }),
+    onEngineRestarted: async () => {
+      ipcBridge?.wakeSseBridge()
+      await managedProxyManager?.syncIfNeeded({ force: true }).catch(() => {})
+      const repinRes = await caPinningRecovery?.reconnectAndRepin({
+        reason: 'cache-migration',
+        reconnectIfUnavailable: false,
+      })
+      if (repinRes && !repinRes.ok) {
+        caPinningRecovery?.scheduleAutoRepin('cache-migration-retry')
+      }
+    },
+    onProgress: (progress) => {
+      broadcastToAllShells(IPC_CHANNELS.ENGINE_CACHE_MIGRATION_PROGRESS, progress)
+    },
+    diagnosticsSink: diagnostics.getSink(),
+  })
+
   const dataManagementService = new DataManagementService({
     userDataDir,
     appSettingsManager,
@@ -1282,6 +1313,9 @@ async function bootstrap(): Promise<void> {
           updaterManager.skipVersion()
           return { ok: true }
         case 'install':
+          if (cacheDirMigrationService?.isRunning()) {
+            return { ok: false, error: 'A cache migration is currently in progress' }
+          }
           return updaterManager.installUpdate()
         case 'open-downloaded':
           return updaterManager.openDownloadedFile()
@@ -1367,6 +1401,7 @@ async function bootstrap(): Promise<void> {
     gestureManager,
     quickSiteFaviconService,
     dataManagementService,
+    cacheDirMigrationService,
     extensionNotificationOverlay,
     updateDialogWindow,
     updaterManager,
@@ -1478,6 +1513,9 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
 
     caPinningRecovery?.dispose()
     caPinningRecovery = null
+
+    await cacheDirMigrationService?.dispose()
+    cacheDirMigrationService = null
 
     const activeRuntimes = Array.from(runtimes.values())
     runtimes.clear()

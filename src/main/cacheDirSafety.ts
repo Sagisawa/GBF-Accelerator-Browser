@@ -108,6 +108,43 @@ function isSameOrChildWin32Path(targetNorm: string, baseNorm: string): boolean {
   return targetNorm.startsWith(prefix)
 }
 
+/**
+ * Normalizes a filesystem path for cross-platform equality and containment checks.
+ * Preserves Windows drive roots (`d:\`) and POSIX root (`/`), trims trailing separators
+ * elsewhere, strips Windows `\\?\` prefixes, and lowercases on `win32`.
+ */
+export function normalizePathForCompare(
+  raw: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'win32') {
+    return normalizeWin32ForCompare(raw)
+  }
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const normalized = path.posix.normalize(trimmed)
+  return normalized === '/' ? '/' : normalized.replace(/\/+$/, '')
+}
+
+/**
+ * Returns true when `candidate` is identical to or nested inside `base`.
+ */
+export function isSameOrChildPath(
+  candidate: string,
+  base: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const c = normalizePathForCompare(candidate, platform)
+  const b = normalizePathForCompare(base, platform)
+  if (!c || !b) return false
+  if (platform === 'win32') {
+    return isSameOrChildWin32Path(c, b)
+  }
+  if (c === b) return true
+  const prefix = b.endsWith('/') ? b : `${b}/`
+  return c.startsWith(prefix)
+}
+
 function resolveWin32RealpathWithAncestor(
   absPath: string,
   realpathFn: (p: string) => string,

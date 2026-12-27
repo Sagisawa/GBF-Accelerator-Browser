@@ -169,7 +169,11 @@ async function runFixAction(item: HealthCheckItem): Promise<void> {
         break
       }
       case 'select-cache-dir':
-        await store.pickAndApplyCacheDir()
+        if (cacheDirAccess.value?.risk) {
+          await store.pickAndPrepareCacheMigration()
+        } else {
+          await store.pickAndApplyCacheDir()
+        }
         await refreshCacheDirAccess(activeCacheDir.value)
         break
       case 'migrate-cache-dir':
@@ -325,7 +329,11 @@ defineExpose({
           :variant="item.status === 'pass' ? 'ghost' : 'desktop'"
           :data-testid="`healthcheck-fix-${item.id}`"
           :loading="busyAction === item.fixActionId"
-          :disabled="running || (busyAction !== null && busyAction !== item.fixActionId)"
+          :disabled="
+            running ||
+            (busyAction !== null && busyAction !== item.fixActionId) ||
+            (item.fixActionId === 'select-cache-dir' && Boolean(store.cacheMigrationProgress?.active))
+          "
           class="shrink-0"
           @click="runFixAction(item)"
         >

@@ -465,6 +465,18 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         canceled: true,
         path: null,
       })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.ENGINE_PREVIEW_CACHE_MIGRATION)!(badEvent, 'D:\\Cache'),
+      ).resolves.toMatchObject({ ok: false, canMigrate: false })
+      await expect(
+        ipcHandlers.get(IPC_CHANNELS.ENGINE_MIGRATE_CACHE_DIR)!(badEvent, {
+          targetDir: 'D:\\Cache',
+          mode: 'migrate',
+        }),
+      ).resolves.toMatchObject({ ok: false })
+      expect(
+        ipcHandlers.get(IPC_CHANNELS.ENGINE_CANCEL_CACHE_MIGRATION)!(badEvent),
+      ).toEqual({ ok: false })
       await expect(ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(badEvent)).resolves.toMatchObject({
         ok: false,
       })

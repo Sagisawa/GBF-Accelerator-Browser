@@ -27,6 +27,7 @@ import { useI18n } from '../i18n'
 import { useShellStore, type UpstreamCandidate } from '../stores/shellStore'
 import type { CandidateLatencyEntry } from '../utils/latency'
 import TarouDogIcon from './ui/TarouDogIcon.vue'
+import CacheMigrationPanel from './CacheMigrationPanel.vue'
 import UiBadge from './ui/UiBadge.vue'
 import BrandLogo from './ui/BrandLogo.vue'
 import UiButton from './ui/UiButton.vue'
@@ -188,15 +189,36 @@ const {
   cacheDirRisk,
   cacheDirRiskTone,
   cacheDirRiskMessage,
-  applyingRecommendedDir,
-  applyRecommendedDir: handleUseRecommendedDir,
+  preparingAction,
+  preparingMigration,
+  executingMode,
+  executingMigration,
+  confirmOverwriteMigration,
+  migrateToRecommendedDir,
+  migrateToPickedDir,
+  runMigration,
+  dismissPendingMigration,
 } = useCacheDirRisk({
   activeCacheDir,
   checkCacheDirAccess: (dir) => store.checkCacheDirAccess(dir),
-  applyCacheDirChange: (dir) => store.applyCacheDirChange(dir),
+  startMigrationTo: (dir) => store.startCacheDirSwitchOrMigrate(dir),
+  pickAndStartMigration: () => store.pickAndPrepareCacheMigration(),
+  executeMigration: (dir, mode) => store.executeCacheMigration(dir, mode),
+  clearPendingMigration: () => store.clearPendingCacheMigration(),
   canApply: () => isEngineConnected.value,
   t,
 })
+const isMigratingCache = computed(
+  () => executingMigration.value || Boolean(store.cacheMigrationProgress?.active),
+)
+
+function handleSelectCacheDirInOnboarding(): void {
+  if (cacheDirRisk.value) {
+    void migrateToPickedDir()
+    return
+  }
+  void store.pickAndApplyCacheDir()
+}
 
 const tarouSourceLabel = computed(() => {
   const src = store.tarouStatus.sourceSource
@@ -296,22 +318,26 @@ function setStepButtonRef(step: WizardStepId, el: unknown): void {
 }
 
 function goToStep(step: WizardStepId): void {
+  if (isMigratingCache.value) return
   activeStep.value = step
 }
 
 function goPrevStep(): void {
+  if (isMigratingCache.value) return
   if (activeStep.value > 1) {
     activeStep.value = (activeStep.value - 1) as WizardStepId
   }
 }
 
 function goNextStep(): void {
+  if (isMigratingCache.value) return
   if (activeStep.value < 3) {
     activeStep.value = (activeStep.value + 1) as WizardStepId
   }
 }
 
 function handleStepperKeydown(event: KeyboardEvent): void {
+  if (isMigratingCache.value) return
   let nextStep: WizardStepId | null = null
   if (event.key === 'ArrowRight') {
     nextStep = activeStep.value === 3 ? 1 : ((activeStep.value + 1) as WizardStepId)
@@ -482,7 +508,7 @@ async function saveProxySettingsIfNeeded(): Promise<boolean> {
 }
 
 async function finishOnboarding(): Promise<void> {
-  if (finishing.value) return
+  if (finishing.value || isMigratingCache.value) return
   finishing.value = true
   proxyFeedback.value = null
   try {
@@ -501,7 +527,7 @@ async function finishOnboarding(): Promise<void> {
 }
 
 async function skipTarouAndEnter(): Promise<void> {
-  if (finishing.value) return
+  if (finishing.value || isMigratingCache.value) return
   finishing.value = true
   proxyFeedback.value = null
   try {
@@ -523,7 +549,7 @@ async function skipTarouAndEnter(): Promise<void> {
 }
 
 async function skipOnboardingOnly(): Promise<void> {
-  if (finishing.value) return
+  if (finishing.value || isMigratingCache.value) return
   finishing.value = true
   try {
     if (selectedGameEntry.value !== store.appSettings.gameEntry) {
@@ -571,7 +597,7 @@ async function skipOnboardingOnly(): Promise<void> {
           <UiButton
             variant="ghost"
             size="xs"
-            :disabled="finishing"
+            :disabled="finishing || isMigratingCache"
             @click="skipOnboardingOnly"
           >
             {{ t('onboarding.skip') }}
@@ -738,11 +764,19 @@ async function skipOnboardingOnly(): Promise<void> {
               {{ t('accelerator.cacheDirRiskHint') }}
             </p>
             <div class="flex items-center gap-2 pt-0.5">
-              <UiButton variant="desktop" @click="store.pickAndApplyCacheDir()">
+              <UiButton
+                variant="desktop"
+                :disabled="preparingMigration || isMigratingCache"
+                @click="handleSelectCacheDirInOnboarding"
+              >
                 <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
                 {{ t('onboarding.selectCacheDir') }}
               </UiButton>
-              <UiButton variant="desktop" @click="store.detectAndApplyAcgPowerCache()">
+              <UiButton
+                variant="desktop"
+                :disabled="preparingMigration || isMigratingCache"
+                @click="store.detectAndApplyAcgPowerCache()"
+              >
                 <template #icon><Search class="w-3.5 h-3.5" /></template>
                 {{ t('onboarding.detectAcgPower') }}
               </UiButton>
@@ -765,14 +799,27 @@ async function skipOnboardingOnly(): Promise<void> {
                   size="xs"
                   variant="primary"
                   data-testid="onboarding-cache-risk-default-btn"
-                  :loading="applyingRecommendedDir"
-                  :disabled="!isEngineConnected"
-                  @click="handleUseRecommendedDir"
+                  :loading="preparingAction === 'recommended'"
+                  :disabled="!isEngineConnected || preparingMigration || isMigratingCache"
+                  @click="migrateToRecommendedDir"
                 >
                   {{ t('accelerator.useRecommendedDir') }}
                 </UiButton>
               </div>
             </UiInsetPanel>
+            <CacheMigrationPanel
+              :pending="store.pendingCacheMigration"
+              :progress="store.cacheMigrationProgress"
+              :executing="executingMigration"
+              :executing-mode="executingMode"
+              :confirm-overwrite="confirmOverwriteMigration"
+              :disabled="!isEngineConnected"
+              @execute="(dir, mode) => runMigration(dir, mode)"
+              @request-overwrite="confirmOverwriteMigration = true"
+              @cancel-overwrite="confirmOverwriteMigration = false"
+              @dismiss="dismissPendingMigration"
+              @cancel-running="store.cancelCacheMigration()"
+            />
             <UiInsetPanel
               v-if="store.cacheFeedback"
               data-testid="onboarding-cache-feedback"
@@ -951,7 +998,7 @@ async function skipOnboardingOnly(): Promise<void> {
             data-testid="onboarding-prev-btn"
             variant="desktop"
             size="md"
-            :disabled="finishing"
+            :disabled="finishing || isMigratingCache"
             @click="goPrevStep"
           >
             <template #icon><ChevronLeft class="w-3.5 h-3.5" /></template>
@@ -969,6 +1016,7 @@ async function skipOnboardingOnly(): Promise<void> {
               variant="desktop"
               size="md"
               :loading="finishing"
+              :disabled="isMigratingCache"
               @click="finishOnboarding"
             >
               {{ finishing ? t('onboarding.savingAndEnter') : t('onboarding.quickFinish') }}
@@ -977,7 +1025,7 @@ async function skipOnboardingOnly(): Promise<void> {
               data-testid="onboarding-next-btn"
               variant="primary"
               size="md"
-              :disabled="finishing"
+              :disabled="finishing || isMigratingCache"
               @click="goNextStep"
             >
               <span>{{ t('onboarding.nextStep') }}</span>
@@ -991,6 +1039,7 @@ async function skipOnboardingOnly(): Promise<void> {
             size="md"
             class="px-5"
             :loading="finishing"
+            :disabled="isMigratingCache"
             @click="finishOnboarding"
           >
             {{ finishing ? t('onboarding.savingAndEnter') : t('onboarding.finishAndStart') }}

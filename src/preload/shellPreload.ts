@@ -9,6 +9,10 @@ import type {
   AppTheme,
   BossKeyConfig,
   CacheDirAccessStatus,
+  CacheDirMigrationInput,
+  CacheDirMigrationPreview,
+  CacheDirMigrationProgress,
+  CacheDirMigrationResult,
   CompanionStartPageConfig,
   CreateProfileInput,
   DockState,
@@ -93,6 +97,10 @@ export interface GbfShellApi {
   controlRequest<T = unknown>(req: EngineControlRequest): Promise<EngineControlResponse<T>>
   selectCacheDir(): Promise<{ canceled: boolean; path: string | null }>
   checkCacheDirAccess(dirPath?: string): Promise<CacheDirAccessStatus>
+  previewCacheMigration(targetDir: string): Promise<CacheDirMigrationPreview>
+  migrateCacheDir(input: CacheDirMigrationInput): Promise<CacheDirMigrationResult>
+  cancelCacheMigration(): Promise<{ ok: boolean }>
+  onCacheMigrationProgress(cb: (progress: CacheDirMigrationProgress) => void): () => void
   openEngineConsole(): Promise<{ ok: boolean; error?: string }>
   getManagedProxyState(): Promise<ManagedProxyState>
   setFollowSystemProxy(enabled: boolean): Promise<ManagedProxyState>
@@ -347,6 +355,14 @@ const api: GbfShellApi = {
   selectCacheDir: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_SELECT_CACHE_DIR),
   checkCacheDirAccess: (dirPath) =>
     ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS, dirPath),
+  previewCacheMigration: (targetDir) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ENGINE_PREVIEW_CACHE_MIGRATION, targetDir),
+  migrateCacheDir: (input) =>
+    ipcRenderer.invoke(IPC_CHANNELS.ENGINE_MIGRATE_CACHE_DIR, input),
+  cancelCacheMigration: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.ENGINE_CANCEL_CACHE_MIGRATION),
+  onCacheMigrationProgress: (cb) =>
+    subscribe(IPC_CHANNELS.ENGINE_CACHE_MIGRATION_PROGRESS, cb),
   openEngineConsole: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_OPEN_CONSOLE),
   getManagedProxyState: () => ipcRenderer.invoke(IPC_CHANNELS.ENGINE_GET_MANAGED_PROXY_STATE),
   setFollowSystemProxy: (enabled) =>

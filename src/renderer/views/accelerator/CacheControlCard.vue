@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Eraser,
@@ -21,6 +21,7 @@ import {
   type MigrateStandardMode,
 } from '../../stores/shellStore'
 import { useI18n } from '../../i18n'
+import CacheMigrationPanel from '../../components/CacheMigrationPanel.vue'
 import UiBadge from '../../components/ui/UiBadge.vue'
 import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
@@ -67,15 +68,51 @@ const {
   cacheDirRisk,
   cacheDirRiskTone,
   cacheDirRiskMessage,
-  applyingRecommendedDir,
-  applyRecommendedDir: handleUseRecommendedDir,
+  preparingAction,
+  preparingMigration,
+  executingMode,
+  executingMigration,
+  confirmOverwriteMigration,
+  migrateToRecommendedDir,
+  migrateToPickedDir,
+  runMigration,
+  dismissPendingMigration,
 } = useCacheDirRisk({
   activeCacheDir,
   checkCacheDirAccess: (dir) => store.checkCacheDirAccess(dir),
-  applyCacheDirChange: (dir) => store.applyCacheDirChange(dir),
-  canApply: () => isConnected.value && !migratingStandard.value,
+  startMigrationTo: (dir) => store.startCacheDirSwitchOrMigrate(dir),
+  pickAndStartMigration: () => store.pickAndPrepareCacheMigration(),
+  executeMigration: (dir, mode) => store.executeCacheMigration(dir, mode),
+  clearPendingMigration: () => store.clearPendingCacheMigration(),
+  canApply: () => isConnected.value && !migratingStandard.value && !isMaintenanceBusy.value,
   t,
 })
+const migrationPanelAnchor = ref<HTMLElement | null>(null)
+const isCustomMigrating = computed(
+  () => executingMigration.value || Boolean(store.cacheMigrationProgress?.active),
+)
+const isAnyMigrationBusy = computed(
+  () => migratingStandard.value || preparingMigration.value || isCustomMigrating.value,
+)
+
+function handleSelectCacheDir(): void {
+  if (cacheDirRisk.value) {
+    void migrateToPickedDir()
+    return
+  }
+  void store.pickAndApplyCacheDir()
+}
+
+watch(
+  () => store.pendingCacheMigration,
+  (next, prev) => {
+    if (next && !prev) {
+      void nextTick(() => {
+        migrationPanelAnchor.value?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+      })
+    }
+  },
+)
 const isDarwinNonStandardCache = computed(
   () =>
     isConnected.value &&
@@ -317,47 +354,57 @@ onBeforeUnmount(() => {
         <UiButton
           size="xs"
           variant="desktop"
-          data-testid="cache-dir-risk-open-btn"
-          :disabled="!isConnected"
-          @click="store.openCacheFolder()"
-        >
-          <template #icon><FolderUp class="w-3.5 h-3.5" /></template>
-          {{ t('accelerator.openDir') }}
-        </UiButton>
-        <UiButton
-          size="xs"
-          variant="desktop"
           data-testid="cache-dir-risk-select-btn"
-          :disabled="!isConnected || migratingStandard || applyingRecommendedDir"
-          @click="store.pickAndApplyCacheDir()"
+          :loading="preparingAction === 'pick'"
+          :disabled="!isConnected || isAnyMigrationBusy || isMaintenanceBusy"
+          @click="migrateToPickedDir"
         >
           <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
-          {{ t('accelerator.selectDir') }}
+          {{ t('accelerator.migrateToOtherDir') }}
         </UiButton>
         <UiButton
           v-if="cacheDirRisk.recommendedDir"
           size="xs"
           variant="primary"
           data-testid="cache-dir-risk-default-btn"
-          :loading="applyingRecommendedDir"
-          :disabled="!isConnected || migratingStandard"
-          @click="handleUseRecommendedDir"
+          :loading="preparingAction === 'recommended'"
+          :disabled="!isConnected || isAnyMigrationBusy || isMaintenanceBusy"
+          @click="migrateToRecommendedDir"
         >
           {{ t('accelerator.useRecommendedDir') }}
         </UiButton>
       </div>
     </UiInsetPanel>
 
+    <div
+      v-if="store.pendingCacheMigration || store.cacheMigrationProgress?.active"
+      ref="migrationPanelAnchor"
+    >
+      <CacheMigrationPanel
+        :pending="store.pendingCacheMigration"
+        :progress="store.cacheMigrationProgress"
+        :executing="executingMigration"
+        :executing-mode="executingMode"
+        :confirm-overwrite="confirmOverwriteMigration"
+        :disabled="!isConnected || migratingStandard || isMaintenanceBusy || busyCacheAction !== null"
+        @execute="(dir, mode) => runMigration(dir, mode)"
+        @request-overwrite="confirmOverwriteMigration = true"
+        @cancel-overwrite="confirmOverwriteMigration = false"
+        @dismiss="dismissPendingMigration"
+        @cancel-running="store.cancelCacheMigration()"
+      />
+    </div>
+
     <div class="flex flex-wrap gap-2 [&>*]:flex-1 [&>*]:min-w-[96px]">
-      <UiButton variant="desktop" :disabled="!isConnected || migratingStandard" @click="store.pickAndApplyCacheDir()">
+      <UiButton variant="desktop" :disabled="!isConnected || isAnyMigrationBusy" @click="handleSelectCacheDir">
         <template #icon><FolderOpen class="w-3.5 h-3.5" /></template>
         {{ t('accelerator.selectDir') }}
       </UiButton>
-      <UiButton variant="desktop" :disabled="!isConnected || migratingStandard" @click="store.detectAndApplyAcgPowerCache()">
+      <UiButton variant="desktop" :disabled="!isConnected || isAnyMigrationBusy" @click="store.detectAndApplyAcgPowerCache()">
         <template #icon><Search class="w-3.5 h-3.5" /></template>
         {{ t('accelerator.autoDetect') }}
       </UiButton>
-      <UiButton variant="desktop" :disabled="!isConnected" @click="store.openCacheFolder()">
+      <UiButton variant="desktop" :disabled="!isConnected || isCustomMigrating" @click="store.openCacheFolder()">
         <template #icon><FolderUp class="w-3.5 h-3.5" /></template>
         {{ t('accelerator.openDir') }}
       </UiButton>
@@ -521,7 +568,7 @@ onBeforeUnmount(() => {
       <UiButton
         variant="desktop"
         :loading="busyCacheAction === 'ram'"
-        :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+        :disabled="!isConnected || isMaintenanceBusy || isCustomMigrating || busyCacheAction !== null"
         @click="runCacheAction('ram', () => store.clearEngineCache(true))"
       >
         <template #icon><Eraser class="w-3.5 h-3.5" /></template>
@@ -530,7 +577,7 @@ onBeforeUnmount(() => {
       <UiButton
         variant="desktop"
         :loading="busyCacheAction === 'audit' || isAuditingCache"
-        :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+        :disabled="!isConnected || isMaintenanceBusy || isCustomMigrating || busyCacheAction !== null"
         @click="runCacheAction('audit', () => store.auditEngineCache())"
       >
         <template #icon><ShieldCheck class="w-3.5 h-3.5" /></template>
@@ -539,7 +586,7 @@ onBeforeUnmount(() => {
       <UiButton
         variant="desktop"
         :loading="busyCacheAction === 'slim' || isSlimmingCache"
-        :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+        :disabled="!isConnected || isMaintenanceBusy || isCustomMigrating || busyCacheAction !== null"
         @click="openSlimOldConfirm"
       >
         <template #icon><RefreshCw class="w-3.5 h-3.5" /></template>
@@ -548,7 +595,7 @@ onBeforeUnmount(() => {
       <UiButton
         variant="desktop"
         :loading="busyCacheAction === 'clearAll'"
-        :disabled="!isConnected || isMaintenanceBusy || busyCacheAction !== null"
+        :disabled="!isConnected || isMaintenanceBusy || isCustomMigrating || busyCacheAction !== null"
         @click="openClearAllConfirm"
       >
         <template #icon><Trash2 class="w-3.5 h-3.5 text-sys-red" /></template>

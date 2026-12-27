@@ -365,7 +365,7 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
         recommendedDir,
       },
     })
-    const applyDirSpy = vi.spyOn(store, 'applyCacheDirChange').mockResolvedValue()
+    const startMigrateSpy = vi.spyOn(store, 'startCacheDirSwitchOrMigrate').mockResolvedValue()
     store.engineInfo.detectedCacheDir = 'D:\\GBF Accelerator Browser'
     await vi.waitFor(() => {
       expect(wrapper.find('[data-testid="onboarding-cache-risk-banner"]').exists()).toBe(true)
@@ -374,6 +374,6 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
     expect(wrapper.get('[data-testid="onboarding-step-2-dot"]').attributes('data-tone')).toBe('error')
 
     await wrapper.get('[data-testid="onboarding-cache-risk-default-btn"]').trigger('click')
-    expect(applyDirSpy).toHaveBeenCalledWith(recommendedDir)
+    expect(startMigrateSpy).toHaveBeenCalledWith(recommendedDir)
   })
 })

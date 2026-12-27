@@ -267,10 +267,14 @@ export function registerSystemIpc(ctx: IpcContext): void {
   handleTypedIpc(
     ctx,
     IPC_CHANNELS.UPDATE_INSTALL,
-    () =>
-      ctx.updaterManager
+    () => {
+      if (ctx.cacheDirMigrationService?.isRunning()) {
+        return { ok: false, error: 'A cache migration is currently in progress' }
+      }
+      return ctx.updaterManager
         ? ctx.updaterManager.installUpdate()
-        : { ok: false, error: 'UpdaterManager unavailable' },
+        : { ok: false, error: 'UpdaterManager unavailable' }
+    },
     { unauthorizedReturn: unauthorizedAction },
   )
   handleTypedIpc(

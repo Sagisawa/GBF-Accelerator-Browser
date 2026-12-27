@@ -4,6 +4,8 @@ import { redactDiagnosticsText } from '@shared/diagnostics'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type {
   CacheDirAccessStatus,
+  CacheDirMigrationPreview,
+  CacheDirMigrationResult,
   CacheDirRiskInfo,
   EngineControlResponse,
   EngineReconnectResult,
@@ -556,6 +558,21 @@ export function registerEngineIpc(ctx: IpcContext): void {
       }
 
       const normalizedPathname = targetUrl.pathname.replace(/\/+$/, '')
+      if (
+        method === 'POST' &&
+        ctx.cacheDirMigrationService?.isRunning() &&
+        (normalizedPathname === '/api/config/apply' || normalizedPathname.startsWith('/api/cache/'))
+      ) {
+        return {
+          ok: false,
+          status: 409,
+          data: {
+            ok: false,
+            code: 'MIGRATION_IN_PROGRESS',
+            error: 'A cache migration is already in progress',
+          },
+        }
+      }
       let pendingValidatedCacheDir: string | null = null
       let outboundBody: unknown = req.body
       if (
@@ -741,6 +758,82 @@ export function registerEngineIpc(ctx: IpcContext): void {
         ...(risk ? { risk } : {}),
         ...(access.error ? { error: access.error } : {}),
       }
+    },
+  )
+
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_PREVIEW_CACHE_MIGRATION,
+    async (_event, targetDir): Promise<CacheDirMigrationPreview> => {
+      if (!ctx.cacheDirMigrationService) {
+        return {
+          ok: false,
+          canMigrate: false,
+          reasonCode: 'ENGINE_NOT_SPAWNED',
+          sourceDir: '',
+          targetDir: typeof targetDir === 'string' ? targetDir.trim() : '',
+          entries: [],
+          totalFiles: 0,
+          totalBytes: 0,
+          sameVolume: false,
+          targetHasExistingCache: false,
+          error: 'Cache migration service unavailable',
+        }
+      }
+      return ctx.cacheDirMigrationService.preview(typeof targetDir === 'string' ? targetDir : '')
+    },
+    {
+      unauthorizedReturn: () => ({
+        ok: false,
+        canMigrate: false,
+        sourceDir: '',
+        targetDir: '',
+        entries: [],
+        totalFiles: 0,
+        totalBytes: 0,
+        sameVolume: false,
+        targetHasExistingCache: false,
+        error: 'Unauthorized IPC sender',
+      }),
+    },
+  )
+
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_MIGRATE_CACHE_DIR,
+    async (_event, input): Promise<CacheDirMigrationResult> => {
+      const mode =
+        input && (input.mode === 'overwrite' || input.mode === 'switch_only')
+          ? input.mode
+          : 'migrate'
+      if (!ctx.cacheDirMigrationService) {
+        return {
+          ok: false,
+          mode,
+          code: 'ENGINE_NOT_SPAWNED',
+          error: 'Cache migration service unavailable',
+        }
+      }
+      return ctx.cacheDirMigrationService.migrate({
+        targetDir: typeof input?.targetDir === 'string' ? input.targetDir : '',
+        mode,
+      })
+    },
+    {
+      unauthorizedReturn: () => ({
+        ok: false,
+        mode: 'migrate',
+        error: 'Unauthorized IPC sender',
+      }),
+    },
+  )
+
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.ENGINE_CANCEL_CACHE_MIGRATION,
+    () => ({ ok: ctx.cacheDirMigrationService?.cancel() ?? false }),
+    {
+      unauthorizedReturn: () => ({ ok: false }),
     },
   )
 

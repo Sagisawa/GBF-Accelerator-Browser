@@ -25,7 +25,7 @@ describe('CacheControlCard.vue cache directory risk banner', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows install-dir risk banner with open, select, and safe-default recovery actions, and clears once switched', async () => {
+  it('shows install-dir risk banner, triggers migration preview/execution, and clears once switched', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
@@ -58,14 +58,32 @@ describe('CacheControlCard.vue cache directory risk banner', () => {
         writable: true,
       }
     })
-    const openSpy = vi.spyOn(store, 'openCacheFolder').mockResolvedValue()
-    const pickSpy = vi.spyOn(store, 'pickAndApplyCacheDir').mockResolvedValue()
-    const applySpy = vi.spyOn(store, 'applyCacheDirChange').mockImplementation(async (nextDir) => {
-      store.engineInfo = {
-        ...store.engineInfo,
-        detectedCacheDir: nextDir,
-      }
-    })
+    const pickMigrateSpy = vi.spyOn(store, 'pickAndPrepareCacheMigration').mockResolvedValue()
+    const startMigrateSpy = vi
+      .spyOn(store, 'startCacheDirSwitchOrMigrate')
+      .mockImplementation(async (nextDir) => {
+        store.pendingCacheMigration = {
+          ok: true,
+          canMigrate: true,
+          sourceDir: 'D:\\GBF Accelerator Browser',
+          targetDir: nextDir,
+          entries: ['assets', '.gbf_cache'],
+          totalFiles: 12,
+          totalBytes: 4096,
+          sameVolume: false,
+          targetHasExistingCache: false,
+        }
+      })
+    const execMigrateSpy = vi
+      .spyOn(store, 'executeCacheMigration')
+      .mockImplementation(async (nextDir, mode) => {
+        store.pendingCacheMigration = null
+        store.engineInfo = {
+          ...store.engineInfo,
+          detectedCacheDir: nextDir,
+        }
+        return { ok: true, mode, newDir: nextDir }
+      })
 
     wrapper = mount(CacheControlCard, { global: { plugins: [pinia] } })
     await flushPromises()
@@ -74,16 +92,65 @@ describe('CacheControlCard.vue cache directory risk banner', () => {
     expect(banner.text()).toContain('D:\\GBF Accelerator Browser')
     expect(banner.text()).toContain(recommendedDir)
 
-    await wrapper.get('[data-testid="cache-dir-risk-open-btn"]').trigger('click')
-    expect(openSpy).toHaveBeenCalledTimes(1)
-
     await wrapper.get('[data-testid="cache-dir-risk-select-btn"]').trigger('click')
-    expect(pickSpy).toHaveBeenCalledTimes(1)
+    expect(pickMigrateSpy).toHaveBeenCalledTimes(1)
 
+    // Clicking "Migrate to Safe Default" opens the confirmation panel with file summary
     await wrapper.get('[data-testid="cache-dir-risk-default-btn"]').trigger('click')
     await flushPromises()
-    expect(applySpy).toHaveBeenCalledWith(recommendedDir)
+    expect(startMigrateSpy).toHaveBeenCalledWith(recommendedDir)
+    const confirmPanel = wrapper.get('[data-testid="cache-migration-confirm"]')
+    expect(confirmPanel.text()).toContain(recommendedDir)
+    expect(confirmPanel.text()).toContain('assets / .gbf_cache')
+
+    // Confirming "Migrate & Switch" runs migration and clears risk banner
+    await wrapper.get('[data-testid="cache-migration-move-btn"]').trigger('click')
+    await flushPromises()
+    expect(execMigrateSpy).toHaveBeenCalledWith(recommendedDir, 'migrate')
     expect(wrapper.find('[data-testid="cache-dir-risk-banner"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="cache-migration-confirm"]').exists()).toBe(false)
+  })
+
+  it('clears stale pendingCacheMigration when activeCacheDir changes externally', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.engineInfo = {
+      ...store.engineInfo,
+      mode: 'spawned',
+      detectedCacheDir: 'D:\\GBF Accelerator Browser',
+    }
+    store.pendingCacheMigration = {
+      ok: true,
+      canMigrate: true,
+      sourceDir: 'D:\\GBF Accelerator Browser',
+      targetDir: 'D:\\SafeCache',
+      entries: ['assets'],
+      totalFiles: 5,
+      totalBytes: 1024,
+      sameVolume: true,
+      targetHasExistingCache: false,
+    }
+    vi.spyOn(store, 'refreshCacheTaskStatus').mockResolvedValue(null)
+    vi.spyOn(store, 'checkCacheDirAccess').mockResolvedValue({
+      path: 'D:\\GBF Accelerator Browser',
+      exists: true,
+      readable: true,
+      writable: true,
+    })
+
+    wrapper = mount(CacheControlCard, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="cache-migration-confirm"]').exists()).toBe(true)
+
+    // External switch (e.g. auto-detect or another window) clears stale pending confirmation
+    store.engineInfo = {
+      ...store.engineInfo,
+      detectedCacheDir: 'D:\\ACGPower\\cache\\gbf\\https',
+    }
+    await flushPromises()
+    expect(store.pendingCacheMigration).toBeNull()
+    expect(wrapper.find('[data-testid="cache-migration-confirm"]').exists()).toBe(false)
   })
 
   it('interpolates install_dir and recommended_dir into cacheFeedback when applyCacheDirChange is blocked', async () => {

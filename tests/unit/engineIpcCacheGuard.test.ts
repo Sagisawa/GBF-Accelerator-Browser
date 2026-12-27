@@ -56,6 +56,7 @@ function setupEngineBridge(overrides?: {
   assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
   validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
   probeCacheDirAccess?: (dirPath: string) => CacheDirAccessProbeResult
+  migrationRunning?: boolean
 }) {
   const shellWc = { id: 1, isDestroyed: () => false }
   const updateDetectedCacheDir = vi.fn()
@@ -108,6 +109,10 @@ function setupEngineBridge(overrides?: {
     assessCacheDirRisk: overrides?.assessCacheDirRisk,
     validateCacheDirReadWrite: overrides?.validateCacheDirReadWrite,
     probeCacheDirAccess: overrides?.probeCacheDirAccess,
+    cacheDirMigrationService:
+      overrides?.migrationRunning !== undefined
+        ? ({ isRunning: () => Boolean(overrides.migrationRunning) } as never)
+        : undefined,
   })
   bridge.registerHandlers()
 
@@ -312,6 +317,29 @@ describe('engineIpc cache directory guards', () => {
     })
     expect('risk' in safe).toBe(false)
 
+    bridge.dispose()
+  })
+
+  it('rejects mutating config/cache control requests with 409 while cache migration is running', async () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const { bridge, shellEvent } = setupEngineBridge({
+      migrationRunning: true,
+    })
+    const handler = ipcHandlers.get(IPC_CHANNELS.ENGINE_CONTROL_REQUEST)!
+
+    for (const path of ['/api/config/apply', '/api/cache/clear', '/api/cache/audit']) {
+      const resp = (await handler(shellEvent, {
+        method: 'POST',
+        path,
+        body: {},
+      })) as { ok: boolean; status: number; data: Record<string, unknown> }
+      expect(resp.ok).toBe(false)
+      expect(resp.status).toBe(409)
+      expect(resp.data.code).toBe('MIGRATION_IN_PROGRESS')
+    }
+    expect(fetchSpy).not.toHaveBeenCalled()
     bridge.dispose()
   })
 })

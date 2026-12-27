@@ -3,6 +3,10 @@ import { resolveCacheDirErrorKey, translate } from '@shared/i18n'
 import type {
   AppSettings,
   CacheDirAccessStatus,
+  CacheDirMigrationMode,
+  CacheDirMigrationPreview,
+  CacheDirMigrationProgress,
+  CacheDirMigrationResult,
   EngineInfo,
   EngineReconnectResult,
   LogEntry,
@@ -36,6 +40,8 @@ export interface EngineActionsContext<
   repinning: Ref<boolean>
   repinError: Ref<string | null>
   cacheFeedback: Ref<CacheFeedback | null>
+  pendingCacheMigration?: Ref<CacheDirMigrationPreview | null>
+  cacheMigrationProgress?: Ref<CacheDirMigrationProgress | null>
   maxLogs: number
   stampLogEntries: (entries: LogEntry[]) => ShellLogEntry[]
   clearPendingSseLogs: () => void
@@ -64,6 +70,8 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     repinning,
     repinError,
     cacheFeedback,
+    pendingCacheMigration,
+    cacheMigrationProgress,
     maxLogs,
     stampLogEntries,
     clearPendingSseLogs,
@@ -305,24 +313,244 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     return true
   }
 
-  async function applyCacheDirChange(cacheDir: string): Promise<void> {
+  async function applyCacheDirChange(cacheDir: string): Promise<boolean> {
     cacheFeedback.value = null
     const ok = await applyConfigPatch({ cache_dir: cacheDir })
     if (ok) {
+      if (pendingCacheMigration) {
+        pendingCacheMigration.value = null
+      }
       cacheFeedback.value = { tone: 'emerald', text: tr('accelerator.cacheDirUpdated') }
-      return
+      return true
     }
     cacheFeedback.value = {
       tone: 'rose',
       text: statusMessage.value ?? tr('accelerator.configApplyFailed'),
     }
     statusMessage.value = null
+    return false
+  }
+
+  async function selectCacheDirPath(): Promise<string | null> {
+    const sel = await window.gbfShell.selectCacheDir()
+    if (sel.canceled || !sel.path) return null
+    return sel.path
   }
 
   async function pickAndApplyCacheDir(): Promise<void> {
-    const sel = await window.gbfShell.selectCacheDir()
-    if (sel.canceled || !sel.path) return
-    await applyCacheDirChange(sel.path)
+    const selected = await selectCacheDirPath()
+    if (!selected) return
+    await applyCacheDirChange(selected)
+  }
+
+  function formatMigrationReasonMessage(options: {
+    reasonCode?: string
+    requiredBytes?: number
+    availableBytes?: number | null
+  }): string | null {
+    switch (options.reasonCode) {
+      case 'SAME_DIRECTORY':
+        return tr('accelerator.cacheMigrateErrSameDir')
+      case 'TARGET_INSIDE_SOURCE':
+      case 'SOURCE_INSIDE_TARGET':
+        return tr('accelerator.cacheMigrateErrNestedDir')
+      case 'INSUFFICIENT_DISK_SPACE':
+        if (typeof options.requiredBytes === 'number' && options.availableBytes != null) {
+          return tr('accelerator.cacheMigrateErrInsufficientSpace', {
+            required: formatByteSize(options.requiredBytes),
+            available: formatByteSize(options.availableBytes),
+          })
+        }
+        return null
+      case 'MIGRATION_IN_PROGRESS':
+        return tr('accelerator.cacheMigrateErrInProgress')
+      default:
+        return null
+    }
+  }
+
+  function formatMigrationPreviewError(preview: CacheDirMigrationPreview): string {
+    if (preview.validationCode) {
+      const errorKey = resolveCacheDirErrorKey({ validation_code: preview.validationCode })
+      if (errorKey) {
+        const params: Record<string, string | number> = {}
+        if (preview.installDir) params.installDir = preview.installDir
+        if (preview.recommendedDir) params.recommendedDir = preview.recommendedDir
+        return tr(errorKey, params)
+      }
+    }
+    return (
+      formatMigrationReasonMessage({
+        reasonCode: preview.reasonCode,
+        requiredBytes: preview.totalBytes,
+        availableBytes: preview.targetFreeBytes,
+      }) ??
+      preview.error ??
+      tr('accelerator.configApplyFailed')
+    )
+  }
+
+  async function previewCacheMigration(targetDir: string): Promise<CacheDirMigrationPreview> {
+    if (typeof window.gbfShell?.previewCacheMigration !== 'function') {
+      return {
+        ok: true,
+        canMigrate: false,
+        reasonCode: 'ENGINE_NOT_SPAWNED',
+        sourceDir: '',
+        targetDir,
+        entries: [],
+        totalFiles: 0,
+        totalBytes: 0,
+        sameVolume: false,
+        targetHasExistingCache: false,
+      }
+    }
+    return window.gbfShell.previewCacheMigration(targetDir)
+  }
+
+  async function startCacheDirSwitchOrMigrate(targetDir: string): Promise<void> {
+    cacheFeedback.value = null
+    if (pendingCacheMigration) {
+      pendingCacheMigration.value = null
+    }
+    const preview = await previewCacheMigration(targetDir)
+    if (!preview.ok) {
+      cacheFeedback.value = {
+        tone: 'rose',
+        text: formatMigrationPreviewError(preview),
+      }
+      return
+    }
+    if (!preview.canMigrate) {
+      const switched = await applyCacheDirChange(preview.targetDir || targetDir)
+      if (switched && preview.reasonCode === 'ENGINE_NOT_SPAWNED') {
+        cacheFeedback.value = {
+          tone: 'amber',
+          text: tr('accelerator.cacheMigrateAttachedNotice'),
+        }
+      }
+      return
+    }
+    if (pendingCacheMigration) {
+      pendingCacheMigration.value = preview
+    }
+  }
+
+  async function pickAndPrepareCacheMigration(): Promise<void> {
+    const selected = await selectCacheDirPath()
+    if (!selected) return
+    await startCacheDirSwitchOrMigrate(selected)
+  }
+
+  function clearPendingCacheMigration(): void {
+    if (pendingCacheMigration) {
+      pendingCacheMigration.value = null
+    }
+  }
+
+  async function executeCacheMigration(
+    targetDir: string,
+    mode: CacheDirMigrationMode,
+  ): Promise<CacheDirMigrationResult> {
+    cacheFeedback.value = null
+    if (mode === 'switch_only') {
+      const ok = await applyCacheDirChange(targetDir)
+      if (ok && pendingCacheMigration) {
+        pendingCacheMigration.value = null
+      }
+      return { ok, mode, ...(ok ? { newDir: targetDir } : {}) }
+    }
+    if (typeof window.gbfShell?.migrateCacheDir !== 'function') {
+      const ok = await applyCacheDirChange(targetDir)
+      return { ok, mode, ...(ok ? { newDir: targetDir } : {}) }
+    }
+
+    let res: CacheDirMigrationResult
+    try {
+      res = await window.gbfShell.migrateCacheDir({ targetDir, mode })
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err)
+      cacheFeedback.value = {
+        tone: 'rose',
+        text: tr('accelerator.cacheMigrateFailed', { error: errMsg }),
+      }
+      await refreshEngineState()
+      return { ok: false, mode, error: errMsg }
+    } finally {
+      if (cacheMigrationProgress) {
+        cacheMigrationProgress.value = null
+      }
+    }
+    if (res.conflict) {
+      if (pendingCacheMigration?.value) {
+        pendingCacheMigration.value = {
+          ...pendingCacheMigration.value,
+          targetHasExistingCache: true,
+        }
+      }
+      return res
+    }
+    if (res.cancelled) {
+      cacheFeedback.value = { tone: 'amber', text: tr('accelerator.cacheMigrateCancelled') }
+      await refreshEngineState()
+      return res
+    }
+    if (!res.ok) {
+      const errorKey = resolveCacheDirErrorKey({
+        code: res.code,
+        validation_code: res.validationCode,
+        error: res.error,
+      })
+      const params: Record<string, string | number> = {}
+      if (res.installDir) params.installDir = res.installDir
+      if (res.recommendedDir) params.recommendedDir = res.recommendedDir
+      const knownReasonMsg =
+        !errorKey && res.code
+          ? formatMigrationReasonMessage({
+              reasonCode: res.code,
+              requiredBytes: res.requiredBytes ?? pendingCacheMigration?.value?.totalBytes,
+              availableBytes: res.availableBytes ?? pendingCacheMigration?.value?.targetFreeBytes,
+            })
+          : null
+      const errMsg =
+        (errorKey ? tr(errorKey, params) : null) ??
+        knownReasonMsg ??
+        res.error ??
+        tr('common.unknownError')
+      cacheFeedback.value = {
+        tone: 'rose',
+        text: errorKey || knownReasonMsg ? errMsg : tr('accelerator.cacheMigrateFailed', { error: errMsg }),
+      }
+      await refreshEngineState()
+      return res
+    }
+
+    if (pendingCacheMigration) {
+      pendingCacheMigration.value = null
+    }
+    await refreshEngineState()
+    const dest = res.newDir ?? targetDir
+    if (res.cleanupWarning) {
+      cacheFeedback.value = {
+        tone: 'amber',
+        text: tr('accelerator.cacheMigrateSuccessWithCleanupWarn', {
+          path: dest,
+          items: res.cleanupWarning,
+        }),
+      }
+    } else {
+      cacheFeedback.value = {
+        tone: 'emerald',
+        text: tr('accelerator.cacheMigrateSuccess', { path: dest }),
+      }
+    }
+    return res
+  }
+
+  async function cancelCacheMigration(): Promise<boolean> {
+    if (typeof window.gbfShell?.cancelCacheMigration !== 'function') return false
+    const res = await window.gbfShell.cancelCacheMigration()
+    return Boolean(res?.ok)
   }
 
   async function detectAndApplyAcgPowerCache(): Promise<void> {
@@ -651,7 +879,14 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     refreshSystemProxy,
     applyConfigPatch,
     applyCacheDirChange,
+    selectCacheDirPath,
     pickAndApplyCacheDir,
+    previewCacheMigration,
+    startCacheDirSwitchOrMigrate,
+    pickAndPrepareCacheMigration,
+    clearPendingCacheMigration,
+    executeCacheMigration,
+    cancelCacheMigration,
     checkCacheDirAccess,
     detectAndApplyAcgPowerCache,
     openCacheFolder,

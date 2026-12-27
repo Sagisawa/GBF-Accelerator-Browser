@@ -18,6 +18,8 @@ import {
   getGameEntryUrl,
   type AppMeta,
   type AppSettings,
+  type CacheDirMigrationPreview,
+  type CacheDirMigrationProgress,
   type DockState,
   type DownloadItemInfo,
   type EngineInfo,
@@ -210,6 +212,8 @@ export function createShellStoreState() {
   const repinError = ref<string | null>(null)
   const dismissedCompatProxyUrl = ref<string | null>(null)
   const cacheFeedback = ref<CacheFeedback | null>(null)
+  const pendingCacheMigration = ref<CacheDirMigrationPreview | null>(null)
+  const cacheMigrationProgress = ref<CacheDirMigrationProgress | null>(null)
   const downloads = ref<DownloadItemInfo[]>([])
   const quickSiteFavicons = ref<QuickSiteFaviconMap>({})
   const tarouToast = ref<{ title: string; message: string } | null>(null)
@@ -259,6 +263,8 @@ export function createShellStoreState() {
     repinError,
     dismissedCompatProxyUrl,
     cacheFeedback,
+    pendingCacheMigration,
+    cacheMigrationProgress,
     downloads,
     quickSiteFavicons,
     tarouToast,

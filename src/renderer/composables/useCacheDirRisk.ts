@@ -1,5 +1,11 @@
 import { computed, onBeforeUnmount, ref, watch, type ComputedRef, type Ref } from 'vue'
-import type { CacheDirAccessStatus, CacheDirRiskInfo } from '@shared/types'
+import type {
+  CacheDirAccessStatus,
+  CacheDirMigrationMode,
+  CacheDirMigrationProgress,
+  CacheDirRiskInfo,
+} from '@shared/types'
+import { formatByteSize } from '../stores/shell/types'
 
 export type TranslateFn = (key: string, params?: Record<string, string | number>) => string
 
@@ -30,24 +36,76 @@ export function formatCacheDirRiskMessage(
   }
 }
 
+export function formatCacheMigrationPhaseLabel(
+  progress: CacheDirMigrationProgress | null,
+  t: TranslateFn,
+): string {
+  if (!progress) return ''
+  switch (progress.phase) {
+    case 'stopping-engine':
+      return t('accelerator.cacheMigratePhaseStopping')
+    case 'moving':
+      return t('accelerator.cacheMigratePhaseMoving')
+    case 'copying':
+      return t('accelerator.cacheMigratePhaseCopying')
+    case 'restarting-engine':
+      return t('accelerator.cacheMigratePhaseRestarting')
+    case 'cleaning-source':
+      return t('accelerator.cacheMigratePhaseCleaning')
+    default:
+      return t('accelerator.maintaining')
+  }
+}
+
+export function formatCacheMigrationProgressDetail(
+  progress: CacheDirMigrationProgress | null,
+  t: TranslateFn,
+): string | null {
+  if (!progress || progress.phase !== 'copying' || progress.totalFiles <= 0) return null
+  return t('accelerator.cacheMigrateProgressDetail', {
+    copied: progress.copiedFiles.toLocaleString(),
+    total: progress.totalFiles.toLocaleString(),
+    copiedSize: formatByteSize(progress.copiedBytes),
+    totalSize: formatByteSize(progress.totalBytes),
+  })
+}
+
+export function getCacheMigrationPercent(progress: CacheDirMigrationProgress | null): number | null {
+  if (!progress || progress.phase !== 'copying') return null
+  if (progress.totalBytes > 0) {
+    return Math.max(0, Math.min(100, Math.round((progress.copiedBytes / progress.totalBytes) * 100)))
+  }
+  if (progress.totalFiles > 0) {
+    return Math.max(0, Math.min(100, Math.round((progress.copiedFiles / progress.totalFiles) * 100)))
+  }
+  return null
+}
+
 export interface UseCacheDirRiskOptions {
   activeCacheDir: ComputedRef<string> | Ref<string>
   checkCacheDirAccess: (dirPath?: string) => Promise<CacheDirAccessStatus>
-  applyCacheDirChange: (dirPath: string) => Promise<void>
+  startMigrationTo: (dirPath: string) => Promise<void>
+  pickAndStartMigration: () => Promise<void>
+  executeMigration: (dirPath: string, mode: CacheDirMigrationMode) => Promise<unknown>
+  clearPendingMigration: () => void
   canApply: () => boolean
   t: TranslateFn
 }
 
 /**
  * Tracks cache directory safety risk for the active cache path with race-safe
- * async probing, localized banner formatting, and one-click safe-default recovery.
+ * async probing, localized banner formatting, and one-click migration workflow helpers.
  */
 export function useCacheDirRisk(options: UseCacheDirRiskOptions) {
   const cacheDirAccess = ref<CacheDirAccessStatus | null>(null)
-  const applyingRecommendedDir = ref(false)
+  const preparingAction = ref<'recommended' | 'pick' | null>(null)
+  const executingMode = ref<CacheDirMigrationMode | null>(null)
+  const confirmOverwriteMigration = ref(false)
   let accessCheckSeq = 0
   let isUnmounted = false
 
+  const preparingMigration = computed(() => preparingAction.value !== null)
+  const executingMigration = computed(() => executingMode.value !== null)
   const cacheDirRisk = computed(() => cacheDirAccess.value?.risk ?? null)
   const cacheDirRiskTone = computed<'rose' | 'amber'>(() =>
     getCacheDirRiskTone(cacheDirRisk.value),
@@ -75,23 +133,61 @@ export function useCacheDirRisk(options: UseCacheDirRiskOptions) {
     }
   }
 
-  async function applyRecommendedDir(): Promise<void> {
+  async function migrateToRecommendedDir(): Promise<void> {
     const recommended = cacheDirRisk.value?.recommendedDir
-    if (!recommended || applyingRecommendedDir.value || !options.canApply()) {
+    if (!recommended || preparingMigration.value || executingMigration.value || !options.canApply()) {
       return
     }
-    applyingRecommendedDir.value = true
+    preparingAction.value = 'recommended'
+    confirmOverwriteMigration.value = false
     try {
-      await options.applyCacheDirChange(recommended)
+      await options.startMigrationTo(recommended)
     } finally {
-      applyingRecommendedDir.value = false
+      preparingAction.value = null
     }
+  }
+
+  async function migrateToPickedDir(): Promise<void> {
+    if (preparingMigration.value || executingMigration.value || !options.canApply()) {
+      return
+    }
+    preparingAction.value = 'pick'
+    confirmOverwriteMigration.value = false
+    try {
+      await options.pickAndStartMigration()
+    } finally {
+      preparingAction.value = null
+    }
+  }
+
+  async function runMigration(targetDir: string, mode: CacheDirMigrationMode): Promise<void> {
+    if (!targetDir || executingMigration.value || !options.canApply()) return
+    executingMode.value = mode
+    confirmOverwriteMigration.value = false
+    try {
+      await options.executeMigration(targetDir, mode)
+    } finally {
+      executingMode.value = null
+    }
+  }
+
+  function dismissPendingMigration(): void {
+    confirmOverwriteMigration.value = false
+    options.clearPendingMigration()
   }
 
   watch(
     options.activeCacheDir,
-    (dir) => {
+    (dir, prevDir) => {
       cacheDirAccess.value = null
+      confirmOverwriteMigration.value = false
+      if (
+        prevDir !== undefined &&
+        dir.trim() !== prevDir.trim() &&
+        !executingMigration.value
+      ) {
+        options.clearPendingMigration()
+      }
       if (dir.trim()) {
         void refreshCacheDirAccess(dir)
       }
@@ -109,8 +205,15 @@ export function useCacheDirRisk(options: UseCacheDirRiskOptions) {
     cacheDirRisk,
     cacheDirRiskTone,
     cacheDirRiskMessage,
-    applyingRecommendedDir,
-    applyRecommendedDir,
+    preparingAction,
+    preparingMigration,
+    executingMode,
+    executingMigration,
+    confirmOverwriteMigration,
+    migrateToRecommendedDir,
+    migrateToPickedDir,
+    runMigration,
+    dismissPendingMigration,
     refreshCacheDirAccess,
   }
 }

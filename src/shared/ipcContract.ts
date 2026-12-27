@@ -46,6 +46,10 @@ import type {
   AppTheme,
   BossKeyConfig,
   CacheDirAccessStatus,
+  CacheDirMigrationInput,
+  CacheDirMigrationPreview,
+  CacheDirMigrationProgress,
+  CacheDirMigrationResult,
   CompanionStartPageConfig,
   CompanionTitlebarActionPayload,
   CompanionTitlebarMaxButtonState,
@@ -130,6 +134,18 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.ENGINE_CHECK_CACHE_DIR_ACCESS]: {
     args: [dirPath?: string]
     result: CacheDirAccessStatus
+  }
+  [IPC_CHANNELS.ENGINE_PREVIEW_CACHE_MIGRATION]: {
+    args: [targetDir: string]
+    result: CacheDirMigrationPreview
+  }
+  [IPC_CHANNELS.ENGINE_MIGRATE_CACHE_DIR]: {
+    args: [input: CacheDirMigrationInput]
+    result: CacheDirMigrationResult
+  }
+  [IPC_CHANNELS.ENGINE_CANCEL_CACHE_MIGRATION]: {
+    args: []
+    result: { ok: boolean }
   }
   [IPC_CHANNELS.ENGINE_OPEN_CONSOLE]: {
     args: []
@@ -617,6 +633,7 @@ export interface IpcPushContract {
   [IPC_CHANNELS.ENGINE_MANAGED_PROXY_CHANGED]: [state: ManagedProxyState]
   [IPC_CHANNELS.ENGINE_SSE_STATUS]: [payload: Record<string, unknown>]
   [IPC_CHANNELS.ENGINE_SSE_LOGS]: [entries: LogEntry[]]
+  [IPC_CHANNELS.ENGINE_CACHE_MIGRATION_PROGRESS]: [progress: CacheDirMigrationProgress]
   [IPC_CHANNELS.NAV_FOCUS_ADDRESS_BAR]: []
   [IPC_CHANNELS.TAB_OVERFLOW_RENDER]: [payload: unknown]
   [IPC_CHANNELS.GAME_STATE_CHANGED]: [state: LayoutState]

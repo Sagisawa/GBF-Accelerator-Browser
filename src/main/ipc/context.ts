@@ -13,6 +13,7 @@ import type {
 } from '../cacheDirSafety'
 import type { AppSettingsManager } from '../appSettingsManager'
 import type { BookmarkManager } from '../bookmarkManager'
+import type { CacheDirMigrationService } from '../cacheDirMigration'
 import type { DataManagementService } from '../dataManagementService'
 import type { DiagnosticsSink } from '../diagnostics'
 import type { EngineManager } from '../engineManager'
@@ -57,6 +58,7 @@ export interface IpcBridgeDeps {
   gestureManager: GestureManager
   quickSiteFaviconService?: QuickSiteFaviconService | null
   dataManagementService?: DataManagementService | null
+  cacheDirMigrationService?: CacheDirMigrationService | null
   extensionNotificationOverlay?: ExtensionNotificationOverlay | null
   updateDialogWindow?: UpdateDialogWindow | null
   updaterManager?: UpdaterManager | null
@@ -78,6 +80,7 @@ export interface IpcContext {
   readonly gestureManager: GestureManager
   readonly quickSiteFaviconService: QuickSiteFaviconService | null
   readonly dataManagementService: DataManagementService | null
+  readonly cacheDirMigrationService: CacheDirMigrationService | null
   readonly extensionNotificationOverlay: ExtensionNotificationOverlay | null
   readonly updateDialogWindow: UpdateDialogWindow | null
   readonly updaterManager: UpdaterManager | null
