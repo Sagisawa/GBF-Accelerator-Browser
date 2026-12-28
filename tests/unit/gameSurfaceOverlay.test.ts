@@ -937,4 +937,386 @@ describe('GameSurfaceOverlay', () => {
       surface.dispose()
     }
   })
+
+  it('resyncs a stationary win32 cursor when bookmark layer toggles while floating ball keeps host visible', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left' as const },
+      }
+      const ballState = createDefaultFloatingBallState()
+      ballState.balls[0].position = { xRatio: 0.8, yRatio: 0.7 }
+
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      // Seed stationary cursor in the left bookmark strip while interactive === false (e.g. 2px gap).
+      cursorState.x = CLIP_BOUNDS.x + 10
+      cursorState.y = CLIP_BOUNDS.y + 100
+      winCursorWatchState.emit(parent)
+      expect(win.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'move',
+        x: 10,
+        y: 100,
+      })
+
+      // Hide then restore bookmarks while floating ball keeps the shared host visible.
+      win.showInactive.mockClear()
+      win.webContents.send.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+      surface.bookmarks.syncLayout({ visible: false, clipBounds: null, state: bmState })
+      expect(win.isVisible()).toBe(true)
+
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      await Promise.resolve()
+
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: 10, y: 100 }]])
+
+      // Repeat with cursor stationary in the central blank game area: 0 IPC and 0 sendInputEvent.
+      cursorState.x = CLIP_BOUNDS.x + 260
+      cursorState.y = CLIP_BOUNDS.y + 100
+      winCursorWatchState.emit(parent)
+
+      win.showInactive.mockClear()
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.send.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+
+      surface.bookmarks.syncLayout({ visible: false, clipBounds: null, state: bmState })
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      await Promise.resolve()
+
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toHaveLength(0)
+      expect(win.webContents.sendInputEvent).not.toHaveBeenCalled()
+      expect(win.setIgnoreMouseEvents).not.toHaveBeenCalledWith(false)
+    } finally {
+      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('resyncs a stationary win32 cursor when floating ball layer toggles while bookmarks keep host visible', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left' as const },
+      }
+      const ballState = createDefaultFloatingBallState()
+      ballState.balls[0].position = { xRatio: 0.7, yRatio: 0.5 }
+
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      const ballPos = surface.floatingBall.getCurrentSnapshot()!.balls[0].pixelPos
+      cursorState.x = CLIP_BOUNDS.x + ballPos.x + 20
+      cursorState.y = CLIP_BOUNDS.y + ballPos.y + 20
+
+      // Hide then restore floating ball while bookmarks keep the shared host visible.
+      surface.floatingBall.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: { ...ballState, enabled: false },
+        theme: 'light',
+        language: 'zh',
+      })
+      expect(win.isVisible()).toBe(true)
+
+      win.showInactive.mockClear()
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      await Promise.resolve()
+
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(win.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: ballPos.x + 20,
+        y: ballPos.y + 20,
+      })
+    } finally {
+      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('hands off a stationary win32 cursor to the remaining visible layer when an overlapping layer hides', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left' as const },
+      }
+      const ballState = createDefaultFloatingBallState()
+      ballState.balls[0].position = { xRatio: 0, yRatio: 0.3 }
+
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      const ballPos = surface.floatingBall.getCurrentSnapshot()!.balls[0].pixelPos
+      const localX = ballPos.x + 20
+      const localY = ballPos.y + 20
+      expect(localX).toBeLessThan(surface.bookmarks.getCurrentOverlayState()!.stripWidthPx!)
+      expect(localY).toBeGreaterThanOrEqual(34)
+      cursorState.x = CLIP_BOUNDS.x + localX
+      cursorState.y = CLIP_BOUNDS.y + localY
+
+      // Case 1: cursor sits on overlapping ball; hiding the ball hands control to bookmarks.
+      winCursorWatchState.emit(parent)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.send.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: { ...ballState, enabled: false },
+        theme: 'light',
+        language: 'zh',
+      })
+      await Promise.resolve()
+
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: localX, y: localY }]])
+
+      // Case 2: restore both with bookmark owning interactive state (ball interactive=false);
+      // hiding bookmarks disarms temporarily and microtask resync hands control back to the ball.
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      await Promise.resolve()
+      surface.bookmarks.setInteractive(true)
+      surface.floatingBall.setInteractive(false)
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+
+      surface.bookmarks.syncLayout({ visible: false, clipBounds: null, state: bmState })
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+      await Promise.resolve()
+
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(win.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: localX,
+        y: localY,
+      })
+    } finally {
+      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('resyncs a stationary win32 cursor on gesture fadeOut and hideImmediate without duplicate samples', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    winCursorWatchState.enabled = true
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left' as const },
+      }
+      const ballState = createDefaultFloatingBallState()
+      ballState.balls[0].position = { xRatio: 0.7, yRatio: 0.5 }
+
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'light',
+        language: 'zh',
+      })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      // 1. Bookmark fadeOut path (no native cursor move during drawing simulates the 16ms throttle window).
+      cursorState.x = CLIP_BOUNDS.x + 10
+      cursorState.y = CLIP_BOUNDS.y + 100
+      winCursorWatchState.emit(parent)
+      win.webContents.send.mockClear()
+
+      surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
+      surface.gesture.fadeOut(GESTURE_FRAME)
+      await Promise.resolve()
+
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: 10, y: 100 }]])
+
+      // Fade timer finishing (hideGestureLayer with wasDrawing === false) must NOT send a duplicate sample.
+      win.webContents.send.mockClear()
+      vi.advanceTimersByTime(150)
+      await Promise.resolve()
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toHaveLength(0)
+
+      // 2. Direct hideImmediate over bookmarks.
+      win.webContents.send.mockClear()
+      surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
+      surface.gesture.hideImmediate()
+      await Promise.resolve()
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
+      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: 10, y: 100 }]])
+
+      // 3. Direct hideImmediate over floating ball.
+      const ballPos = surface.floatingBall.getCurrentSnapshot()!.balls[0].pixelPos
+      cursorState.x = CLIP_BOUNDS.x + ballPos.x + 20
+      cursorState.y = CLIP_BOUNDS.y + ballPos.y + 20
+      winCursorWatchState.emit(parent)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
+      win.setIgnoreMouseEvents.mockClear()
+      win.webContents.sendInputEvent.mockClear()
+      surface.gesture.hideImmediate()
+      await Promise.resolve()
+
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+      expect(win.webContents.sendInputEvent).toHaveBeenLastCalledWith({
+        type: 'mouseMove',
+        x: ballPos.x + 20,
+        y: ballPos.y + 20,
+      })
+    } finally {
+      surface.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('calls onBookmarkInteractiveReset on renderer crash when armed, but not on dispose()', () => {
+    const onBookmarkInteractiveReset = vi.fn()
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      onBookmarkInteractiveReset,
+    })
+
+    try {
+      surface.init(parent)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+      }
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+      const firstWin = createdWindows[1]!
+      firstWin.webContents.emit('did-finish-load')
+
+      surface.bookmarks.setInteractive(true)
+      onBookmarkInteractiveReset.mockClear()
+
+      firstWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      expect(onBookmarkInteractiveReset).toHaveBeenCalledTimes(1)
+
+      const recreatedWin = createdWindows[createdWindows.length - 1]!
+      recreatedWin.webContents.emit('did-finish-load')
+      surface.bookmarks.setInteractive(true)
+      onBookmarkInteractiveReset.mockClear()
+
+      surface.dispose()
+      expect(onBookmarkInteractiveReset).not.toHaveBeenCalled()
+    } finally {
+      surface.dispose()
+    }
+  })
 })

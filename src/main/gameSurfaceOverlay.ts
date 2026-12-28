@@ -407,6 +407,7 @@ export class GameSurfaceOverlay {
   }
 
   private handleHostClosed(): void {
+    const hadBookmarkInteractive = this.bookmarkInteractive
     this.clearFloatingBallFeedbackTimer()
     this.clearGestureFadeTimer()
     this.stopMacDragTracking()
@@ -423,6 +424,9 @@ export class GameSurfaceOverlay {
     this.gestureVisible = false
     this.gestureDrawingActive = false
     this.host.setBackgroundThrottling(true)
+    if (hadBookmarkInteractive) {
+      this.onBookmarkInteractiveReset?.()
+    }
   }
 
   private computeTargetHostInteractive(): boolean {
@@ -625,6 +629,7 @@ export class GameSurfaceOverlay {
     this.bookmarkStripWidthPx = stripWidthPx
     this.bookmarkPosition = state.config.position
     const wasVisible = this.bookmarkVisible
+    const hostWasVisible = this.host.isVisible()
     this.bookmarkVisible = true
 
     const targetBounds: Rectangle = {
@@ -649,6 +654,9 @@ export class GameSurfaceOverlay {
       this.bookmarkInteractive = false
     }
     this.syncHostVisibilityAndForwarding()
+    if (!wasVisible && hostWasVisible) {
+      this.host.resyncNativeCursor()
+    }
   }
 
   private pushBookmarkState(state: BookmarkState): void {
@@ -701,7 +709,13 @@ export class GameSurfaceOverlay {
           ),
         )
       }
+      if (wasVisible) {
+        this.host.resetIpcCursorForwardCache()
+      }
       this.syncHostVisibilityAndForwarding({ allowShow: false })
+      if (wasVisible && this.floatingBallVisible && this.host.isVisible()) {
+        this.host.resyncNativeCursor()
+      }
     }
   }
 
@@ -813,6 +827,7 @@ export class GameSurfaceOverlay {
     if (!this.ensureHostInitialized()) return
 
     const wasVisible = this.floatingBallVisible
+    const hostWasVisible = this.host.isVisible()
     this.floatingBallVisible = true
     const targetBounds: Rectangle = {
       x: clipBounds.x,
@@ -830,6 +845,9 @@ export class GameSurfaceOverlay {
       this.floatingBallInteractionActive = false
     }
     this.syncHostVisibilityAndForwarding()
+    if (!wasVisible && hostWasVisible) {
+      this.host.resyncNativeCursor()
+    }
   }
 
   private hideFloatingBallLayer(): void {
@@ -856,6 +874,9 @@ export class GameSurfaceOverlay {
         this.floatingBallPendingSnapshot = null
       }
       this.syncHostVisibilityAndForwarding({ allowShow: false })
+      if (wasVisible && this.bookmarkVisible && this.host.isVisible()) {
+        this.host.resyncNativeCursor()
+      }
     } else {
       this.floatingBallPendingSnapshot = null
     }
@@ -1012,6 +1033,7 @@ export class GameSurfaceOverlay {
     this.gestureDrawingActive = !frame.fading
     if (this.gestureDrawingActive) {
       this.resetAllInteractiveState()
+      this.host.resetIpcCursorForwardCache()
     }
     this.host.setBackgroundThrottling(false)
     this.updateHostBounds(bounds)
@@ -1038,10 +1060,18 @@ export class GameSurfaceOverlay {
 
   private fadeOutGesture(lastFrame: GestureOverlayFrame): void {
     if (!this.host.isAlive() || !this.gestureVisible) return
+    const wasDrawing = this.gestureDrawingActive
     this.clearGestureFadeTimer()
     this.gestureDrawingActive = false
     this.recomputeHostInteractive()
     this.sendGestureFrame({ ...lastFrame, visible: true, fading: true })
+    if (
+      wasDrawing &&
+      (this.bookmarkVisible || this.floatingBallVisible) &&
+      this.host.isVisible()
+    ) {
+      this.host.resyncNativeCursor()
+    }
     this.gestureFadeTimer = setTimeout(() => {
       this.gestureFadeTimer = null
       this.hideGestureLayer()
@@ -1062,6 +1092,13 @@ export class GameSurfaceOverlay {
       this.host.setBackgroundThrottling(true)
     }
     this.syncHostVisibilityAndForwarding({ allowShow: false })
+    if (
+      wasDrawing &&
+      (this.bookmarkVisible || this.floatingBallVisible) &&
+      this.host.isVisible()
+    ) {
+      this.host.resyncNativeCursor()
+    }
     this.maybeRecycleIfIdleAndUnneeded()
   }
 

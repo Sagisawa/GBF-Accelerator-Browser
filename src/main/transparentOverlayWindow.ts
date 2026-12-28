@@ -661,6 +661,24 @@ export class TransparentOverlayWindow {
     })
   }
 
+  /**
+   * Schedules a single microtask cursor re-evaluation when a shared host window stays visible
+   * across a layer visibility edge or gesture end on Win32 native `attachCursorWatch`.
+   */
+  resyncNativeCursor(): void {
+    if (!this.usingNativeWinCursorWatch || !this.isVisible() || !this.isReady()) return
+    this.scheduleNativeCursorResync()
+  }
+
+  /**
+   * Clears the non-interactive IPC cursor de-duplication cache so a hidden or interrupted layer
+   * re-evaluates a stationary pointer without disturbing `cursorWasInside` leave tracking.
+   */
+  resetIpcCursorForwardCache(): void {
+    this.cursorWasInIpcZone = false
+    this.lastForwardedLocal = null
+  }
+
   isAlive(): boolean {
     return Boolean(this.overlayWindow && !this.overlayWindow.isDestroyed())
   }

@@ -1349,6 +1349,75 @@ describe('darwin cursor forwarding', () => {
       surface.dispose()
     }
   })
+
+  it('resetIpcCursorForwardCache clears inside dedupe while preserving cursorWasInside leave tracking on darwin', () => {
+    withDarwin()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const host = new TransparentOverlayWindow({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+      forwardMouseEvents: true,
+    })
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    try {
+      host.init(parent)
+      const win = createdWindows[createdWindows.length - 1]
+      win.webContents.emit('did-finish-load')
+      host.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      host.showInactive()
+
+      // Non-interactive: cache clear re-delivers same point, and leaving still emits mouseLeave.
+      emitMacMouseMove()
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(1)
+
+      host.resetIpcCursorForwardCache()
+      emitMacMouseMove()
+      expect(win.webContents.sendInputEvent).toHaveBeenCalledTimes(2)
+
+      win.webContents.sendInputEvent.mockClear()
+      host.resetIpcCursorForwardCache()
+      cursorState.x = 360
+      cursorState.y = 120
+      emitMacMouseMove()
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(1, {
+        type: 'mouseMove',
+        x: -1,
+        y: -1,
+      })
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(2, {
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
+
+      // Interactive: resetting IPC cache preserves cursorWasInside so leaving emits mouseLeave.
+      cursorState.x = 120
+      cursorState.y = 120
+      host.setInteractive(true)
+      win.webContents.sendInputEvent.mockClear()
+      host.resetIpcCursorForwardCache()
+      cursorState.x = 360
+      cursorState.y = 120
+      emitMacMouseMove()
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(1, {
+        type: 'mouseMove',
+        x: -1,
+        y: -1,
+      })
+      expect(win.webContents.sendInputEvent).toHaveBeenNthCalledWith(2, {
+        type: 'mouseLeave',
+        x: -1,
+        y: -1,
+      })
+    } finally {
+      host.dispose()
+    }
+  })
 })
 
 describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () => {
@@ -2350,6 +2419,79 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
     } finally {
       mapSpy.mockRestore()
       surface.dispose()
+    }
+  })
+
+  it('resyncNativeCursor is a no-op on sharedCursorPoller fallback, while hidden, or before did-finish-load', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    vi.useFakeTimers()
+    cursorState.x = 120
+    cursorState.y = 120
+
+    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+
+    // 1. sharedCursorPoller fallback (native watch unavailable)
+    winCursorWatchState.enabled = false
+    const fallbackHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+      forwardMouseEvents: true,
+      winClickThroughCursorMode: { kind: 'ipc', channel: 'bookmark:overlayCursor' },
+    })
+
+    // 2. Native cursor watch active, hidden or not yet ready
+    const nativeHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+      forwardMouseEvents: true,
+      winClickThroughCursorMode: { kind: 'ipc', channel: 'bookmark:overlayCursor' },
+    })
+
+    try {
+      fallbackHost.init(parent)
+      const fallbackWin = createdWindows[createdWindows.length - 1]
+      fallbackWin.webContents.emit('did-finish-load')
+      fallbackHost.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+      fallbackHost.showInactive()
+      fallbackHost.resyncNativeCursor()
+      await Promise.resolve()
+      expect(fallbackWin.webContents.send).not.toHaveBeenCalled()
+      expect(fallbackWin.webContents.sendInputEvent).not.toHaveBeenCalled()
+
+      winCursorWatchState.enabled = true
+      nativeHost.init(parent)
+      const nativeWin = createdWindows[createdWindows.length - 1]
+      nativeHost.setBoundsIfChanged({ x: 100, y: 100, width: 200, height: 200 })
+
+      // Before showInactive() (hidden)
+      nativeHost.resyncNativeCursor()
+      await Promise.resolve()
+      expect(nativeWin.webContents.send).not.toHaveBeenCalled()
+
+      // Visible, before did-finish-load (not ready)
+      nativeHost.showInactive()
+      nativeHost.resyncNativeCursor()
+      await Promise.resolve()
+      expect(nativeWin.webContents.send).not.toHaveBeenCalled()
+
+      // Hidden again after becoming ready
+      nativeWin.webContents.emit('did-finish-load')
+      await Promise.resolve()
+      nativeWin.webContents.send.mockClear()
+      nativeHost.hide()
+      nativeHost.resyncNativeCursor()
+      await Promise.resolve()
+      expect(nativeWin.webContents.send).not.toHaveBeenCalled()
+    } finally {
+      fallbackHost.dispose()
+      nativeHost.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 })
