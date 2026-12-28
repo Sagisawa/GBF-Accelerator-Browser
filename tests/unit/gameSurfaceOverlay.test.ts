@@ -241,57 +241,67 @@ describe('GameSurfaceOverlay', () => {
   })
 
   it('arbitrates interactive state across layers and short-circuits during active gesture drawing', () => {
-    const onBookmarkInteractiveReset = vi.fn()
-    const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
-    const surface = new GameSurfaceOverlay({
-      preloadDir: 'C:/app/preload',
-      rendererDir: 'C:/app/renderer',
-      onBookmarkInteractiveReset,
-    })
-
+    const originalPlatform = process.platform
     try {
-      surface.init(parent)
-      const bmState = {
-        list: DEFAULT_BOOKMARK_LIST,
-        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+      for (const plat of ['win32', 'darwin'] as const) {
+        Object.defineProperty(process, 'platform', { value: plat, configurable: true })
+        const onBookmarkInteractiveReset = vi.fn()
+        const parent = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+        const surface = new GameSurfaceOverlay({
+          preloadDir: plat === 'darwin' ? '/app/preload' : 'C:/app/preload',
+          rendererDir: plat === 'darwin' ? '/app/renderer' : 'C:/app/renderer',
+          onBookmarkInteractiveReset,
+        })
+
+        try {
+          surface.init(parent)
+          const bmState = {
+            list: DEFAULT_BOOKMARK_LIST,
+            config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+          }
+          const ballState = createDefaultFloatingBallState()
+          ballState.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
+
+          surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
+          surface.floatingBall.syncLayout({
+            visible: true,
+            clipBounds: CLIP_BOUNDS,
+            state: ballState,
+            theme: 'light',
+            language: 'zh',
+          })
+          const win = createdWindows[createdWindows.length - 1]!
+          win.webContents.emit('did-finish-load')
+
+          // Bookmark interactive stays armed even if floating ball reports false.
+          surface.bookmarks.setInteractive(true)
+          surface.floatingBall.setInteractive(false)
+          expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+          // Floating ball dragging suppresses bookmark interactive state.
+          surface.floatingBall.setInteractionActive(true)
+          expect(onBookmarkInteractiveReset).toHaveBeenCalledTimes(1)
+          expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+          // Active gesture drawing forcibly drops interactive state so WM_RBUTTONUP never gets stolen.
+          const expectedIgnoreArgs =
+            plat === 'darwin' ? ([true, { forward: true }] as const) : ([true] as const)
+          surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
+          expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(...expectedIgnoreArgs)
+          surface.bookmarks.setInteractive(true)
+          surface.floatingBall.setInteractive(true)
+          expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(...expectedIgnoreArgs)
+
+          // Fading restores normal arbitration immediately.
+          surface.gesture.fadeOut(GESTURE_FRAME)
+          surface.bookmarks.setInteractive(true)
+          expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+        } finally {
+          surface.dispose()
+        }
       }
-      const ballState = createDefaultFloatingBallState()
-      ballState.balls[0].position = { xRatio: 0.5, yRatio: 0.5 }
-
-      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmState })
-      surface.floatingBall.syncLayout({
-        visible: true,
-        clipBounds: CLIP_BOUNDS,
-        state: ballState,
-        theme: 'light',
-        language: 'zh',
-      })
-      const win = createdWindows[1]!
-      win.webContents.emit('did-finish-load')
-
-      // Bookmark interactive stays armed even if floating ball reports false.
-      surface.bookmarks.setInteractive(true)
-      surface.floatingBall.setInteractive(false)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
-
-      // Floating ball dragging suppresses bookmark interactive state.
-      surface.floatingBall.setInteractionActive(true)
-      expect(onBookmarkInteractiveReset).toHaveBeenCalledTimes(1)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
-
-      // Active gesture drawing forcibly drops interactive state so WM_RBUTTONUP never gets stolen.
-      surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
-      surface.bookmarks.setInteractive(true)
-      surface.floatingBall.setInteractive(true)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
-
-      // Fading restores normal arbitration immediately.
-      surface.gesture.fadeOut(GESTURE_FRAME)
-      surface.bookmarks.setInteractive(true)
-      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
     } finally {
-      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 
