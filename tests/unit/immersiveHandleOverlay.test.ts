@@ -78,6 +78,7 @@ const { createdWindows, cursorPoint, macHelperState, winHelperState, MockBrowser
     constructor(options: Record<string, unknown>) {
       super()
       this.options = options
+      this.visible = options.show !== false
       windows.push(this)
     }
   }

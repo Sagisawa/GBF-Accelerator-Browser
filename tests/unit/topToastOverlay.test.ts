@@ -57,6 +57,7 @@ const { createdWindows, MockBrowserWindow } = vi.hoisted(() => {
     constructor(options: Record<string, unknown>) {
       super()
       this.options = options
+      this.visible = options.show !== false
       windows.push(this)
     }
   }

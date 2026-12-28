@@ -27,6 +27,7 @@ const {
     readonly webContents = new MockWC()
     private destroyed = false
     private visible = false
+    minimized = false
     private alwaysOnTop = false
     private bounds = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -59,11 +60,13 @@ const {
     constructor(options: Record<string, unknown>) {
       super()
       this.options = options
+      this.visible = options.show !== false
       windows.push(this)
     }
 
     isDestroyed = (): boolean => this.destroyed
     isVisible = (): boolean => this.visible
+    isMinimized = (): boolean => this.minimized
     getBounds = () => ({ ...this.bounds })
   }
 
@@ -619,6 +622,307 @@ describe('GameSurfaceOverlay', () => {
       }
       surface.bookmarks.pushState(updatedBmState)
       expect(surface.bookmarks.getCurrentOverlayState()?.config.position).toBe('right')
+    } finally {
+      surface.dispose()
+    }
+  })
+
+  it('never calls showInactive or sends redundant gesture frames when minimizing with a single visible layer', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const bmState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+    }
+    const ballState = createDefaultFloatingBallState()
+
+    try {
+      for (const layer of ['bookmarks', 'floatingBall'] as const) {
+        const parent = new MockOverlayBrowserWindow({})
+        const surface = new GameSurfaceOverlay({
+          preloadDir: '/app/preload',
+          rendererDir: '/app/renderer',
+        })
+        try {
+          surface.init(parent as unknown as Electron.BrowserWindow)
+          const showLayer = (): void => {
+            if (layer === 'bookmarks') {
+              surface.bookmarks.syncLayout({
+                visible: true,
+                clipBounds: CLIP_BOUNDS,
+                state: bmState,
+              })
+            } else {
+              surface.floatingBall.syncLayout({
+                visible: true,
+                clipBounds: CLIP_BOUNDS,
+                state: ballState,
+                theme: 'dark',
+                language: 'zh',
+              })
+            }
+          }
+          const hideLayer = (): void => {
+            if (layer === 'bookmarks') {
+              surface.bookmarks.syncLayout({
+                visible: false,
+                clipBounds: null,
+                state: bmState,
+              })
+            } else {
+              surface.floatingBall.syncLayout({
+                visible: false,
+                clipBounds: null,
+                state: ballState,
+                theme: 'dark',
+                language: 'zh',
+              })
+            }
+          }
+
+          showLayer()
+          const win = createdWindows[createdWindows.length - 1]!
+          win.webContents.emit('did-finish-load')
+          expect(win.isVisible()).toBe(true)
+
+          // AppKit hides the child overlay before emitting `minimize` on the parent.
+          parent.minimized = true
+          ;(win as unknown as { visible: boolean }).visible = false
+          win.showInactive.mockClear()
+          win.hide.mockClear()
+          win.webContents.send.mockClear()
+
+          surface.gesture.hideImmediate()
+          hideLayer()
+
+          expect(win.showInactive).not.toHaveBeenCalled()
+          expect(win.hide).toHaveBeenCalledTimes(1)
+          expect(
+            win.webContents.send.mock.calls.filter(([channel]) => channel === 'gesture:overlayFrame'),
+          ).toHaveLength(0)
+          expect(parent.minimized).toBe(true)
+
+          // After parent restores, the layer shows again normally.
+          parent.minimized = false
+          win.showInactive.mockClear()
+          showLayer()
+          expect(win.showInactive).toHaveBeenCalledTimes(1)
+          expect(win.isVisible()).toBe(true)
+        } finally {
+          surface.dispose()
+        }
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('never calls showInactive during minimize or hide with both layers visible and recovers on restore', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const bmState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+    }
+    const ballState = createDefaultFloatingBallState()
+
+    try {
+      for (const mode of ['minimize', 'hide'] as const) {
+        const parent = new MockOverlayBrowserWindow({})
+        const surface = new GameSurfaceOverlay({
+          preloadDir: '/app/preload',
+          rendererDir: '/app/renderer',
+        })
+        try {
+          surface.init(parent as unknown as Electron.BrowserWindow)
+          surface.bookmarks.syncLayout({
+            visible: true,
+            clipBounds: CLIP_BOUNDS,
+            state: bmState,
+          })
+          surface.floatingBall.syncLayout({
+            visible: true,
+            clipBounds: CLIP_BOUNDS,
+            state: ballState,
+            theme: 'dark',
+            language: 'zh',
+          })
+          const win = createdWindows[createdWindows.length - 1]!
+          win.webContents.emit('did-finish-load')
+          expect(win.isVisible()).toBe(true)
+
+          // AppKit hides the child overlay first when parent minimizes or hides.
+          if (mode === 'minimize') {
+            parent.minimized = true
+          }
+          parent.hide()
+          ;(win as unknown as { visible: boolean }).visible = false
+          win.showInactive.mockClear()
+          win.hide.mockClear()
+          win.webContents.send.mockClear()
+
+          surface.gesture.hideImmediate()
+          surface.bookmarks.syncLayout({
+            visible: false,
+            clipBounds: null,
+            state: bmState,
+          })
+          surface.floatingBall.syncLayout({
+            visible: false,
+            clipBounds: null,
+            state: ballState,
+            theme: 'dark',
+            language: 'zh',
+          })
+
+          expect(win.showInactive).not.toHaveBeenCalled()
+          expect(win.hide).toHaveBeenCalledTimes(1)
+          expect(
+            win.webContents.send.mock.calls.filter(([channel]) => channel === 'gesture:overlayFrame'),
+          ).toHaveLength(0)
+
+          // Restore parent and verify layers re-show cleanly.
+          parent.minimized = false
+          parent.showInactive()
+          surface.bookmarks.syncLayout({
+            visible: true,
+            clipBounds: CLIP_BOUNDS,
+            state: bmState,
+          })
+          surface.floatingBall.syncLayout({
+            visible: true,
+            clipBounds: CLIP_BOUNDS,
+            state: ballState,
+            theme: 'dark',
+            language: 'zh',
+          })
+          expect(win.showInactive).toHaveBeenCalledTimes(1)
+          expect(win.isVisible()).toBe(true)
+        } finally {
+          surface.dispose()
+        }
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('never calls showInactive when hideImmediate() runs on an already hidden surface', () => {
+    const parent = new MockOverlayBrowserWindow({})
+    const surface = new GameSurfaceOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const bmState = {
+        list: DEFAULT_BOOKMARK_LIST,
+        config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+      }
+      surface.bookmarks.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: bmState,
+      })
+      const win = createdWindows[createdWindows.length - 1]!
+      win.webContents.emit('did-finish-load')
+
+      // Already hidden before Boss Key triggers hideImmediate().
+      surface.hideImmediate()
+      win.showInactive.mockClear()
+      win.hide.mockClear()
+
+      surface.hideImmediate()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.hide).not.toHaveBeenCalled()
+    } finally {
+      surface.dispose()
+    }
+  })
+
+  it('never calls showInactive from hide*Layer() or hideImmediate() even while parent stays visible', () => {
+    const parent = new MockOverlayBrowserWindow({})
+    const surface = new GameSurfaceOverlay({
+      preloadDir: '/app/preload',
+      rendererDir: '/app/renderer',
+    })
+    const bmState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+    }
+    const ballState = createDefaultFloatingBallState()
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const showBoth = (): void => {
+        surface.bookmarks.syncLayout({
+          visible: true,
+          clipBounds: CLIP_BOUNDS,
+          state: bmState,
+        })
+        surface.floatingBall.syncLayout({
+          visible: true,
+          clipBounds: CLIP_BOUNDS,
+          state: ballState,
+          theme: 'dark',
+          language: 'zh',
+        })
+      }
+
+      showBoth()
+      const win = createdWindows[createdWindows.length - 1]!
+      win.webContents.emit('did-finish-load')
+      expect(parent.isVisible()).toBe(true)
+      expect(parent.isMinimized()).toBe(false)
+      expect(win.isVisible()).toBe(true)
+
+      // Keep parent visible/unminimized so TransparentOverlayWindow's parent guard is inactive,
+      // isolating GameSurfaceOverlay's `{ allowShow: false }` invariant across all hide paths.
+      ;(win as unknown as { visible: boolean }).visible = false
+      win.showInactive.mockClear()
+      win.hide.mockClear()
+      win.webContents.send.mockClear()
+
+      // 1. hideGestureLayer() while bookmarks + floatingBall remain logically visible
+      surface.gesture.hideImmediate()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.hide).not.toHaveBeenCalled()
+      expect(
+        win.webContents.send.mock.calls.filter(([channel]) => channel === 'gesture:overlayFrame'),
+      ).toHaveLength(0)
+
+      // 2. hideBookmarkLayer() while floatingBall remains logically visible
+      surface.bookmarks.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: bmState,
+      })
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.hide).not.toHaveBeenCalled()
+
+      // 3. hideFloatingBallLayer() while bookmarks remains logically visible
+      showBoth()
+      ;(win as unknown as { visible: boolean }).visible = false
+      win.showInactive.mockClear()
+      win.hide.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.hide).not.toHaveBeenCalled()
+
+      // 4. surface.hideImmediate() with both layers still logically visible while OS hid child
+      showBoth()
+      ;(win as unknown as { visible: boolean }).visible = false
+      win.showInactive.mockClear()
+      win.hide.mockClear()
+      surface.hideImmediate()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(win.hide).toHaveBeenCalledTimes(1)
     } finally {
       surface.dispose()
     }

@@ -464,7 +464,7 @@ export class GameSurfaceOverlay {
     }
   }
 
-  private syncHostVisibilityAndForwarding(): void {
+  private syncHostVisibilityAndForwarding(options?: { allowShow?: boolean }): void {
     const anyVisible = this.bookmarkVisible || this.floatingBallVisible || this.gestureVisible
     if (!anyVisible) {
       this.forceHideHost()
@@ -473,7 +473,7 @@ export class GameSurfaceOverlay {
     const wantsForward = this.bookmarkVisible || this.floatingBallVisible
     this.host.setForwardMouseEvents(wantsForward)
     this.recomputeHostInteractive()
-    if (!this.host.isVisible()) {
+    if (options?.allowShow !== false && !this.host.isVisible()) {
       this.host.showInactive()
     }
   }
@@ -701,7 +701,7 @@ export class GameSurfaceOverlay {
           ),
         )
       }
-      this.syncHostVisibilityAndForwarding()
+      this.syncHostVisibilityAndForwarding({ allowShow: false })
     }
   }
 
@@ -855,7 +855,7 @@ export class GameSurfaceOverlay {
       } else {
         this.floatingBallPendingSnapshot = null
       }
-      this.syncHostVisibilityAndForwarding()
+      this.syncHostVisibilityAndForwarding({ allowShow: false })
     } else {
       this.floatingBallPendingSnapshot = null
     }
@@ -1049,14 +1049,19 @@ export class GameSurfaceOverlay {
   }
 
   private hideGestureLayer(): void {
+    const wasVisible = this.gestureVisible
+    const wasDrawing = this.gestureDrawingActive
+    const hadPending = this.gesturePendingFrame !== null
     this.clearGestureFadeTimer()
     this.gesturePendingFrame = null
     this.gestureVisible = false
     this.gestureDrawingActive = false
     if (!this.host.isAlive()) return
-    this.sendGestureFrame(createHiddenGestureFrame())
-    this.host.setBackgroundThrottling(true)
-    this.syncHostVisibilityAndForwarding()
+    if (wasVisible || wasDrawing || hadPending) {
+      this.sendGestureFrame(createHiddenGestureFrame())
+      this.host.setBackgroundThrottling(true)
+    }
+    this.syncHostVisibilityAndForwarding({ allowShow: false })
     this.maybeRecycleIfIdleAndUnneeded()
   }
 

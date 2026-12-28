@@ -864,8 +864,22 @@ export class TransparentOverlayWindow {
     )
   }
 
+  private isParentWindowHiddenOrMinimized(): boolean {
+    const parent = this.parentWindow
+    if (!parent) return false
+    if (parent.isDestroyed()) return true
+    if (typeof parent.isMinimized === 'function' && parent.isMinimized()) {
+      return true
+    }
+    if (typeof parent.isVisible === 'function' && !parent.isVisible()) {
+      return true
+    }
+    return false
+  }
+
   showInactive(): void {
     if (!this.overlayWindow || this.overlayWindow.isDestroyed()) return
+    if (this.isParentWindowHiddenOrMinimized()) return
     const wasVisible = this.overlayWindow.isVisible()
     if (
       !wasVisible &&

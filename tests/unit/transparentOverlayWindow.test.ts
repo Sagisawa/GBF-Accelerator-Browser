@@ -34,6 +34,7 @@ const {
     readonly webContents = new MockWC()
     private destroyed = false
     private visible = false
+    minimized = false
     private alwaysOnTop = false
     private bounds = { x: 0, y: 0, width: 0, height: 0 }
 
@@ -66,11 +67,13 @@ const {
     constructor(options: Record<string, unknown>) {
       super()
       this.options = options
+      this.visible = options.show !== false
       windows.push(this)
     }
 
     isDestroyed = (): boolean => this.destroyed
     isVisible = (): boolean => this.visible
+    isMinimized = (): boolean => this.minimized
     getBounds = () => ({ ...this.bounds })
   }
 
@@ -244,6 +247,99 @@ describe('TransparentOverlayWindow', () => {
     const prodWin = createdWindows[2]
     expect(prodWin.loadFile).toHaveBeenCalledTimes(1)
     host.dispose()
+  })
+
+  it('blocks showInactive() when parent is minimized, hidden, or destroyed and allows unparented hosts', () => {
+    const parent = new MockOverlayBrowserWindow({})
+
+    // 1. Parent minimized
+    const minimizedHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+    })
+    try {
+      minimizedHost.init(parent as unknown as Electron.BrowserWindow)
+      const win = createdWindows[createdWindows.length - 1]
+      expect(win.isVisible()).toBe(false)
+
+      parent.minimized = true
+      minimizedHost.showInactive()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(minimizedHost.isVisible()).toBe(false)
+
+      // Once restored, showInactive() works again
+      parent.minimized = false
+      minimizedHost.showInactive()
+      expect(win.showInactive).toHaveBeenCalledTimes(1)
+      expect(minimizedHost.isVisible()).toBe(true)
+    } finally {
+      minimizedHost.dispose()
+    }
+
+    // 2. Parent hidden (!parent.isVisible())
+    parent.minimized = false
+    parent.hide()
+    const hiddenHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+    })
+    try {
+      hiddenHost.init(parent as unknown as Electron.BrowserWindow)
+      const win = createdWindows[createdWindows.length - 1]
+      expect(parent.isVisible()).toBe(false)
+
+      hiddenHost.showInactive()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(hiddenHost.isVisible()).toBe(false)
+
+      parent.showInactive()
+      hiddenHost.showInactive()
+      expect(win.showInactive).toHaveBeenCalledTimes(1)
+      expect(hiddenHost.isVisible()).toBe(true)
+    } finally {
+      hiddenHost.dispose()
+    }
+
+    // 3. Parent destroyed
+    const destroyedHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'gameSurfaceOverlayPreload.js',
+      htmlFile: 'gameSurfaceOverlay.html',
+    })
+    try {
+      destroyedHost.init(parent as unknown as Electron.BrowserWindow)
+      const win = createdWindows[createdWindows.length - 1]
+      parent.destroy()
+      expect(parent.isDestroyed()).toBe(true)
+
+      destroyedHost.showInactive()
+      expect(win.showInactive).not.toHaveBeenCalled()
+      expect(destroyedHost.isVisible()).toBe(false)
+    } finally {
+      destroyedHost.dispose()
+    }
+
+    // 4. No parent window: ExtensionNotificationOverlay-style host shows normally
+    const unparentedHost = new TransparentOverlayWindow({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      preloadFile: 'extensionNotificationOverlayPreload.js',
+      htmlFile: 'extensionNotificationOverlay.html',
+    })
+    try {
+      unparentedHost.init()
+      const win = createdWindows[createdWindows.length - 1]
+      unparentedHost.showInactive()
+      expect(win.showInactive).toHaveBeenCalledTimes(1)
+      expect(unparentedHost.isVisible()).toBe(true)
+    } finally {
+      unparentedHost.dispose()
+    }
   })
 })
 
@@ -1983,9 +2079,14 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
 
       // Simulate AppKit miniaturizing parent: OS flips child window's isVisible() to false
       // BEFORE Electron emits mainWindow's `minimize` event.
+      const parentState = parent as unknown as { minimized: boolean; visible: boolean }
+      parentState.minimized = true
+      parentState.visible = false
       ;(sharedWin as unknown as { visible: boolean }).visible = false
       sharedWin.hide.mockClear()
+      sharedWin.showInactive.mockClear()
 
+      surface.gesture.hideImmediate()
       bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
       floatingBallOverlay.syncLayout({
         visible: false,
@@ -1995,12 +2096,18 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
         language: 'zh',
       })
 
+      expect(sharedWin.showInactive).not.toHaveBeenCalled()
       expect(macMouseListeners.size).toBe(0)
       expect(sharedWin.hide).toHaveBeenCalledTimes(1)
 
       // Repeated hide while already hidden must remain a no-op.
       surface.hideImmediate()
+      expect(sharedWin.showInactive).not.toHaveBeenCalled()
       expect(sharedWin.hide).toHaveBeenCalledTimes(1)
+
+      // Restore parent state before Electron emits `restore`.
+      parentState.minimized = false
+      parentState.visible = true
 
       // Even if the OS auto-resurfaces the child window before `restore` fires
       // (isVisible() already true), syncLayout must still re-arm cursor tracking.
@@ -2083,9 +2190,14 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
       expect(winCursorWatchState.listenersByWin.get(parent)?.size).toBe(1)
 
       // Simulate Win32 ShowOwnedPopups(FALSE) clearing visibility before `minimize` runs.
+      const parentState = parent as unknown as { minimized: boolean; visible: boolean }
+      parentState.minimized = true
+      parentState.visible = false
       ;(sharedWin as unknown as { visible: boolean }).visible = false
       sharedWin.hide.mockClear()
+      sharedWin.showInactive.mockClear()
 
+      surface.gesture.hideImmediate()
       bookmarkOverlay.syncLayout({ visible: false, clipBounds: null, state: bookmarkState })
       floatingBallOverlay.syncLayout({
         visible: false,
@@ -2095,7 +2207,13 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
         language: 'zh',
       })
 
+      expect(sharedWin.showInactive).not.toHaveBeenCalled()
       expect(winCursorWatchState.listenersByWin.has(parent)).toBe(false)
+      expect(sharedWin.hide).toHaveBeenCalledTimes(1)
+
+      // Repeated hideImmediate while minimized must never re-show the shared host.
+      surface.hideImmediate()
+      expect(sharedWin.showInactive).not.toHaveBeenCalled()
       expect(sharedWin.hide).toHaveBeenCalledTimes(1)
 
       // If the OS resurfaces a still-hidden overlay, the `show` guard hides it immediately.
@@ -2103,6 +2221,10 @@ describe('GameSurfaceOverlay.gesture & TransparentOverlayWindow recovery', () =>
       sharedWin.emit('show')
       expect(sharedWin.hide).toHaveBeenCalledTimes(2)
       expect(sharedWin.isVisible()).toBe(false)
+
+      // Restore parent state before `restore` runs.
+      parentState.minimized = false
+      parentState.visible = true
 
       // Even if the OS resurfaces before `restore` runs, syncLayout re-arms the watch.
       ;(sharedWin as unknown as { visible: boolean }).visible = true
