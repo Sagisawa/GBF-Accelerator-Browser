@@ -38,13 +38,15 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { shell } from 'electron'
 import { IpcBridge } from '@main/ipc'
 import type {
   CacheDirAccessProbeResult,
   CacheDirReadWriteValidationResult,
 } from '@main/cacheDirSafety'
+import { translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { CacheDirRiskInfo } from '@shared/types'
+import type { CacheDirRiskInfo, EngineMode } from '@shared/types'
 
 afterEach(() => {
   ipcHandlers.clear()
@@ -53,6 +55,9 @@ afterEach(() => {
 })
 
 function setupEngineBridge(overrides?: {
+  mode?: EngineMode
+  managed?: boolean
+  controlPort?: number
   binaryPath?: string | null
   assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
   validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
@@ -61,6 +66,7 @@ function setupEngineBridge(overrides?: {
 }) {
   const shellWc = { id: 1, isDestroyed: () => false }
   const updateDetectedCacheDir = vi.fn()
+  const invalidateAppliedCache = vi.fn()
 
   const runtime = {
     profileId: 'default',
@@ -74,9 +80,10 @@ function setupEngineBridge(overrides?: {
   const bridge = new IpcBridge({
     engineManager: {
       getInfo: () => ({
-        mode: 'spawned',
+        mode: overrides?.mode ?? 'spawned',
+        ...(overrides?.managed !== undefined ? { managed: overrides.managed } : {}),
         proxyPort: 8124,
-        controlPort: 8125,
+        controlPort: overrides?.controlPort ?? 8125,
         binaryPath: overrides?.binaryPath ?? null,
         detectedCacheDir: 'D:\\GBF Accelerator Browser',
       }),
@@ -87,6 +94,7 @@ function setupEngineBridge(overrides?: {
       getState: () => ({ followSystemProxy: false }),
       setFollowSystemProxy: vi.fn(),
       syncIfNeeded: vi.fn(),
+      invalidateAppliedCache,
     } as never,
     appSettingsManager: {
       getSettings: () => ({ language: 'zh' }),
@@ -121,6 +129,7 @@ function setupEngineBridge(overrides?: {
     bridge,
     shellEvent: { sender: shellWc },
     updateDetectedCacheDir,
+    invalidateAppliedCache,
   }
 }
 
@@ -346,5 +355,91 @@ describe('engineIpc cache directory guards', () => {
     }
     expect(fetchSpy).not.toHaveBeenCalled()
     bridge.dispose()
+  })
+
+  it('opens external web console for managed spawned and attached modes, invalidating managed proxy cache only for spawned', async () => {
+    const openExternalMock = vi.mocked(shell.openExternal)
+
+    const spawned = setupEngineBridge({ mode: 'spawned', managed: true, controlPort: 18125 })
+    const spawnedHandler = ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!
+    await expect(spawnedHandler(spawned.shellEvent)).resolves.toEqual({ ok: true })
+    expect(openExternalMock).toHaveBeenCalledWith('http://127.0.0.1:18125/')
+    expect(spawned.invalidateAppliedCache).toHaveBeenCalledTimes(1)
+    spawned.bridge.dispose()
+
+    openExternalMock.mockClear()
+    const attached = setupEngineBridge({ mode: 'attached', managed: false, controlPort: 8125 })
+    const attachedHandler = ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!
+    await expect(attachedHandler(attached.shellEvent)).resolves.toEqual({ ok: true })
+    expect(openExternalMock).toHaveBeenCalledWith('http://127.0.0.1:8125/')
+    expect(attached.invalidateAppliedCache).not.toHaveBeenCalled()
+    attached.bridge.dispose()
+  })
+
+  it('blocks ENGINE_OPEN_CONSOLE for legacy unmanaged spawned binaries, active cache migration, and disconnected engines', async () => {
+    const openExternalMock = vi.mocked(shell.openExternal)
+
+    const legacy = setupEngineBridge({ mode: 'spawned', managed: false, controlPort: 8125 })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(legacy.shellEvent),
+    ).resolves.toEqual({
+      ok: false,
+      error: translate('zh', 'accelerator.consoleManagedRequired'),
+    })
+    expect(legacy.invalidateAppliedCache).not.toHaveBeenCalled()
+    legacy.bridge.dispose()
+
+    const migrating = setupEngineBridge({
+      mode: 'spawned',
+      managed: true,
+      controlPort: 8125,
+      migrationRunning: true,
+    })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(migrating.shellEvent),
+    ).resolves.toEqual({
+      ok: false,
+      error: translate('zh', 'accelerator.consoleMigrationInProgress'),
+    })
+    expect(migrating.invalidateAppliedCache).not.toHaveBeenCalled()
+    migrating.bridge.dispose()
+
+    const disconnected = setupEngineBridge({ mode: 'unavailable', controlPort: 8125 })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(disconnected.shellEvent),
+    ).resolves.toEqual({
+      ok: false,
+      error: translate('zh', 'accelerator.consoleNotConnected'),
+    })
+    disconnected.bridge.dispose()
+
+    const outOfRange = setupEngineBridge({ mode: 'spawned', managed: true, controlPort: 70000 })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(outOfRange.shellEvent),
+    ).resolves.toEqual({
+      ok: false,
+      error: translate('zh', 'accelerator.consoleNotConnected'),
+    })
+    outOfRange.bridge.dispose()
+
+    expect(openExternalMock).not.toHaveBeenCalled()
+  })
+
+  it('includes the manual console URL when shell.openExternal fails', async () => {
+    const openExternalMock = vi.mocked(shell.openExternal)
+    openExternalMock.mockRejectedValueOnce(new Error('No application associated'))
+
+    const spawned = setupEngineBridge({ mode: 'spawned', managed: true, controlPort: 18125 })
+    await expect(
+      ipcHandlers.get(IPC_CHANNELS.ENGINE_OPEN_CONSOLE)!(spawned.shellEvent),
+    ).resolves.toEqual({
+      ok: false,
+      error: translate('zh', 'accelerator.consoleOpenFailed', {
+        url: 'http://127.0.0.1:18125/',
+        error: 'No application associated',
+      }),
+    })
+    expect(spawned.invalidateAppliedCache).not.toHaveBeenCalled()
+    spawned.bridge.dispose()
   })
 })

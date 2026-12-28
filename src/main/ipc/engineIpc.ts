@@ -852,19 +852,32 @@ export function registerEngineIpc(ctx: IpcContext): void {
     IPC_CHANNELS.ENGINE_OPEN_CONSOLE,
     async () => {
       const info = ctx.engineManager.getInfo()
-      if (info.mode === 'spawned') {
-        return { ok: false, error: ctx.t('accelerator.consoleSpawnedOnly') }
-      }
-      if (info.mode !== 'attached' || !Number.isInteger(info.controlPort) || info.controlPort <= 0) {
+      if (
+        (info.mode !== 'attached' && info.mode !== 'spawned') ||
+        !Number.isInteger(info.controlPort) ||
+        info.controlPort <= 0 ||
+        info.controlPort > 65535
+      ) {
         return { ok: false, error: ctx.t('accelerator.consoleNotConnected') }
       }
+      if (info.mode === 'spawned' && info.managed === false) {
+        return { ok: false, error: ctx.t('accelerator.consoleManagedRequired') }
+      }
+      if (info.mode === 'spawned' && ctx.cacheDirMigrationService?.isRunning()) {
+        return { ok: false, error: ctx.t('accelerator.consoleMigrationInProgress') }
+      }
+      const consoleUrl = `http://127.0.0.1:${info.controlPort}/`
       try {
-        await shell.openExternal(`http://127.0.0.1:${info.controlPort}/`)
+        await shell.openExternal(consoleUrl)
+        if (info.mode === 'spawned') {
+          ctx.managedProxyManager.invalidateAppliedCache?.()
+        }
         return { ok: true }
       } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err)
         return {
           ok: false,
-          error: err instanceof Error ? err.message : String(err),
+          error: ctx.t('accelerator.consoleOpenFailed', { url: consoleUrl, error: detail }),
         }
       }
     },

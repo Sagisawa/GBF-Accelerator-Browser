@@ -115,6 +115,7 @@ describe('EngineManager', () => {
 
     const info = await manager.start()
     expect(info.mode).toBe('spawned')
+    expect(info.managed).toBe(false)
     expect(info.error).toBeNull()
     expect(spawnCalls).toHaveLength(2)
     expect(spawnCalls[0]).toContain('-watch-stdin')
@@ -167,6 +168,7 @@ describe('EngineManager', () => {
 
     const info = await manager.start()
     expect(info.mode).toBe('spawned')
+    expect(info.managed).toBe(false)
     expect(info.error).toBeNull()
     expect(spawnCalls).toHaveLength(2)
     expect(spawnCalls[0]).toContain('-managed')
@@ -245,6 +247,7 @@ describe('EngineManager', () => {
 
     const info = await manager.start()
     expect(info.mode).toBe('spawned')
+    expect(info.managed).toBe(false)
     expect(info.error).toBeNull()
     expect(spawnCalls).toHaveLength(2)
     expect(spawnCalls[0]).toContain('-watch-stdin')
@@ -317,6 +320,7 @@ describe('EngineManager', () => {
 
     const info = await manager.start()
     expect(info.mode).toBe('spawned')
+    expect(info.managed).toBe(true)
     expect(info.error).toBeNull()
     expect(events).toContain('probe-summary')
     expect(events).toContain('ready-by-tcp')
@@ -655,6 +659,7 @@ describe('EngineManager', () => {
     const attachedInfo = await attachedManager.start()
     expect(attachedInfo).toMatchObject({
       mode: 'attached',
+      managed: false,
       proxyPort: 18124,
       controlPort: 8125,
       detectedCacheDir: 'D:\\ExistingCache\\https',
@@ -687,6 +692,7 @@ describe('EngineManager', () => {
 
     const spawnedInfo = await spawnedManager.start()
     expect(spawnedInfo.mode).toBe('spawned')
+    expect(spawnedInfo.managed).toBe(true)
     expect(spawnedInfo.detectedCacheDir).toBe(persistedCacheDir)
     expect(spawnedInfo.cacheSource).toBe('persisted-config')
 

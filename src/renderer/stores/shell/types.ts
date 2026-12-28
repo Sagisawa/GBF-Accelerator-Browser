@@ -69,6 +69,7 @@ export interface MigrateStandardResult {
 
 export interface GoRuntimeStatus {
   version?: string
+  managed?: boolean
   platform?: string
   proxy_running?: boolean
   listen_port?: number

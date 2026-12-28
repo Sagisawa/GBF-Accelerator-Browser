@@ -55,6 +55,8 @@ export interface ManagedProxyState {
 
 export interface EngineInfo {
   mode: EngineMode
+  /** True when a spawned sidecar was launched with `-managed` host guards active. */
+  managed?: boolean
   proxyPort: number
   controlPort: number
   binaryPath: string | null

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ExternalLink, RefreshCw, ShieldCheck } from 'lucide-vue-next'
 import { useShellStore } from '../stores/shellStore'
 import { useI18n } from '../i18n'
@@ -18,6 +18,80 @@ const { t } = useI18n()
 
 const isConnected = computed(() => store.engineInfo.mode !== 'unavailable')
 const isAttached = computed(() => store.engineInfo.mode === 'attached')
+const isSpawnedManagedSupported = computed(
+  () =>
+    store.engineInfo.mode === 'spawned' &&
+    (store.engineInfo.managed !== undefined
+      ? store.engineInfo.managed
+      : store.runtimeStatus?.managed !== false),
+)
+const canOpenConsole = computed(() => isAttached.value || isSpawnedManagedSupported.value)
+const isConsoleBlockedByMigration = computed(
+  () => store.engineInfo.mode === 'spawned' && Boolean(store.cacheMigrationProgress?.active),
+)
+const openConsoleTooltip = computed(() => {
+  if (isConsoleBlockedByMigration.value) {
+    return t('accelerator.consoleMigrationInProgress')
+  }
+  return isAttached.value
+    ? t('accelerator.openConsoleTip')
+    : t('accelerator.openConsoleManagedTip')
+})
+
+const CONSOLE_FOCUS_REFRESH_THROTTLE_MS = 1500
+const openingConsole = ref(false)
+const consoleOpenError = ref<string | null>(null)
+let isUnmounted = false
+let consoleFocusListenerAttached = false
+let lastConsoleFocusRefreshAt = 0
+
+watch(
+  () => store.engineInfo.mode,
+  () => {
+    consoleOpenError.value = null
+  },
+)
+
+function handleConsoleReturnFocus(): void {
+  if (!isConnected.value || store.layout.rightCollapsed) return
+  const now = Date.now()
+  if (now - lastConsoleFocusRefreshAt < CONSOLE_FOCUS_REFRESH_THROTTLE_MS) return
+  lastConsoleFocusRefreshAt = now
+  void store.refreshEngineState({ includeLogs: false })
+}
+
+function attachConsoleFocusListener(): void {
+  if (isUnmounted || consoleFocusListenerAttached) return
+  consoleFocusListenerAttached = true
+  window.addEventListener('focus', handleConsoleReturnFocus)
+}
+
+onBeforeUnmount(() => {
+  isUnmounted = true
+  if (consoleFocusListenerAttached) {
+    window.removeEventListener('focus', handleConsoleReturnFocus)
+    consoleFocusListenerAttached = false
+  }
+})
+
+async function handleOpenEngineConsole(): Promise<void> {
+  if (isConsoleBlockedByMigration.value || openingConsole.value) return
+  openingConsole.value = true
+  consoleOpenError.value = null
+  try {
+    const res = await store.openEngineConsole()
+    if (res.ok) {
+      attachConsoleFocusListener()
+    } else if (res.error) {
+      consoleOpenError.value = res.error
+      if (store.statusMessage === res.error) {
+        store.statusMessage = null
+      }
+    }
+  } finally {
+    openingConsole.value = false
+  }
+}
 
 const engineModeLabel = computed(() => {
   if (store.engineInfo.mode === 'attached') return t('accelerator.modeAttached')
@@ -172,16 +246,24 @@ const totalApisText = computed(() => {
         </div>
 
         <div class="flex items-center gap-1 shrink-0">
-          <UiButton
-            v-if="isAttached"
-            size="xs"
-            variant="desktop"
-            :title="t('accelerator.openConsoleTip')"
-            @click="store.openEngineConsole()"
+          <span
+            v-if="canOpenConsole"
+            class="inline-flex"
+            :title="isConsoleBlockedByMigration ? openConsoleTooltip : undefined"
           >
-            <template #icon><ExternalLink class="w-3.5 h-3.5 text-sys-blue" /></template>
-            {{ t('accelerator.openConsole') }}
-          </UiButton>
+            <UiButton
+              data-testid="accel-open-console-btn"
+              size="xs"
+              variant="desktop"
+              :loading="openingConsole"
+              :disabled="isConsoleBlockedByMigration"
+              :title="openConsoleTooltip"
+              @click="handleOpenEngineConsole()"
+            >
+              <template #icon><ExternalLink class="w-3.5 h-3.5 text-sys-blue" /></template>
+              {{ t('accelerator.openConsole') }}
+            </UiButton>
+          </span>
           <button
             type="button"
             class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary hover:bg-slate-500/10 active:scale-95 transition-all cursor-pointer"
@@ -195,6 +277,16 @@ const totalApisText = computed(() => {
 
       <UiInsetPanel v-if="store.engineInfo.error" tone="rose" class="text-fs-12 leading-relaxed">
         {{ store.engineInfo.error }}
+      </UiInsetPanel>
+
+      <UiInsetPanel
+        v-if="consoleOpenError"
+        data-testid="accel-open-console-error"
+        tone="rose"
+        role="alert"
+        class="text-fs-12 leading-relaxed select-text break-all"
+      >
+        {{ consoleOpenError }}
       </UiInsetPanel>
 
       <!-- Hero Cache Hit Rate & Distribution -->

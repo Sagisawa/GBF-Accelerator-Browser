@@ -13,6 +13,7 @@ import type { DiagnosticsSink } from './diagnostics'
 interface GoStatusSnippet {
   engine?: string
   version?: string
+  managed?: boolean
   listen_port?: number
   control_port?: number
   cache?: {
@@ -267,6 +268,7 @@ export class EngineManager {
     this.diagnosticsSink = options.diagnosticsSink
     this.info = {
       mode: 'unavailable',
+      managed: false,
       proxyPort: 8124,
       controlPort: 8125,
       binaryPath: null,
@@ -484,6 +486,7 @@ export class EngineManager {
         })
         this.info = {
           mode: 'attached',
+          managed: false,
           proxyPort: running.listen_port,
           controlPort: running.control_port ?? 8125,
           binaryPath: bootstrap.binaryPath,
@@ -606,6 +609,7 @@ export class EngineManager {
         this.info = {
           ...this.info,
           mode: 'unavailable',
+          managed: false,
           detectedCacheDir: effectiveCacheDir,
           cacheSource: effectiveCacheSource,
           error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
@@ -617,6 +621,7 @@ export class EngineManager {
       this.info = {
         ...this.info,
         mode: 'unavailable',
+        managed: false,
         binaryPath: bootstrap.binaryPath,
         baseDir: engineBaseDir,
         detectedCacheDir: effectiveCacheDir,
@@ -687,6 +692,7 @@ export class EngineManager {
         })
 
         let readyStatus: GoStatusSnippet
+        let launchedWithManaged = true
         try {
           readyStatus = await this.spawnSidecarAndWait(
             bootstrap.binaryPath,
@@ -698,6 +704,7 @@ export class EngineManager {
         } catch (err) {
           if (!this.stopping && err instanceof ManagedFlagUnsupportedError) {
             console.warn('[EngineManager] Binary does not support -managed; retrying without it')
+            launchedWithManaged = false
             try {
               readyStatus = await this.spawnSidecarAndWait(
                 bootstrap.binaryPath,
@@ -724,6 +731,7 @@ export class EngineManager {
             }
           } else if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
             console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
+            launchedWithManaged = false
             readyStatus = await this.spawnSidecarAndWait(
               bootstrap.binaryPath,
               engineBaseDir,
@@ -741,8 +749,10 @@ export class EngineManager {
           throw new Error('Engine stopped during startup')
         }
 
+        const isManagedSidecar = launchedWithManaged && readyStatus.managed !== false
         this.info = {
           mode: 'spawned',
+          managed: isManagedSidecar,
           proxyPort,
           controlPort,
           binaryPath: bootstrap.binaryPath,
@@ -759,6 +769,7 @@ export class EngineManager {
           event: 'engine-ready',
           data: {
             mode: 'spawned',
+            managed: isManagedSidecar,
             version: readyStatus.version ?? null,
             proxyPort,
             controlPort,
@@ -769,6 +780,7 @@ export class EngineManager {
         this.info = {
           ...this.info,
           mode: 'unavailable',
+          managed: false,
           error: err instanceof Error ? err.message : String(err),
         }
         this.emitInfoChanged()
@@ -911,6 +923,7 @@ export class EngineManager {
       this.info = {
         ...this.info,
         mode: 'unavailable',
+        managed: false,
         caFingerprint256: null,
         error: `engine exited unexpectedly (code=${code ?? 'null'}, signal=${signal ?? 'null'})`,
       }
