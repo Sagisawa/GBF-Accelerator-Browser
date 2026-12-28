@@ -121,6 +121,7 @@ export interface CompanionMenuModel extends CompanionMenuContext {
   onBack(): void
   onForward(): void
   onReload(): void
+  onHardReload?: () => void
   onToggleAlwaysOnTop(): void
   onToggleQuickSite(): void
   onOpenQuickSite(url: string): void
@@ -152,6 +153,14 @@ export function buildWindowMenuTemplate(
       submenu: [
         { label: t('menus.companionWindow.back'), click: () => model.onBack() },
         { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+        ...(model.onHardReload
+          ? [
+              {
+                label: t('menus.companionWindow.hardReload'),
+                click: () => model.onHardReload?.(),
+              } satisfies MenuItemConstructorOptions,
+            ]
+          : []),
         {
           label: entry.isMuted
             ? t('menus.companionWindow.unmute')
@@ -264,6 +273,15 @@ export function buildToolbarMenuTemplate(
       ...menuIcon('reload'),
       click: () => model.onReload(),
     },
+    ...(model.onHardReload
+      ? [
+          {
+            label: t('menus.companionWindow.hardReload'),
+            ...menuIcon('reload'),
+            click: () => model.onHardReload?.(),
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
     {
       label: entry.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute'),
       ...menuIcon(
@@ -384,6 +402,14 @@ export function buildWebContentsContextMenuTemplate(
     { label: t('menus.companionWindow.back'), enabled: model.canGoBack, click: () => model.onBack() },
     { label: t('menus.companionWindow.forward'), enabled: model.canGoForward, click: () => model.onForward() },
     { label: t('menus.companionWindow.reload'), click: () => model.onReload() },
+    ...(model.onHardReload
+      ? [
+          {
+            label: t('menus.companionWindow.hardReload'),
+            click: () => model.onHardReload?.(),
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
     {
       label: entry.isMuted ? t('menus.companionWindow.unmute') : t('menus.companionWindow.mute'),
       type: 'checkbox',
@@ -443,6 +469,7 @@ export interface ExternalTabContextMenuOptions {
   hasTabsToRight: boolean
   canOpenInNewWindow: boolean
   onReloadTab: () => void
+  onHardReloadTab?: () => void
   onDuplicateTab: () => void
   onCloseTab: () => void
   onCloseOtherTabs: () => void
@@ -459,6 +486,14 @@ export function buildExternalTabContextMenuTemplate(
       label: t('menus.companionWindow.reload'),
       click: () => options.onReloadTab(),
     },
+    ...(options.onHardReloadTab
+      ? [
+          {
+            label: t('menus.companionWindow.hardReload'),
+            click: () => options.onHardReloadTab?.(),
+          } satisfies MenuItemConstructorOptions,
+        ]
+      : []),
     {
       label: t('menus.companionWindow.duplicateTab'),
       enabled: options.canDuplicate,

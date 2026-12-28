@@ -10,6 +10,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   getAddressBarShortcutLabel,
   getAlwaysOnTopShortcutLabel,
+  getHardReloadShortcutLabel,
   getImmersiveModeShortcutLabel,
   getResetWindowOpacityShortcutLabel,
 } from '@shared/platform'
@@ -419,6 +420,17 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     }
     runtime.windowManager.reload()
   })
+  onTypedIpc(ctx, IPC_CHANNELS.NAV_HARD_RELOAD, (event) => {
+    const runtime = ctx.resolveShellRuntime(event.sender)
+    if (!runtime) return
+    if (runtime.windowManager.getLayoutState().gameLoadError) {
+      void ctx.managedProxyManager.syncIfNeeded({ force: true }).finally(() => {
+        runtime.windowManager.reloadIgnoringCache()
+      })
+      return
+    }
+    runtime.windowManager.reloadIgnoringCache()
+  })
   handleTypedIpc(ctx, IPC_CHANNELS.NAV_TOGGLE_MUTE, (event) => {
     const runtime = requireShellRuntime(event.sender)
     return runtime.windowManager.toggleMute()
@@ -446,6 +458,37 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
     const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
     const opacityMenu = buildWindowOpacityMenuItems(ctx, runtime)
     runtime.windowManager.popupToolbarMenu(opacityMenu.submenu, anchorX, undefined, targetWin)
+  })
+
+  const buildReloadMenuItems = (
+    runtime: ProfileRuntime,
+    menuIcon: ReturnType<typeof createToolbarMenuIconHelpers>['menuIcon'],
+  ): MenuItemConstructorOptions[] => [
+    {
+      label: ctx.t('toolbar.reload'),
+      ...menuIcon('reload'),
+      click: () => runtime.windowManager.reload(),
+    },
+    {
+      label: ctx.t('menus.toolbar.hardReload', {
+        shortcut: getHardReloadShortcutLabel(process.platform),
+      }),
+      ...menuIcon('reload'),
+      click: () => runtime.windowManager.reloadIgnoringCache(),
+    },
+  ]
+
+  handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_RELOAD_MENU, (event, anchorX) => {
+    const runtime = requireShellRuntime(event.sender)
+    const targetWin = ctx.resolveSenderWindow(event.sender, runtime)
+    const settings = ctx.appSettingsManager?.getSettings?.()
+    const { menuIcon } = createToolbarMenuIconHelpers(settings?.theme)
+    runtime.windowManager.popupToolbarMenu(
+      buildReloadMenuItems(runtime, menuIcon),
+      anchorX,
+      undefined,
+      targetWin,
+    )
   })
 
   handleTypedIpc(ctx, IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, (event, anchorX, options) => {
@@ -479,11 +522,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
           click: () => runtime.windowManager.goBack(),
         })
       } else if (id === 'reload') {
-        overflowTopItems.push({
-          label: ctx.t('toolbar.reload'),
-          ...menuIcon('reload'),
-          click: () => runtime.windowManager.reload(),
-        })
+        overflowTopItems.push(...buildReloadMenuItems(runtime, menuIcon))
       } else if (id === 'home') {
         overflowTopItems.push({
           label: ctx.t('toolbar.home'),
@@ -550,11 +589,7 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
       !overflowSet.has('reload') &&
       getToolbarItemVisibility(topToolbarConfig, 'reload') === 'hidden'
     ) {
-      overflowTopItems.push({
-        label: ctx.t('toolbar.reload'),
-        ...menuIcon('reload'),
-        click: () => runtime.windowManager.reload(),
-      })
+      overflowTopItems.push(...buildReloadMenuItems(runtime, menuIcon))
     }
     if (options?.floatingBallsOverflowed) {
       overflowTopItems.push({

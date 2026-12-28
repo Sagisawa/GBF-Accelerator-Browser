@@ -40,6 +40,7 @@ import {
   getImmersiveModeShortcutLabel,
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
+  isHardReloadShortcut,
   isImmersiveModeShortcut,
   isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
@@ -1810,6 +1811,10 @@ export class WindowManager {
       this.focusAddressBar()
       return true
     }
+    if (!this.onboardingActive && isHardReloadShortcut(input, process.platform)) {
+      this.reloadIgnoringCache()
+      return true
+    }
     return false
   }
 
@@ -3033,6 +3038,11 @@ export class WindowManager {
       onResetWindowOpacity: () => {
         this.resetWindowOpacity({ fromShortcut: true })
       },
+      onHardReloadGame: () => {
+        if (!this.onboardingActive) {
+          this.reloadIgnoringCache()
+        }
+      },
       trackPopupWindow: (popup, opts) => this.trackPopupWindow(popup, opts),
     })
     win.contentView.addChildView(panelView)
@@ -4080,6 +4090,10 @@ export class WindowManager {
 
   reload(): void {
     this.gameViewCtrl.reload()
+  }
+
+  reloadIgnoringCache(): void {
+    void this.gameViewCtrl.reloadIgnoringCache()
   }
 
   toggleMute(): LayoutState {

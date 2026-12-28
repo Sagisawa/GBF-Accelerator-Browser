@@ -226,6 +226,7 @@ export interface GbfShellApi {
   navigate(url: string): void
   goBack(): void
   reload(): void
+  hardReload(): void
   focusGameView(): void
   setAddressBarFocused(focused: boolean): void
   onFocusAddressBar(cb: () => void): () => void
@@ -233,6 +234,7 @@ export interface GbfShellApi {
   toggleDevTools(): Promise<LayoutState>
   copyCurrentUrl(): Promise<string>
   popupToolbarMoreMenu(anchorX?: number, options?: ToolbarMoreMenuOptions): Promise<void>
+  popupToolbarReloadMenu(anchorX?: number): Promise<void>
   popupToolbarProfileMenu(anchorX?: number): Promise<void>
   popupToolbarUserscriptsMenu(anchorX?: number): Promise<void>
   popupToolbarCustomExtensionsMenu(anchorX?: number): Promise<void>
@@ -539,6 +541,7 @@ const api: GbfShellApi = {
   navigate: (url) => ipcRenderer.send(IPC_CHANNELS.NAV_GO, url),
   goBack: () => ipcRenderer.send(IPC_CHANNELS.NAV_BACK),
   reload: () => ipcRenderer.send(IPC_CHANNELS.NAV_RELOAD),
+  hardReload: () => ipcRenderer.send(IPC_CHANNELS.NAV_HARD_RELOAD),
   focusGameView: () => ipcRenderer.send(IPC_CHANNELS.NAV_FOCUS_GAME_VIEW),
   setAddressBarFocused: (focused) =>
     ipcRenderer.send(IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED, Boolean(focused)),
@@ -548,6 +551,8 @@ const api: GbfShellApi = {
   copyCurrentUrl: () => ipcRenderer.invoke(IPC_CHANNELS.NAV_COPY_CURRENT_URL),
   popupToolbarMoreMenu: (anchorX, options) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, anchorX, options),
+  popupToolbarReloadMenu: (anchorX) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_RELOAD_MENU, anchorX),
   popupToolbarProfileMenu: (anchorX) =>
     ipcRenderer.invoke(IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU, anchorX),
   popupToolbarUserscriptsMenu: (anchorX) =>

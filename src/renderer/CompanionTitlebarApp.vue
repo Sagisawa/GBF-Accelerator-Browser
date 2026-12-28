@@ -588,9 +588,9 @@ onBeforeUnmount(() => {
           type="button"
           class="w-7 h-7 rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all cursor-pointer"
           :class="TOOLBAR_BTN_SURFACE_CLASS"
-          :title="t('menus.companionWindow.reload')"
+          :title="t('menus.companionWindow.reloadTipWithHard')"
           :aria-label="t('menus.companionWindow.reload')"
-          @click="sendAction('reload')"
+          @click="sendAction($event.shiftKey ? 'hardReload' : 'reload')"
         >
           <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>
@@ -717,9 +717,9 @@ onBeforeUnmount(() => {
           type="button"
           class="titlebar-no-drag w-6 h-6 min-[420px]:w-7 min-[420px]:h-7 rounded-lg flex items-center justify-center shrink-0 text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer"
           :class="TOOLBAR_BTN_SURFACE_CLASS"
-          :title="t('menus.companionWindow.reload')"
+          :title="t('menus.companionWindow.reloadTipWithHard')"
           :aria-label="t('menus.companionWindow.reload')"
-          @click="sendAction('reload')"
+          @click="sendAction($event.shiftKey ? 'hardReload' : 'reload')"
         >
           <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
         </button>

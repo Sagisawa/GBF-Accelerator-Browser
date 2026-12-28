@@ -1,6 +1,6 @@
 import { hasNonReloadBookmarkKeymap, type BookmarkItem } from '@shared/bookmarks'
 import type { FloatingBallState } from '@shared/floatingBall'
-import { isWindowsF5ReloadShortcut } from '@shared/platform'
+import { isHardReloadShortcut, isWindowsF5ReloadShortcut } from '@shared/platform'
 
 export interface ShellF5KeyboardStore {
   appMeta: { platform?: NodeJS.Platform }
@@ -10,6 +10,7 @@ export interface ShellF5KeyboardStore {
   bookmarkState: { list: BookmarkItem[] }
   floatingBallState?: FloatingBallState
   reloadGame: () => void
+  hardReloadGame?: () => void
 }
 
 export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
@@ -18,27 +19,32 @@ export function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT'
 }
 
-/** Handles the Windows F5 game reload shortcut from shell renderers with input and keymap guards. */
+/** Handles built-in reload shortcuts (Windows F5 + cross-platform hard reload) from shell renderers. */
 export function handleShellF5ReloadKeyDown(
   event: KeyboardEvent,
   store: ShellF5KeyboardStore,
 ): boolean {
   if (event.defaultPrevented || event.repeat) return false
-  if (
-    !isWindowsF5ReloadShortcut(
-      {
-        type: 'keyDown',
-        key: event.key,
-        code: event.code,
-        alt: event.altKey,
-        shift: event.shiftKey,
-        control: event.ctrlKey,
-        meta: event.metaKey,
-        isAutoRepeat: event.repeat,
-      },
-      store.appMeta.platform,
-    )
-  ) {
+  const shortcutInput = {
+    type: 'keyDown',
+    key: event.key,
+    code: event.code,
+    alt: event.altKey,
+    shift: event.shiftKey,
+    control: event.ctrlKey,
+    meta: event.metaKey,
+    isAutoRepeat: event.repeat,
+  }
+  if (isHardReloadShortcut(shortcutInput, store.appMeta.platform)) {
+    if (store.layout.isStarting) return false
+    if (store.appSettingsLoaded && !store.appSettings.onboardingCompleted) return false
+    if (isEditableKeyboardTarget(event.target)) return false
+    if (typeof store.hardReloadGame !== 'function') return false
+    event.preventDefault()
+    store.hardReloadGame()
+    return true
+  }
+  if (!isWindowsF5ReloadShortcut(shortcutInput, store.appMeta.platform)) {
     return false
   }
   if (store.layout.isStarting) return false

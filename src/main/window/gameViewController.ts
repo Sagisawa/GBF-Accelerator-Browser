@@ -189,6 +189,8 @@ export class GameViewController {
    */
   private readonly zoomSync: DeferredSyncScheduler
   private isGameVisible = true
+  private hardReloadInFlight: Promise<void> | null = null
+  private lastHardReloadAt = 0
   private readonly swipeTargetId: string
   private disposeTrackpadSwipe: (() => void) | null = null
   private extensionContextMenuGroups = new Map<
@@ -1141,6 +1143,47 @@ export class GameViewController {
     wc.reload()
   }
 
+  reloadIgnoringCache(): Promise<void> {
+    const now = Date.now()
+    if (this.hardReloadInFlight) {
+      return this.hardReloadInFlight
+    }
+    if (this.lastHardReloadAt > 0 && now - this.lastHardReloadAt < 250) {
+      return Promise.resolve()
+    }
+    this.lastHardReloadAt = now
+    if (this.gameLoadError) {
+      this.gameLoadError = null
+      this.callbacks.onSyncVisibility()
+      this.callbacks.onStateChanged()
+    }
+    const wc = this.getAliveGameWebContents()
+    if (!wc) {
+      this.ensureGameView(this.currentUrl || this.callbacks.getDefaultEntryUrl())
+      return Promise.resolve()
+    }
+    this.diagnosticsSink?.({
+      category: 'nav',
+      event: 'game-hard-reload',
+      data: { clearHttpCache: true },
+    })
+    const task = (async () => {
+      try {
+        await wc.session?.clearCache?.()
+      } catch {
+        // Best-effort HTTP cache eviction; still proceed with hard reload.
+      }
+      if (!wc.isDestroyed()) {
+        wc.reloadIgnoringCache()
+      }
+    })().finally(() => {
+      this.hardReloadInFlight = null
+      this.lastHardReloadAt = Date.now()
+    })
+    this.hardReloadInFlight = task
+    return task
+  }
+
   toggleMute(): void {
     const wc = this.getAliveGameWebContents()
     if (wc) {
@@ -1423,6 +1466,12 @@ export class GameViewController {
             click: () => this.goForward(),
           },
           { label: this.t('menus.gameMenu.reload'), click: () => this.reload() },
+          {
+            label: this.t('menus.gameMenu.hardReload'),
+            click: () => {
+              void this.reloadIgnoringCache()
+            },
+          },
           { type: 'separator' },
         )
 

@@ -4,6 +4,10 @@ import { app, BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import type { ProfileRuntime } from './profileRuntime'
 import { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
+import {
+  AuditHttpCacheSyncTracker,
+  clearGamePartitionsHttpCache,
+} from './browserHttpCache'
 import { RaidIdAutoPaster } from './raidIdAutoPaste'
 import { TabOverflowMenuWindow } from './tabOverflowMenuWindow'
 import type { IpcBridgeDeps, IpcContext, RuntimeCoordinator } from './ipc/context'
@@ -25,6 +29,7 @@ export class IpcBridge {
   private readonly tabOverflowMenu: TabOverflowMenuWindow
   private readonly bookmarkOverflowMenu: BookmarkOverflowMenuWindow
   private readonly raidIdAutoPaster = new RaidIdAutoPaster()
+  private readonly auditHttpCacheTracker = new AuditHttpCacheSyncTracker()
   private readonly sseController: SseStreamController
   private readonly ctx: IpcContext
   private cachedAppVersion: string | null = null
@@ -42,7 +47,13 @@ export class IpcBridge {
       engineManager: deps.engineManager,
       coordinator: deps.coordinator,
       diagnosticsSink: deps.diagnosticsSink,
-      onStatusPayload: deps.onSseStatusObserved,
+      onStatusPayload: (payload) => {
+        deps.onSseStatusObserved?.(payload)
+        const decision = this.auditHttpCacheTracker.onSseStatus(payload)
+        if (decision.shouldClear) {
+          void this.clearAllGameHttpCaches(decision.reason)
+        }
+      },
     })
     deps.profileManager.setGetLanguage?.(() => deps.appSettingsManager.getSettings().language)
 
@@ -68,6 +79,8 @@ export class IpcBridge {
       tabOverflowMenu: this.tabOverflowMenu,
       bookmarkOverflowMenu: this.bookmarkOverflowMenu,
       raidIdAutoPaster: this.raidIdAutoPaster,
+      auditHttpCacheTracker: this.auditHttpCacheTracker,
+      clearGamePartitionsHttpCache: (reason) => this.clearAllGameHttpCaches(reason),
       resolveRuntime: (sender) => deps.coordinator.resolveRuntimeBySender(sender),
       resolveShellRuntime: (sender) => this.resolveShellRuntime(sender),
       resolveSenderWindow: (sender, runtime) => this.resolveSenderWindow(sender, runtime),
@@ -87,6 +100,15 @@ export class IpcBridge {
       buildDownloadsMenuTemplate: (runtime) => buildDownloadsMenuTemplate(this.ctx, runtime),
       setLogStreamActive: (sender, active) => this.sseController.setLogStreamActive(sender, active),
     }
+  }
+
+  private clearAllGameHttpCaches(reason: string): Promise<unknown> {
+    return clearGamePartitionsHttpCache({
+      runtimes: this.ctx.coordinator.listRuntimes(),
+      profiles: this.ctx.profileManager?.listProfiles?.() ?? [],
+      diagnosticsSink: this.ctx.diagnosticsSink,
+      reason,
+    })
   }
 
   private resolveShellRuntime(sender: WebContents): ProfileRuntime | null {

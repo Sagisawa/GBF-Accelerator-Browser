@@ -17,6 +17,10 @@ import {
   probeCacheDirAccess,
   validateCacheDirReadWrite,
 } from '../cacheDirSafety'
+import {
+  AuditHttpCacheSyncTracker,
+  clearGamePartitionsHttpCache,
+} from '../browserHttpCache'
 import { normalizeCacheDir } from '../cacheDiscovery'
 import { CaPinningRecoveryController } from '../caPinningRecovery'
 import type { DiagnosticsSink } from '../diagnostics'
@@ -461,6 +465,16 @@ export function registerEngineIpc(ctx: IpcContext): void {
     ctx.validateCacheDirReadWrite ?? ((dirPath: string) => validateCacheDirReadWrite(dirPath))
   const probeAccess =
     ctx.probeCacheDirAccess ?? ((dirPath: string) => probeCacheDirAccess(dirPath))
+  const auditHttpCacheTracker = ctx.auditHttpCacheTracker ?? new AuditHttpCacheSyncTracker()
+  const clearBrowserHttpCache = (reason: string): Promise<unknown> =>
+    ctx.clearGamePartitionsHttpCache
+      ? ctx.clearGamePartitionsHttpCache(reason)
+      : clearGamePartitionsHttpCache({
+          runtimes: ctx.coordinator.listRuntimes(),
+          profiles: ctx.profileManager?.listProfiles?.() ?? [],
+          diagnosticsSink: ctx.diagnosticsSink,
+          reason,
+        })
 
   handleTypedIpc(ctx, IPC_CHANNELS.ENGINE_GET_INFO, () => ctx.engineManager.getInfo())
 
@@ -663,6 +677,7 @@ export function registerEngineIpc(ctx: IpcContext): void {
           }
           if (pendingValidatedCacheDir) {
             ctx.engineManager.updateDetectedCacheDir?.(pendingValidatedCacheDir)
+            await clearBrowserHttpCache('cache-dir-changed')
           } else if (
             normalizedPathname === '/api/cache/migrate-standard' &&
             parsed &&
@@ -671,6 +686,19 @@ export function registerEngineIpc(ctx: IpcContext): void {
             const migratedDir = (parsed as { new_dir?: unknown }).new_dir
             if (typeof migratedDir === 'string' && migratedDir.trim()) {
               ctx.engineManager.updateDetectedCacheDir?.(migratedDir)
+            }
+            await clearBrowserHttpCache('cache-dir-migrated')
+          } else if (method === 'POST' && normalizedPathname === '/api/cache/clear') {
+            const ramOnly = targetUrl.searchParams.get('ram_only') === 'true'
+            await clearBrowserHttpCache(ramOnly ? 'cache-clear-ram' : 'cache-clear-all')
+          } else if (method === 'POST' && normalizedPathname === '/api/cache/audit') {
+            auditHttpCacheTracker.markAuditStarted()
+          } else if (method === 'POST' && normalizedPathname === '/api/cache/clear-category') {
+            auditHttpCacheTracker.markClearCategoryStarted()
+          } else if (method === 'GET' && normalizedPathname === '/api/cache/task-status') {
+            const decision = auditHttpCacheTracker.onTaskStatus(parsed)
+            if (decision.shouldClear) {
+              await clearBrowserHttpCache(decision.reason)
             }
           }
         }
@@ -824,10 +852,14 @@ export function registerEngineIpc(ctx: IpcContext): void {
           error: 'Cache migration service unavailable',
         }
       }
-      return ctx.cacheDirMigrationService.migrate({
+      const result = await ctx.cacheDirMigrationService.migrate({
         targetDir: typeof input?.targetDir === 'string' ? input.targetDir : '',
         mode,
       })
+      if (result.ok && !result.cancelled && !result.conflict) {
+        await clearBrowserHttpCache('cache-dir-migrated')
+      }
+      return result
     },
     {
       unauthorizedReturn: () => ({

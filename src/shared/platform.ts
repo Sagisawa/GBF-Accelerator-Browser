@@ -148,6 +148,42 @@ export function isWindowsF5ReloadShortcut(
 }
 
 /**
+ * Returns the platform-appropriate display label for hard reload (ignoring cache)
+ * (`Command+Shift+R` / `⌘⇧R` on macOS, `Ctrl+Shift+R` elsewhere).
+ */
+export function getHardReloadShortcutLabel(
+  platform: NodeJS.Platform | undefined,
+  options?: { compact?: boolean },
+): string {
+  if (platform === 'darwin') {
+    return options?.compact ? '⌘⇧R' : 'Command+Shift+R'
+  }
+  return 'Ctrl+Shift+R'
+}
+
+/**
+ * Matches the built-in hard reload (ignore cache) shortcut against an Electron
+ * `before-input-event` payload: `Command+Shift+R` on macOS, `Ctrl+Shift+R` or
+ * `Ctrl+F5` on Windows/Linux, ignoring auto-repeat.
+ */
+export function isHardReloadShortcut(
+  input: ShortcutInputLike,
+  platform: NodeJS.Platform | undefined,
+): boolean {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return false
+  if (input.alt) return false
+  if (platform === 'darwin') {
+    if (!input.meta || input.control || !input.shift) return false
+    return input.code === 'KeyR' || input.key?.toLowerCase() === 'r'
+  }
+  if (!input.control || input.meta) return false
+  if (input.shift) {
+    return input.code === 'KeyR' || input.key?.toLowerCase() === 'r'
+  }
+  return input.code === 'F5' || input.key?.toUpperCase() === 'F5'
+}
+
+/**
  * Returns the platform-appropriate display label for focusing the address bar
  * (`Command+D` / `⌘D` on macOS, `Alt+D` elsewhere).
  */

@@ -114,6 +114,7 @@ export interface CompanionTitlebarActionHooks {
   back(): void
   forward?(): void
   reload(): void
+  hardReload?(): void
   toggleMute(): void
   toggleAlwaysOnTop(): void
   popupMenu(anchorX?: number): void
@@ -165,6 +166,9 @@ export function dispatchCompanionTitlebarAction(
       return
     case 'reload':
       hooks.reload()
+      return
+    case 'hardReload':
+      hooks.hardReload?.()
       return
     case 'toggleMute':
       hooks.toggleMute()

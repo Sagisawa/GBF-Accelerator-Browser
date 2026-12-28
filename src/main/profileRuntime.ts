@@ -305,6 +305,9 @@ export class ProfileRuntime {
       onFocusAddressBar: () => {
         this.windowManager.focusAddressBar()
       },
+      onHardReloadGame: () => {
+        this.windowManager.reloadIgnoringCache()
+      },
       onBeforeInputEvent: (input, source) =>
         this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId) ||
         this.floatingBallManager.handleBeforeInputEvent(input, source, this.profileId),

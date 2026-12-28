@@ -1171,6 +1171,7 @@ export type CompanionTitlebarAction =
   | 'back'
   | 'forward'
   | 'reload'
+  | 'hardReload'
   | 'toggleMute'
   | 'toggleAlwaysOnTop'
   | 'popupMenu'

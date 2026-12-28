@@ -907,6 +907,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
       | 'back'
       | 'forward'
       | 'reload'
+      | 'hardReload'
       | 'focusAddressBar'
       | 'toggleAlwaysOnTop'
       | 'zoomIn'
@@ -927,6 +928,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     if (cmd === 'back') rt.windowManager.goBack()
     else if (cmd === 'forward') rt.windowManager.goForward()
     else if (cmd === 'reload') rt.windowManager.reload()
+    else if (cmd === 'hardReload') rt.windowManager.reloadIgnoringCache()
     else if (cmd === 'focusAddressBar') rt.windowManager.focusAddressBar()
     else if (cmd === 'toggleAlwaysOnTop') {
       rt.windowManager.toggleAlwaysOnTop({ fromShortcut: true })
@@ -951,6 +953,7 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     onNavigateBack: () => dispatchMenuCommand('back'),
     onNavigateForward: () => dispatchMenuCommand('forward'),
     onReloadGame: () => dispatchMenuCommand('reload'),
+    onHardReloadGame: () => dispatchMenuCommand('hardReload'),
     onFocusAddressBar: () => dispatchMenuCommand('focusAddressBar'),
     onToggleAlwaysOnTop: () => dispatchMenuCommand('toggleAlwaysOnTop'),
     onResetWindowOpacity: () => {

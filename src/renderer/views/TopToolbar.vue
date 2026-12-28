@@ -110,6 +110,16 @@ function reload(): void {
   store.reloadGame()
 }
 
+function hardReload(): void {
+  store.hardReloadGame()
+}
+
+function openReloadMenu(event: MouseEvent): void {
+  const el = event.currentTarget as HTMLElement | null
+  const anchorX = el ? Math.round(el.getBoundingClientRect().left) : undefined
+  void store.popupToolbarReloadMenu(anchorX)
+}
+
 function goHome(): void {
   store.navigateGame(getGameEntryUrl(store.layout.gameEntry, '#mypage'))
 }
@@ -559,6 +569,8 @@ const TOOLBAR_BTN_SURFACE_CLASS =
           :custom-extensions-toolbar-tip="customExtensionsToolbarTip"
           @back="goBack"
           @reload="reload"
+          @hard-reload="hardReload"
+          @reload-menu="openReloadMenu"
           @home="goHome"
           @companion="openCompanionWindow"
           @companion-menu="openCompanionMenu"
@@ -760,6 +772,8 @@ const TOOLBAR_BTN_SURFACE_CLASS =
           :custom-extensions-toolbar-tip="customExtensionsToolbarTip"
           @back="goBack"
           @reload="reload"
+          @hard-reload="hardReload"
+          @reload-menu="openReloadMenu"
           @home="goHome"
           @companion="openCompanionWindow"
           @companion-menu="openCompanionMenu"

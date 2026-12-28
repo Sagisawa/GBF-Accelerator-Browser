@@ -8,7 +8,7 @@ import {
 } from 'electron'
 import type { AppLanguage, AppTheme, GameEntryId } from '@shared/types'
 import { translate } from '@shared/i18n'
-import { isResetWindowOpacityShortcut } from '@shared/platform'
+import { isHardReloadShortcut, isResetWindowOpacityShortcut } from '@shared/platform'
 import { resolveAppIconPath, resolveExtensionWindowIconPath } from './appIcon'
 import {
   GENERIC_EXTENSION_COMPAT_PROFILE,
@@ -30,6 +30,7 @@ export interface CreateExtensionSidePanelViewOptions {
   getCompatProfile?: () => ExtensionCompatProfile | null
   onCompanionOpenRequested?: (url?: string) => void
   onResetWindowOpacity?: () => void
+  onHardReloadGame?: () => void
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
 }
 
@@ -66,10 +67,15 @@ export function createExtensionSidePanelView(
   panelView.webContents.setAudioMuted(options.getAudioMuted())
   resolveCompatProfile().onPopupCreated?.(panelView.webContents)
 
-  if (options.onResetWindowOpacity) {
+  if (options.onResetWindowOpacity || options.onHardReloadGame) {
     panelView.webContents.on('before-input-event', (event, input) => {
-      if (isResetWindowOpacityShortcut(input, process.platform)) {
-        options.onResetWindowOpacity?.()
+      if (options.onResetWindowOpacity && isResetWindowOpacityShortcut(input, process.platform)) {
+        options.onResetWindowOpacity()
+        event.preventDefault()
+        return
+      }
+      if (options.onHardReloadGame && isHardReloadShortcut(input, process.platform)) {
+        options.onHardReloadGame()
         event.preventDefault()
       }
     })

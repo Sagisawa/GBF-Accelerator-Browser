@@ -48,6 +48,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   back: []
   reload: []
+  'hard-reload': []
+  'reload-menu': [event: MouseEvent]
   home: []
   companion: []
   'companion-menu': [event: MouseEvent]
@@ -90,8 +92,10 @@ const isDimmed = computed(() => (props.windowOpacity ?? 1) < 0.995)
     data-testid="toolbar-item-reload"
     class="titlebar-no-drag rounded-lg flex items-center justify-center text-label-secondary hover:text-label-primary transition-all duration-150 cursor-pointer shrink-0"
     :class="[buttonSizeClass, surfaceClass]"
-    :title="t('toolbar.reload')"
-    @click="emit('reload')"
+    :title="t('toolbar.reloadTipWithHard')"
+    :aria-label="t('toolbar.reload')"
+    @click="$event.shiftKey ? emit('hard-reload') : emit('reload')"
+    @contextmenu.prevent="emit('reload-menu', $event)"
   >
     <RefreshCw class="w-3.5 h-3.5" :stroke-width="1.75" />
   </button>

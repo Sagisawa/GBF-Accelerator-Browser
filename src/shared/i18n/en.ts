@@ -53,6 +53,7 @@ export const en: TranslationSchema = {
   toolbar: {
     back: 'Back',
     reload: 'Reload Game',
+    reloadTipWithHard: 'Reload Game (Shift+Click to ignore cache, right-click for more)',
     home: 'My Page (#mypage)',
     companion: 'Open Companion Window (right-click for options)',
     profileTitle: 'Active Account: {name} (click to switch or manage)',
@@ -1391,6 +1392,7 @@ export const en: TranslationSchema = {
     toolbar: {
       currentAccount: 'Account: {name}',
       goToUrl: 'Go to URL... ({shortcut})',
+      hardReload: 'Hard Reload (Ignore Cache · {shortcut})',
       copyUrl: 'Copy Current URL',
       mute: 'Mute',
       unmute: 'Unmute',
@@ -1515,6 +1517,7 @@ export const en: TranslationSchema = {
       back: 'Back',
       forward: 'Forward',
       reload: 'Reload',
+      hardReload: 'Hard Reload (Ignore Cache)',
       cut: 'Cut',
       copy: 'Copy',
       paste: 'Paste',
@@ -1592,6 +1595,8 @@ export const en: TranslationSchema = {
       back: 'Back',
       forward: 'Forward',
       reload: 'Reload',
+      hardReload: 'Hard Reload (Ignore Cache)',
+      reloadTipWithHard: 'Reload (Shift+Click to ignore cache)',
       mute: 'Mute',
       unmute: 'Unmute',
       zoomLabel: 'Zoom ({percent}%)',

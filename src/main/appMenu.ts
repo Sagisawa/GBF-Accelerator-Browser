@@ -7,6 +7,7 @@ export interface MacAppMenuActions {
   onNavigateBack: () => void
   onNavigateForward: () => void
   onReloadGame: () => void
+  onHardReloadGame?: () => void
   onFocusAddressBar?: () => void
   onToggleAlwaysOnTop?: () => void
   onResetWindowOpacity?: () => void
@@ -33,6 +34,7 @@ interface MenuLabels {
   back: string
   forward: string
   reload: string
+  hardReload: string
   focusAddressBar: string
   zoomIn: string
   zoomOut: string
@@ -67,6 +69,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       back: '戻る',
       forward: '進む',
       reload: 'ゲームを再読み込み',
+      hardReload: 'ゲームをスーパーリロード（キャッシュ無視）',
       focusAddressBar: 'URL へ移動...',
       zoomIn: '拡大',
       zoomOut: '縮小',
@@ -100,6 +103,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
       back: 'Back',
       forward: 'Forward',
       reload: 'Reload Game',
+      hardReload: 'Hard Reload Game (Ignore Cache)',
       focusAddressBar: 'Go to URL...',
       zoomIn: 'Zoom In',
       zoomOut: 'Zoom Out',
@@ -132,6 +136,7 @@ function getMenuLabels(language: AppLanguage, appName: string): MenuLabels {
     back: '后退',
     forward: '前进',
     reload: '刷新游戏页',
+    hardReload: '强制刷新游戏页（忽略缓存）',
     focusAddressBar: '跳转到网址...',
     zoomIn: '放大',
     zoomOut: '缩小',
@@ -202,6 +207,15 @@ export function buildMacApplicationMenuTemplate(
           accelerator: 'Cmd+R',
           click: () => actions.onReloadGame(),
         },
+        ...(actions.onHardReloadGame
+          ? [
+              {
+                label: L.hardReload,
+                accelerator: 'Cmd+Shift+R',
+                click: () => actions.onHardReloadGame?.(),
+              } satisfies MenuItemConstructorOptions,
+            ]
+          : []),
         {
           label: L.focusAddressBar,
           accelerator: 'Cmd+D',

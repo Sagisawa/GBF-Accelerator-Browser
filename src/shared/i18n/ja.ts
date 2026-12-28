@@ -53,6 +53,7 @@ export const ja: TranslationSchema = {
   toolbar: {
     back: '戻る',
     reload: 'ページを更新',
+    reloadTipWithHard: 'ページを更新（Shift+クリックでキャッシュ無視、右クリックで詳細）',
     home: 'マイページへ (#mypage)',
     companion: 'コンパニオン窓を開く（右クリックで詳細）',
     profileTitle: '現在のアカウント：{name}（クリックで切替・管理）',
@@ -1391,6 +1392,7 @@ export const ja: TranslationSchema = {
     toolbar: {
       currentAccount: '現在のアカウント：{name}',
       goToUrl: 'URL へ移動... ({shortcut})',
+      hardReload: 'スーパーリロード（キャッシュ無視 · {shortcut}）',
       copyUrl: '現在の URL をコピー',
       mute: 'ミュート',
       unmute: 'ミュート解除',
@@ -1515,6 +1517,7 @@ export const ja: TranslationSchema = {
       back: '戻る',
       forward: '進む',
       reload: '再読み込み',
+      hardReload: 'スーパーリロード（キャッシュ無視）',
       cut: '切り取り',
       copy: 'コピー',
       paste: '貼り付け',
@@ -1592,6 +1595,8 @@ export const ja: TranslationSchema = {
       back: '戻る',
       forward: '進む',
       reload: '再読み込み',
+      hardReload: 'スーパーリロード（キャッシュ無視）',
+      reloadTipWithHard: '再読み込み（Shift+クリックでキャッシュ無視）',
       mute: 'ミュート',
       unmute: 'ミュート解除',
       zoomLabel: '拡大率 ({percent}%)',

@@ -71,14 +71,16 @@ describe('CompanionTitlebarApp.vue', () => {
       expect(moreBtn.find('span.bg-sky-500').exists()).toBe(true)
 
       const backBtn = wrapper.find(`button[title="${translate('zh', 'menus.companionWindow.back')}"]`)
-      const reloadBtn = wrapper.find(`button[title="${translate('zh', 'menus.companionWindow.reload')}"]`)
+      const reloadBtn = wrapper.find(`button[title="${translate('zh', 'menus.companionWindow.reloadTipWithHard')}"]`)
       await backBtn.trigger('click')
       await reloadBtn.trigger('click')
+      await reloadBtn.trigger('click', { shiftKey: true })
       await muteBtn.trigger('click')
       await moreBtn.trigger('click')
 
       expect(sendAction).toHaveBeenCalledWith({ action: 'back' })
       expect(sendAction).toHaveBeenCalledWith({ action: 'reload' })
+      expect(sendAction).toHaveBeenCalledWith({ action: 'hardReload' })
       expect(sendAction).toHaveBeenCalledWith({ action: 'toggleMute' })
       expect(sendAction).toHaveBeenCalledWith(expect.objectContaining({ action: 'popupMenu' }))
 

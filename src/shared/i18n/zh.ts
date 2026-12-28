@@ -51,6 +51,7 @@ export const zh = {
   toolbar: {
     back: '后退',
     reload: '刷新游戏页',
+    reloadTipWithHard: '刷新游戏页（Shift+点击强制忽略缓存，右键更多）',
     home: '返回游戏主页 (#mypage)',
     companion: '打开同账号伴随窗（右键可选打开方式）',
     profileTitle: '当前账号：{name}（点击切换或管理多账号）',
@@ -1386,6 +1387,7 @@ export const zh = {
     toolbar: {
       currentAccount: '当前账号：{name}',
       goToUrl: '跳转到网址... ({shortcut})',
+      hardReload: '强制刷新（忽略缓存 · {shortcut}）',
       copyUrl: '复制当前网址',
       mute: '静音',
       unmute: '取消静音',
@@ -1510,6 +1512,7 @@ export const zh = {
       back: '后退',
       forward: '前进',
       reload: '重新加载',
+      hardReload: '强制重新加载（忽略缓存）',
       cut: '剪切',
       copy: '复制',
       paste: '粘贴',
@@ -1587,6 +1590,8 @@ export const zh = {
       back: '后退',
       forward: '前进',
       reload: '重新加载',
+      hardReload: '强制重新加载（忽略缓存）',
+      reloadTipWithHard: '重新加载（Shift+点击强制忽略缓存）',
       mute: '静音',
       unmute: '取消静音',
       zoomLabel: '缩放 ({percent}%)',

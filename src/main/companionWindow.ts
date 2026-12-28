@@ -59,6 +59,7 @@ import {
   getAlwaysOnTopShortcutLabel,
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
+  isHardReloadShortcut,
   isResetWindowOpacityShortcut,
   isWindowsF5ReloadShortcut,
 } from '@shared/platform'
@@ -273,6 +274,10 @@ export class CompanionWindowManager {
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
+  private readonly hardReloadStateByWc = new WeakMap<
+    Electron.WebContents,
+    { inFlight: boolean; lastAt: number }
+  >()
   private bookmarksVersion = 1
   private lastEnsuredFaviconsVersion = 0
 
@@ -1344,6 +1349,11 @@ export class CompanionWindowManager {
           this.focusEntryAddressBar(entry)
           return
         }
+        if (isHardReloadShortcut(input, process.platform)) {
+          event.preventDefault()
+          this.reloadEntryIgnoringCache(entry)
+          return
+        }
         if (
           isWindowsF5ReloadShortcut(input, process.platform) &&
           !this.bookmarkManager?.hasNonReloadBookmarkForKey('F5') &&
@@ -1733,6 +1743,36 @@ export class CompanionWindowManager {
     if (!wc.isDestroyed()) {
       wc.reload()
     }
+  }
+
+  private reloadEntryIgnoringCache(entry: CompanionWindowEntry): void {
+    const wc = entry.gameView.webContents
+    if (wc.isDestroyed()) return
+    const now = Date.now()
+    const prev = this.hardReloadStateByWc.get(wc)
+    if (prev?.inFlight || (prev && prev.lastAt > 0 && now - prev.lastAt < 250)) {
+      return
+    }
+    if (entry.windowKind === 'external') {
+      this.hardReloadStateByWc.set(wc, { inFlight: false, lastAt: now })
+      wc.reloadIgnoringCache()
+      return
+    }
+    const state = { inFlight: true, lastAt: now }
+    this.hardReloadStateByWc.set(wc, state)
+    void (async () => {
+      try {
+        await wc.session?.clearCache?.()
+      } catch {
+        // Best-effort HTTP cache eviction; still proceed with hard reload.
+      }
+      if (!wc.isDestroyed()) {
+        wc.reloadIgnoringCache()
+      }
+    })().finally(() => {
+      state.inFlight = false
+      state.lastAt = Date.now()
+    })
   }
 
   private registerOverlayManagers(entry: CompanionWindowEntry): void {
@@ -2226,6 +2266,9 @@ export class CompanionWindowManager {
       onReloadTab: () => {
         if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload()
       },
+      onHardReloadTab: () => {
+        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reloadIgnoringCache()
+      },
       onDuplicateTab: () => this.duplicateExternalTab(entry, tabId),
       onCloseTab: () => this.closeExternalTab(entry, tabId),
       onCloseOtherTabs: () => this.closeOtherExternalTabs(entry, tabId),
@@ -2356,6 +2399,11 @@ export class CompanionWindowManager {
       if (isFocusAddressBarShortcut(input, process.platform)) {
         event.preventDefault()
         this.focusEntryAddressBar(entry)
+        return
+      }
+      if (isHardReloadShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.reloadEntryIgnoringCache(entry)
         return
       }
       if (
@@ -2613,6 +2661,11 @@ export class CompanionWindowManager {
         this.focusEntryAddressBar(entry)
         return
       }
+      if (isHardReloadShortcut(input, process.platform)) {
+        event.preventDefault()
+        this.reloadEntryIgnoringCache(entry)
+        return
+      }
       if (
         this.bookmarkManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey) ||
         this.floatingBallManager?.handleBeforeInputEvent(input, 'game', entry.runtimeKey)
@@ -2730,6 +2783,7 @@ export class CompanionWindowManager {
       onBack: () => this.goBackEntry(entry),
       onForward: () => this.goForwardEntry(entry),
       onReload: () => this.reloadEntry(entry),
+      onHardReload: () => this.reloadEntryIgnoringCache(entry),
       onToggleAlwaysOnTop: () => this.toggleEntryAlwaysOnTop(entry),
       onToggleQuickSite: () => this.toggleEntryQuickSite(entry),
       onOpenQuickSite: (url) => {
@@ -2963,6 +3017,7 @@ export class CompanionWindowManager {
       back: () => this.goBackEntry(entry),
       forward: () => this.goForwardEntry(entry),
       reload: () => this.reloadEntry(entry),
+      hardReload: () => this.reloadEntryIgnoringCache(entry),
       toggleMute: () => this.toggleEntryMute(entry),
       toggleAlwaysOnTop: () => this.toggleEntryAlwaysOnTop(entry),
       popupMenu: (anchorX) => this.popupEntryToolbarMenu(entry, anchorX),
@@ -3830,6 +3885,7 @@ export class CompanionWindowManager {
       | 'back'
       | 'forward'
       | 'reload'
+      | 'hardReload'
       | 'focusAddressBar'
       | 'toggleAlwaysOnTop'
       | 'zoomIn'
@@ -3843,6 +3899,7 @@ export class CompanionWindowManager {
       if (cmd === 'back') this.goBackEntry(entry)
       else if (cmd === 'forward') this.goForwardEntry(entry)
       else if (cmd === 'reload') this.reloadEntry(entry)
+      else if (cmd === 'hardReload') this.reloadEntryIgnoringCache(entry)
       else if (cmd === 'focusAddressBar') this.focusEntryAddressBar(entry)
       else if (cmd === 'toggleAlwaysOnTop') this.toggleEntryAlwaysOnTop(entry)
       else if (cmd === 'zoomIn')

@@ -182,6 +182,14 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     window.gbfShell?.reload?.()
   }
 
+  function hardReloadGame(): void {
+    window.gbfShell?.hardReload?.()
+  }
+
+  async function popupToolbarReloadMenu(anchorX?: number): Promise<void> {
+    await window.gbfShell?.popupToolbarReloadMenu?.(anchorX)
+  }
+
   function navigateGame(url: string): void {
     window.gbfShell?.navigate?.(url)
   }
@@ -848,6 +856,8 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     closeAllCompanions,
     goBackGame,
     reloadGame,
+    hardReloadGame,
+    popupToolbarReloadMenu,
     navigateGame,
     focusGameView,
     setAddressBarFocused,

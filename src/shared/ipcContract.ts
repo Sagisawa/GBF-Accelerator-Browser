@@ -173,6 +173,7 @@ export interface IpcInvokeContract {
     args: [anchorX?: number, options?: ToolbarMoreMenuOptions]
     result: void
   }
+  [IPC_CHANNELS.TOOLBAR_POPUP_RELOAD_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_PROFILE_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_USERSCRIPTS_MENU]: { args: [anchorX?: number]; result: void }
   [IPC_CHANNELS.TOOLBAR_POPUP_CUSTOM_EXTENSIONS_MENU]: { args: [anchorX?: number]; result: void }
@@ -586,6 +587,7 @@ export interface IpcSendContract {
   [IPC_CHANNELS.NAV_GO]: [url: string]
   [IPC_CHANNELS.NAV_BACK]: []
   [IPC_CHANNELS.NAV_RELOAD]: []
+  [IPC_CHANNELS.NAV_HARD_RELOAD]: []
   [IPC_CHANNELS.NAV_FOCUS_GAME_VIEW]: []
   [IPC_CHANNELS.NAV_SET_ADDRESS_BAR_FOCUSED]: [focused: boolean]
   [IPC_CHANNELS.TOOLBAR_SET_TAB_OVERFLOW_AVAILABLE]: [available?: unknown]

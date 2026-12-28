@@ -13,6 +13,7 @@ import type {
 } from '../cacheDirSafety'
 import type { AppSettingsManager } from '../appSettingsManager'
 import type { BookmarkManager } from '../bookmarkManager'
+import type { AuditHttpCacheSyncTracker } from '../browserHttpCache'
 import type { CacheDirMigrationService } from '../cacheDirMigration'
 import type { DataManagementService } from '../dataManagementService'
 import type { DiagnosticsSink } from '../diagnostics'
@@ -94,6 +95,8 @@ export interface IpcContext {
   readonly tabOverflowMenu: TabOverflowMenuWindow
   readonly bookmarkOverflowMenu: BookmarkOverflowMenuWindow
   readonly raidIdAutoPaster: RaidIdAutoPaster
+  readonly auditHttpCacheTracker?: AuditHttpCacheSyncTracker
+  clearGamePartitionsHttpCache?(reason: string): Promise<unknown>
   resolveRuntime(sender: WebContents): ProfileRuntime | null
   resolveShellRuntime(sender: WebContents): ProfileRuntime | null
   resolveSenderWindow(sender: WebContents, runtime: ProfileRuntime): BaseWindow | null

@@ -19,6 +19,7 @@ import { translate } from '@shared/i18n'
 import {
   isAlwaysOnTopShortcut,
   isFocusAddressBarShortcut,
+  isHardReloadShortcut,
   isImmersiveModeShortcut,
   isResetWindowOpacityShortcut,
 } from '@shared/platform'
@@ -95,6 +96,7 @@ export interface ToolPanelWindowOptions {
   onToggleAlwaysOnTop?: () => void
   onResetWindowOpacity?: () => void
   onFocusAddressBar?: () => void
+  onHardReloadGame?: () => void
   onBeforeInputEvent?: (input: Electron.Input, source: 'shell') => boolean
   onWindowFocusChanged?: (focused: boolean) => void
   trackPopupWindow?: (popup: BrowserWindow, options?: { usesAppIcon?: boolean }) => void
@@ -460,6 +462,11 @@ export class ToolPanelWindow {
         event.preventDefault()
         return
       }
+      if (isHardReloadShortcut(input, process.platform)) {
+        this.options.onHardReloadGame?.()
+        event.preventDefault()
+        return
+      }
       if (this.options.onBeforeInputEvent?.(input, 'shell')) {
         event.preventDefault()
       }
@@ -688,6 +695,7 @@ export class ToolPanelWindow {
       getCompatProfile: this.options.getExtensionCompatProfile,
       onCompanionOpenRequested: this.options.onCompanionOpenRequested,
       onResetWindowOpacity: this.options.onResetWindowOpacity,
+      onHardReloadGame: this.options.onHardReloadGame,
       trackPopupWindow: this.options.trackPopupWindow,
     })
     win.contentView.addChildView(panelView)
