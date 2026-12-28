@@ -3,7 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
-import { BOOKMARK_PRESET_COLORS, DEFAULT_BOOKMARK_CONFIG } from '@shared/bookmarks'
+import {
+  BOOKMARK_PRESET_COLORS,
+  DEFAULT_BOOKMARK_CONFIG,
+  MAX_BOOKMARK_CUSTOM_HEIGHT,
+  MAX_BOOKMARK_CUSTOM_WIDTH,
+  MIN_BOOKMARK_CUSTOM_HEIGHT,
+  MIN_BOOKMARK_CUSTOM_WIDTH,
+} from '@shared/bookmarks'
 import { translate } from '@shared/i18n'
 import { useShellStore } from '@renderer/stores/shellStore'
 import BookmarksTab from '@renderer/views/BookmarksTab.vue'
@@ -1255,6 +1262,105 @@ describe('BookmarksTab.vue', () => {
     await buttons[0]!.trigger('click')
     expect(updateConfigSpy).toHaveBeenCalledWith({ topBarOverflowMode: 'collapse' })
     expect(buttons[0]!.classes()).toContain('text-sys-blue')
+
+    wrapper.unmount()
+  })
+
+  it('binds custom bookmark width and height sliders to expanded shared bounds and updates live preview', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: {
+        ...DEFAULT_BOOKMARK_CONFIG,
+        size: 4,
+        customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
+      },
+      list: [],
+    }
+    const updateConfigSpy = vi
+      .spyOn(store, 'updateBookmarkConfig')
+      .mockImplementation(async (patch) => {
+        store.bookmarkState = {
+          ...store.bookmarkState,
+          config: { ...store.bookmarkState.config, ...patch },
+        }
+        return store.bookmarkState
+      })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const widthRange = wrapper.get('[data-testid="bookmarks-custom-width-range"]')
+    const heightRange = wrapper.get('[data-testid="bookmarks-custom-height-range"]')
+    const preview = wrapper.get('[data-testid="bookmarks-custom-size-preview"]')
+
+    expect(widthRange.attributes('min')).toBe(String(MIN_BOOKMARK_CUSTOM_WIDTH))
+    expect(widthRange.attributes('max')).toBe(String(MAX_BOOKMARK_CUSTOM_WIDTH))
+    expect(heightRange.attributes('min')).toBe(String(MIN_BOOKMARK_CUSTOM_HEIGHT))
+    expect(heightRange.attributes('max')).toBe(String(MAX_BOOKMARK_CUSTOM_HEIGHT))
+    expect(wrapper.text()).toContain(`${MIN_BOOKMARK_CUSTOM_WIDTH}×${MIN_BOOKMARK_CUSTOM_HEIGHT} / 7px`)
+    expect(preview.attributes('style')).toContain(`width: ${MIN_BOOKMARK_CUSTOM_WIDTH}px`)
+    expect(preview.attributes('style')).toContain(`height: ${MIN_BOOKMARK_CUSTOM_HEIGHT}px`)
+
+    await widthRange.setValue(String(MAX_BOOKMARK_CUSTOM_WIDTH))
+    expect(updateConfigSpy).toHaveBeenCalledWith({ customWidth: MAX_BOOKMARK_CUSTOM_WIDTH })
+
+    await heightRange.setValue(String(MAX_BOOKMARK_CUSTOM_HEIGHT))
+    expect(updateConfigSpy).toHaveBeenCalledWith({ customHeight: MAX_BOOKMARK_CUSTOM_HEIGHT })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(`${MAX_BOOKMARK_CUSTOM_WIDTH}×${MAX_BOOKMARK_CUSTOM_HEIGHT} / 31px`)
+    expect(preview.attributes('style')).toContain(`width: ${MAX_BOOKMARK_CUSTOM_WIDTH}px`)
+    expect(preview.attributes('style')).toContain(`height: ${MAX_BOOKMARK_CUSTOM_HEIGHT}px`)
+    expect(preview.attributes('style')).toContain('font-size: 31px')
+
+    wrapper.unmount()
+  })
+
+  it('toggles floating bookmark shortcut badges while keeping shortcut labels visible in settings list', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        { name: '首页', url: '#mypage', background: '#297fc8', index: 1, parent: 0, keymap: 'Z' },
+      ],
+    }
+    const updateConfigSpy = vi
+      .spyOn(store, 'updateBookmarkConfig')
+      .mockImplementation(async (patch) => {
+        store.bookmarkState = {
+          ...store.bookmarkState,
+          config: { ...store.bookmarkState.config, ...patch },
+        }
+        return store.bookmarkState
+      })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    const toggle = wrapper.get(
+      `button[role="switch"][aria-label="${translate('zh', 'bookmarks.showKeymapBadgesLabel')}"]`,
+    )
+    const overlaySection = wrapper.get('[data-testid="bookmarks-overlay-section"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    expect(overlaySection.text()).toContain('Z')
+
+    await toggle.trigger('click')
+    await nextTick()
+    expect(updateConfigSpy).toHaveBeenCalledWith({ showKeymapBadges: false })
+    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(overlaySection.text()).toContain('Z')
+
+    await toggle.trigger('click')
+    await nextTick()
+    expect(updateConfigSpy).toHaveBeenCalledWith({ showKeymapBadges: true })
+    expect(toggle.attributes('aria-checked')).toBe('true')
 
     wrapper.unmount()
   })

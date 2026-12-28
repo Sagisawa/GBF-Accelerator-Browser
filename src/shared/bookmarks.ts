@@ -73,6 +73,10 @@ export interface BookmarkConfig {
    * Whether to show semantic icons on floating overlay bookmarks (default: false when omitted).
    */
   showIcons?: boolean
+  /**
+   * Whether to show corner shortcut badges on floating overlay bookmarks (default: true when omitted).
+   */
+  showKeymapBadges?: boolean
 }
 
 export interface BookmarkState {
@@ -147,10 +151,10 @@ export const MIN_BOOKMARK_SCALE = 0.5
 export const MAX_BOOKMARK_SCALE = 2.5
 export const MIN_BOOKMARK_EFFECTIVE_SCALE = 0.5
 export const MAX_BOOKMARK_EFFECTIVE_SCALE = 3.5
-export const MIN_BOOKMARK_CUSTOM_WIDTH = 40
-export const MAX_BOOKMARK_CUSTOM_WIDTH = 120
-export const MIN_BOOKMARK_CUSTOM_HEIGHT = 16
-export const MAX_BOOKMARK_CUSTOM_HEIGHT = 48
+export const MIN_BOOKMARK_CUSTOM_WIDTH = 16
+export const MAX_BOOKMARK_CUSTOM_WIDTH = 240
+export const MIN_BOOKMARK_CUSTOM_HEIGHT = 10
+export const MAX_BOOKMARK_CUSTOM_HEIGHT = 96
 export const MIN_BOOKMARK_OPACITY = 0
 export const MAX_BOOKMARK_OPACITY = 1
 
@@ -466,6 +470,12 @@ export function isBookmarkOverlayIconsEnabled(
   config?: Pick<BookmarkConfig, 'showIcons'> | null,
 ): boolean {
   return config?.showIcons === true
+}
+
+export function isBookmarkOverlayKeymapBadgesEnabled(
+  config?: Pick<BookmarkConfig, 'showKeymapBadges'> | null,
+): boolean {
+  return config?.showKeymapBadges !== false
 }
 
 export function sanitizeTopBarOverflowMode(raw: unknown): TopBarOverflowMode {
@@ -1237,6 +1247,7 @@ export function sanitizeBookmarkConfig(
   const topBarOrder = sanitizeTopBarOrder(src.topBarOrder)
   const topBarOverflowMode = sanitizeTopBarOverflowMode(src.topBarOverflowMode)
   const showIcons = src.showIcons === true ? true : undefined
+  const showKeymapBadges = src.showKeymapBadges === false ? false : undefined
 
   return {
     enabled,
@@ -1258,6 +1269,7 @@ export function sanitizeBookmarkConfig(
     ...(topBarOrder ? { topBarOrder } : {}),
     ...(topBarOverflowMode === 'scroll' ? { topBarOverflowMode: 'scroll' } : {}),
     ...(showIcons === true ? { showIcons: true } : {}),
+    ...(showKeymapBadges === false ? { showKeymapBadges: false } : {}),
   }
 }
 
@@ -1294,6 +1306,9 @@ export function buildBookmarkConfigPatch(
       ? { topBarOverflowMode: sanitizeTopBarOverflowMode(patch.topBarOverflowMode) }
       : {}),
     ...(patch.showIcons !== undefined ? { showIcons: Boolean(patch.showIcons) } : {}),
+    ...(patch.showKeymapBadges !== undefined
+      ? { showKeymapBadges: Boolean(patch.showKeymapBadges) }
+      : {}),
   }
 }
 
@@ -1730,7 +1745,7 @@ export function getBookmarkCustomFontSize(height: number): number {
     typeof height === 'number' && Number.isFinite(height)
       ? height
       : DEFAULT_BOOKMARK_CONFIG.customHeight
-  return Math.max(8, Math.min(16, Math.round(4 + (safeHeight * 2) / 7)))
+  return Math.max(6, Math.min(32, Math.round(4 + (safeHeight * 2) / 7)))
 }
 
 export function computeBookmarkEffectiveScale(

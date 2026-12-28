@@ -2,7 +2,15 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_BOOKMARK_CONFIG, type BookmarkItem, type BookmarkOverlayState } from '@shared/bookmarks'
+import {
+  DEFAULT_BOOKMARK_CONFIG,
+  MAX_BOOKMARK_CUSTOM_HEIGHT,
+  MAX_BOOKMARK_CUSTOM_WIDTH,
+  MIN_BOOKMARK_CUSTOM_HEIGHT,
+  MIN_BOOKMARK_CUSTOM_WIDTH,
+  type BookmarkItem,
+  type BookmarkOverlayState,
+} from '@shared/bookmarks'
 import { createBookmarkOverlayController } from '@renderer/lib/bookmarkOverlayController'
 import { attachBookmarkOverlayMouseHandlers } from '@renderer/lib/bookmarkOverlayInput'
 
@@ -789,6 +797,144 @@ describe('createBookmarkOverlayController two-level sub-bookmark behavior', () =
     expect(rootEl.classList.contains('is-expanded')).toBe(false)
     expect(setInteractive).toHaveBeenLastCalledWith(false)
     expect(setHoveredIndex).toHaveBeenLastCalledWith(null)
+
+    controller.dispose()
+  })
+
+  it('propagates extreme custom dimensions safely across CSS vars, edge offsets, and hit-testing', () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = `
+      <div id="bookmark-viewport">
+        <div id="gbf-bookmark-lacia"></div>
+      </div>
+    `
+    const viewportEl = document.getElementById('bookmark-viewport') as HTMLDivElement
+    const rootEl = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement
+    const setInteractive = vi.fn()
+    const setHoveredIndex = vi.fn()
+    let hitTarget: Element | null = null
+
+    const controller = createBookmarkOverlayController({
+      rootEl,
+      viewportEl,
+      setInteractive,
+      setHoveredIndex,
+      elementFromPoint: () => hitTarget,
+      getViewportRect: () => ({ left: 0, top: 0, width: 320, height: 400 }),
+    })
+
+    const items: BookmarkItem[] = [
+      {
+        name: '首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 1,
+        parent: 0,
+        keymap: 'Z',
+      },
+    ]
+
+    // Minimum custom size with default margin (13): edgeOffset = 16 - 13 = 3px
+    controller.applyState({
+      ...buildOverlayState(items, {
+        hideDelay: -1,
+        size: 4,
+        customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
+        position: 'left',
+        margin: 13,
+      }),
+      effectiveScale: 1,
+      overlayVisible: true,
+      stripWidthPx: 150,
+    })
+    expect(rootEl.style.getPropertyValue('--bm-custom-w')).toBe('16px')
+    expect(rootEl.style.getPropertyValue('--bm-custom-h')).toBe('10px')
+    expect(rootEl.style.getPropertyValue('--bm-custom-font')).toBe('7px')
+    expect(rootEl.style.left).toBe('-3px')
+
+    // Margin larger than customWidth clamps collapsed edge offset to 0px (never positive)
+    controller.applyState({
+      ...buildOverlayState(items, {
+        hideDelay: -1,
+        size: 4,
+        customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
+        position: 'left',
+        margin: 20,
+      }),
+      effectiveScale: 1,
+      overlayVisible: true,
+      stripWidthPx: 150,
+    })
+    expect(rootEl.style.left).toBe('0px')
+
+    // Maximum custom size, right-docked: edgeOffset = 240 - 13 = 227px
+    controller.applyState({
+      ...buildOverlayState(items, {
+        hideDelay: -1,
+        size: 4,
+        customWidth: MAX_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MAX_BOOKMARK_CUSTOM_HEIGHT,
+        position: 'right',
+        margin: 13,
+      }),
+      effectiveScale: 1,
+      overlayVisible: true,
+      stripWidthPx: 288,
+    })
+    expect(rootEl.style.getPropertyValue('--bm-custom-w')).toBe('240px')
+    expect(rootEl.style.getPropertyValue('--bm-custom-h')).toBe('96px')
+    expect(rootEl.style.getPropertyValue('--bm-custom-font')).toBe('31px')
+    expect(rootEl.style.right).toBe('-227px')
+
+    // Expanded column hit-testing spans the full customWidth + 12px from the right edge (320 - 252 = 68)
+    const anchor = rootEl.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')!
+    hitTarget = anchor
+    controller.handlePointerAt(300, 10)
+    expect(rootEl.classList.contains('is-expanded')).toBe(true)
+
+    // Pointer inside the 240+12px column (x=80) enters the 140ms grace period rather than collapsing immediately
+    hitTarget = null
+    controller.handlePointerAt(80, 10)
+    expect(rootEl.classList.contains('is-expanded')).toBe(true)
+
+    // Pointer outside the expanded column (x=60 < 68) collapses immediately
+    controller.handlePointerAt(60, 10)
+    expect(rootEl.classList.contains('is-expanded')).toBe(false)
+    expect(rootEl.style.right).toBe('-227px')
+
+    controller.dispose()
+  })
+
+  it('toggles corner shortcut badges without removing shortcut tooltips', () => {
+    const { rootEl, controller } = mountController()
+    const items: BookmarkItem[] = [
+      {
+        name: '首页',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 1,
+        parent: 0,
+        keymap: 'Z',
+      },
+    ]
+
+    // Default (omitted): badge and tooltip are both present
+    controller.applyState(buildOverlayState(items))
+    const anchor = rootEl.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')!
+    expect(anchor.querySelector('.bookmark-keymap')?.textContent).toBe('Z')
+    expect(anchor.title).toBe('首页 [Z]')
+
+    // Disabled: badge is removed while tooltip still shows the shortcut
+    controller.applyState(buildOverlayState(items, { showKeymapBadges: false }))
+    expect(anchor.querySelector('.bookmark-keymap')).toBeNull()
+    expect(anchor.title).toBe('首页 [Z]')
+
+    // Re-enabled: badge is restored cleanly
+    controller.applyState(buildOverlayState(items, { showKeymapBadges: true }))
+    expect(anchor.querySelector('.bookmark-keymap')?.textContent).toBe('Z')
+    expect(anchor.title).toBe('首页 [Z]')
 
     controller.dispose()
   })

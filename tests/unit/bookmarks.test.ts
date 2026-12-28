@@ -33,12 +33,17 @@ import {
   hasNonReloadBookmarkKeymap,
   hideTopBarActionBookmarksInState,
   isBookmarkOverlayIconsEnabled,
+  isBookmarkOverlayKeymapBadgesEnabled,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
   isLegacyOverlayOnlyBookmarkPayload,
   isTopBarOrderCustomized,
   localizeDefaultBookmarks,
+  MAX_BOOKMARK_CUSTOM_HEIGHT,
+  MAX_BOOKMARK_CUSTOM_WIDTH,
   mergeOverlayBookmarkStatePreservingTopBar,
+  MIN_BOOKMARK_CUSTOM_HEIGHT,
+  MIN_BOOKMARK_CUSTOM_WIDTH,
   moveTopBarBookmarkInState,
   reorderTopBarBookmarkList,
   resolveBookmarkNavigationUrl,
@@ -277,9 +282,35 @@ describe('bookmarks', () => {
       hideDelay: -2,
       margin: 100,
       size: DEFAULT_BOOKMARK_CONFIG.size,
-      customWidth: 120,
-      customHeight: 16,
+      customWidth: MAX_BOOKMARK_CUSTOM_WIDTH,
+      customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
       opacity: 0,
+    })
+    expect(sanitizeBookmarkConfig({ customWidth: 1, customHeight: 999 })).toMatchObject({
+      customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+      customHeight: MAX_BOOKMARK_CUSTOM_HEIGHT,
+    })
+    expect(
+      sanitizeBookmarkConfig({
+        size: 4,
+        customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
+      }),
+    ).toMatchObject({
+      size: 4,
+      customWidth: MIN_BOOKMARK_CUSTOM_WIDTH,
+      customHeight: MIN_BOOKMARK_CUSTOM_HEIGHT,
+    })
+    expect(
+      sanitizeBookmarkConfig({
+        size: 4,
+        customWidth: MAX_BOOKMARK_CUSTOM_WIDTH,
+        customHeight: MAX_BOOKMARK_CUSTOM_HEIGHT,
+      }),
+    ).toMatchObject({
+      size: 4,
+      customWidth: MAX_BOOKMARK_CUSTOM_WIDTH,
+      customHeight: MAX_BOOKMARK_CUSTOM_HEIGHT,
     })
     expect(sanitizeBookmarkConfig({ opacity: 0 }).opacity).toBe(0)
     expect(sanitizeBookmarkConfig({ opacity: 0.05 }).opacity).toBe(0.05)
@@ -291,9 +322,17 @@ describe('bookmarks', () => {
     expect(getBookmarkItemOuterWidth(2)).toBe(62)
     expect(getBookmarkItemOuterWidth(3)).toBe(56)
     expect(getBookmarkItemOuterWidth(4, 90)).toBe(90)
+    expect(computeBookmarkOverlayStripWidth(4, 1, 800, MIN_BOOKMARK_CUSTOM_WIDTH)).toBe(150)
+    expect(computeBookmarkOverlayStripWidth(4, 1, 800, MAX_BOOKMARK_CUSTOM_WIDTH)).toBe(288)
+    expect(computeBookmarkOverlayStripWidth(4, 2, 800, MAX_BOOKMARK_CUSTOM_WIDTH)).toBe(576)
+    expect(computeBookmarkOverlayStripWidth(4, 2, 400, MAX_BOOKMARK_CUSTOM_WIDTH)).toBe(400)
+    expect(getBookmarkCustomFontSize(0)).toBe(6)
+    expect(getBookmarkCustomFontSize(10)).toBe(7)
     expect(getBookmarkCustomFontSize(21)).toBe(10)
     expect(getBookmarkCustomFontSize(24)).toBe(11)
     expect(getBookmarkCustomFontSize(28)).toBe(12)
+    expect(getBookmarkCustomFontSize(96)).toBe(31)
+    expect(getBookmarkCustomFontSize(200)).toBe(32)
 
     expect(sanitizeBookmarkUrl('#quest/assist')).toBe('#quest/assist')
     expect(sanitizeBookmarkUrl('back&forward')).toBe('back&forward')
@@ -1486,6 +1525,16 @@ describe('bookmarks', () => {
     expect(isBookmarkOverlayIconsEnabled(disabledIcons.config)).toBe(false)
     expect(disabledIcons.config.showIcons).toBeUndefined()
 
+    // Floating overlay keymap badges default to enabled (omitted) and persist cleanly when disabled
+    expect(isBookmarkOverlayKeymapBadgesEnabled(manager.getState().config)).toBe(true)
+    expect(manager.getState().config.showKeymapBadges).toBeUndefined()
+    const disabledBadges = manager.updateConfig({ showKeymapBadges: false })
+    expect(isBookmarkOverlayKeymapBadgesEnabled(disabledBadges.config)).toBe(false)
+    expect(disabledBadges.config.showKeymapBadges).toBe(false)
+    const enabledBadges = manager.updateConfig({ showKeymapBadges: true })
+    expect(isBookmarkOverlayKeymapBadgesEnabled(enabledBadges.config)).toBe(true)
+    expect(enabledBadges.config.showKeymapBadges).toBeUndefined()
+
     manager.dispose()
   })
 
@@ -1818,6 +1867,7 @@ describe('bookmarks', () => {
       followGameZoom: false,
       reloadOnSameUrl: false,
       showIcons: true,
+      showKeymapBadges: false,
       customWidth: 88,
       customHeight: 30,
     })
@@ -1932,6 +1982,7 @@ describe('bookmarks', () => {
       followGameZoom: false,
       reloadOnSameUrl: false,
       showIcons: true,
+      showKeymapBadges: false,
       customWidth: 88,
       customHeight: 30,
     })

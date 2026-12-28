@@ -1149,6 +1149,8 @@ export const ja: TranslationSchema = {
     animationLabel: 'スライド演出',
     showIconsLabel: 'サイド栞にアイコンを表示',
     showIconsDesc: 'サイド栞バーの幅を変えずに各栞のアイコンを表示します。',
+    showKeymapBadgesLabel: 'サイド栞にショートカットを表示',
+    showKeymapBadgesDesc: 'オフにするとサイド栞右上のキー表示のみを隠し、ショートカット動作は維持されます。',
     animEnabled: '有効',
     animDisabled: '無効',
     sizeLabel: 'タグサイズ',

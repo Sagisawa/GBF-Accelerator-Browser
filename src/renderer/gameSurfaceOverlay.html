@@ -235,7 +235,7 @@
       }
 
       #gbf-bookmark-lacia.size-4 {
-        --bm-pad-x: calc(4px * var(--bm-scale));
+        --bm-pad-x: min(calc(4px * var(--bm-scale)), calc(var(--bm-custom-w) * var(--bm-scale) * 0.15));
         --bm-custom-w: 62px;
         --bm-custom-h: 24px;
         --bm-custom-font: 11px;
@@ -345,8 +345,8 @@
       }
 
       #gbf-bookmark-lacia.size-4 .bookmark-icon {
-        width: calc(10.5px * var(--bm-scale));
-        height: calc(10.5px * var(--bm-scale));
+        width: min(calc(var(--bm-custom-font) * var(--bm-scale)), calc((var(--bm-custom-w) - 6px) * var(--bm-scale)));
+        height: min(calc(var(--bm-custom-font) * var(--bm-scale)), calc((var(--bm-custom-w) - 6px) * var(--bm-scale)));
       }
 
       .bookmark-text {
@@ -391,6 +391,14 @@
         font-size: calc(8px * var(--bm-scale));
         font-weight: 700;
         pointer-events: none;
+      }
+
+      #gbf-bookmark-lacia.size-4 .bookmark-keymap {
+        top: min(calc(2px * var(--bm-scale)), calc(var(--bm-custom-h) * var(--bm-scale) * 0.1));
+        height: min(calc(11px * var(--bm-scale)), calc((var(--bm-custom-h) - 2px) * var(--bm-scale)));
+        line-height: min(calc(11px * var(--bm-scale)), calc((var(--bm-custom-h) - 2px) * var(--bm-scale)));
+        max-width: min(calc(36px * var(--bm-scale)), calc((var(--bm-custom-w) - 4px) * var(--bm-scale)));
+        font-size: min(calc(8px * var(--bm-scale)), calc((var(--bm-custom-h) - 3px) * var(--bm-scale)));
       }
 
       /* Layer 2: Floating balls (z-index: 20) */

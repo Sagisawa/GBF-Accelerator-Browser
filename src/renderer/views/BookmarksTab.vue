@@ -24,9 +24,14 @@ import {
   getBookmarkCustomFontSize,
   getBookmarkFontColor,
   isBookmarkOverlayIconsEnabled,
+  isBookmarkOverlayKeymapBadgesEnabled,
   isBookmarkShownInOverlay,
   isBookmarkShownInTopBar,
+  MAX_BOOKMARK_CUSTOM_HEIGHT,
+  MAX_BOOKMARK_CUSTOM_WIDTH,
   MAX_BOOKMARK_OPACITY,
+  MIN_BOOKMARK_CUSTOM_HEIGHT,
+  MIN_BOOKMARK_CUSTOM_WIDTH,
   MIN_BOOKMARK_OPACITY,
   sanitizeBookmarkColor,
   sanitizeBookmarkUrl,
@@ -1059,16 +1064,18 @@ onBeforeUnmount(() => {
           >
             <div class="flex items-center justify-between gap-2">
               <span class="text-label-secondary shrink-0">{{ t('bookmarks.customWidthLabel') }}</span>
-              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
+              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[240px]">
                 <UiRange
-                  :min="40"
-                  :max="120"
+                  data-testid="bookmarks-custom-width-range"
+                  :aria-label="t('bookmarks.customWidthLabel')"
+                  :min="MIN_BOOKMARK_CUSTOM_WIDTH"
+                  :max="MAX_BOOKMARK_CUSTOM_WIDTH"
                   :step="1"
                   :model-value="config.customWidth"
                   class="flex-1 min-w-0"
                   @update:model-value="updateConfigPatch({ customWidth: $event })"
                 />
-                <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
+                <span class="w-12 shrink-0 text-right font-mono tnum text-label-secondary">
                   {{ config.customWidth }}px
                 </span>
               </div>
@@ -1076,16 +1083,18 @@ onBeforeUnmount(() => {
 
             <div class="flex items-center justify-between gap-2">
               <span class="text-label-secondary shrink-0">{{ t('bookmarks.customHeightLabel') }}</span>
-              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[200px]">
+              <div class="flex items-center gap-2 flex-1 min-w-0 max-w-[240px]">
                 <UiRange
-                  :min="16"
-                  :max="48"
+                  data-testid="bookmarks-custom-height-range"
+                  :aria-label="t('bookmarks.customHeightLabel')"
+                  :min="MIN_BOOKMARK_CUSTOM_HEIGHT"
+                  :max="MAX_BOOKMARK_CUSTOM_HEIGHT"
                   :step="1"
                   :model-value="config.customHeight"
                   class="flex-1 min-w-0"
                   @update:model-value="updateConfigPatch({ customHeight: $event })"
                 />
-                <span class="w-11 shrink-0 text-right font-mono tnum text-label-secondary">
+                <span class="w-12 shrink-0 text-right font-mono tnum text-label-secondary">
                   {{ config.customHeight }}px
                 </span>
               </div>
@@ -1093,15 +1102,16 @@ onBeforeUnmount(() => {
 
             <div class="flex flex-wrap items-center justify-between gap-2 pt-1 hairline-t">
               <span class="text-label-secondary shrink-0">{{ t('bookmarks.customSizeLabel') }}</span>
-              <div class="flex flex-wrap items-center gap-2.5 min-w-0">
+              <div class="flex flex-wrap items-center gap-2.5 min-w-0 max-w-full">
                 <span
-                  class="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm bg-white font-medium text-black shadow-sm"
+                  data-testid="bookmarks-custom-size-preview"
+                  class="inline-flex shrink-0 max-w-full items-center justify-center overflow-hidden rounded-sm bg-white font-medium text-black shadow-sm"
                   :style="{
                     width: `${config.customWidth}px`,
                     height: `${config.customHeight}px`,
                     lineHeight: `${config.customHeight}px`,
                     fontSize: `${customPreviewFontSize}px`,
-                    padding: '0 4px',
+                    padding: `0 ${Math.min(4, Math.floor(config.customWidth * 0.15))}px`,
                     boxSizing: 'border-box',
                   }"
                 >Abc</span>
@@ -1138,6 +1148,13 @@ onBeforeUnmount(() => {
           :description="t('bookmarks.showIconsDesc')"
           :model-value="isBookmarkOverlayIconsEnabled(config)"
           @update:model-value="updateConfigPatch({ showIcons: $event })"
+        />
+
+        <UiSettingRow
+          :label="t('bookmarks.showKeymapBadgesLabel')"
+          :description="t('bookmarks.showKeymapBadgesDesc')"
+          :model-value="isBookmarkOverlayKeymapBadgesEnabled(config)"
+          @update:model-value="updateConfigPatch({ showKeymapBadges: $event })"
         />
 
         <UiSettingRow

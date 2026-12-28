@@ -1146,6 +1146,8 @@ export const zh = {
     animationLabel: '滑出动画',
     showIconsLabel: '侧边悬浮书签显示图标',
     showIconsDesc: '在侧边悬浮书签条与列表中显示语义图标，不改变悬浮条展开宽度。',
+    showKeymapBadgesLabel: '侧边悬浮书签显示快捷键',
+    showKeymapBadgesDesc: '关闭后仅隐藏悬浮书签右上角的快捷键角标，不影响快捷键触发。',
     animEnabled: '启用',
     animDisabled: '禁用',
     sizeLabel: '标签尺寸',

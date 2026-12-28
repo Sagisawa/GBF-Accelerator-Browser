@@ -1149,6 +1149,8 @@ export const en: TranslationSchema = {
     animationLabel: 'Slide Anim',
     showIconsLabel: 'Show Icons on Floating Bar',
     showIconsDesc: 'Show semantic icons on floating overlay bookmarks without widening the bar.',
+    showKeymapBadgesLabel: 'Show Shortcut Badges on Floating Bar',
+    showKeymapBadgesDesc: 'Hide corner shortcut badges on floating overlay bookmarks without disabling shortcuts.',
     animEnabled: 'Enabled',
     animDisabled: 'Disabled',
     sizeLabel: 'Tag Size',

@@ -6,6 +6,7 @@ import {
   getBookmarkFontColor,
   getBookmarkItemOuterWidth,
   isBookmarkOverlayIconsEnabled,
+  isBookmarkOverlayKeymapBadgesEnabled,
   isBookmarkShownInOverlay,
   type BookmarkItem,
   type BookmarkOverlayState,
@@ -48,12 +49,18 @@ interface IndexedBookmark {
   originalIndex: number
 }
 
+interface AnchorRenderFlags {
+  hoverBindEnabled: boolean
+  showIcons: boolean
+  showKeymapBadges: boolean
+}
+
 interface AnchorRenderMeta {
   bg: string
   fg: string
   title: string
   labelText: string
-  keymap: string
+  badgeText: string
   iconKind: BookmarkSemanticIconKind | null
   originalIndex: number
   subParentId: number
@@ -314,7 +321,7 @@ export function createBookmarkOverlayController(
   function resolveAnchorProps(
     entry: IndexedBookmark,
     parentId: number,
-    showIcons: boolean,
+    flags: AnchorRenderFlags,
     hasChildren: boolean,
   ) {
     const { item, originalIndex } = entry
@@ -326,16 +333,18 @@ export function createBookmarkOverlayController(
       ? `${item.name} [${formatBookmarkKeymapLabel(item.keymap, currentLanguage)}]`
       : item.name
     const labelText = item.name || 'NoName'
-    const iconKind: BookmarkSemanticIconKind | null = showIcons
+    const iconKind: BookmarkSemanticIconKind | null = flags.showIcons
       ? resolveBookmarkSemanticIconKind(item.url, hasChildren)
       : null
-    const badgeText = item.keymap ? formatBookmarkKeymapBadge(item.keymap, currentLanguage) : ''
+    const badgeText =
+      flags.showKeymapBadges && item.keymap
+        ? formatBookmarkKeymapBadge(item.keymap, currentLanguage)
+        : ''
     return {
       bg,
       fg,
       title,
       labelText,
-      keymap: item.keymap,
       badgeText,
       iconKind,
       originalIndex,
@@ -347,8 +356,7 @@ export function createBookmarkOverlayController(
   function createAnchorEl(
     entry: IndexedBookmark,
     parentId: number,
-    hoverBindEnabled: boolean,
-    showIcons: boolean,
+    flags: AnchorRenderFlags,
     hasChildren: boolean,
   ): HTMLAnchorElement {
     const {
@@ -356,20 +364,19 @@ export function createBookmarkOverlayController(
       fg,
       title,
       labelText,
-      keymap,
       badgeText,
       iconKind,
       originalIndex,
       subParentId,
       isParentClass,
-    } = resolveAnchorProps(entry, parentId, showIcons, hasChildren)
+    } = resolveAnchorProps(entry, parentId, flags, hasChildren)
 
     const link = document.createElement('a')
     link.className = 'bookmark-item-lacia'
     if (isParentClass) {
       link.classList.add('bookmark-item-parent')
     }
-    if (hoverBindEnabled) {
+    if (flags.hoverBindEnabled) {
       link.classList.add('hover-bind-target')
     }
     link.style.backgroundColor = bg
@@ -393,7 +400,7 @@ export function createBookmarkOverlayController(
     link.appendChild(labelEl)
 
     let badgeEl: HTMLSpanElement | null = null
-    if (keymap) {
+    if (badgeText) {
       badgeEl = document.createElement('span')
       badgeEl.className = 'bookmark-keymap'
       badgeEl.textContent = badgeText
@@ -405,12 +412,12 @@ export function createBookmarkOverlayController(
       fg,
       title,
       labelText,
-      keymap,
+      badgeText,
       iconKind,
       originalIndex,
       subParentId,
       isParentClass,
-      hoverBindEnabled,
+      hoverBindEnabled: flags.hoverBindEnabled,
       labelEl,
       textEl,
       iconEl,
@@ -424,13 +431,12 @@ export function createBookmarkOverlayController(
     link: HTMLAnchorElement,
     entry: IndexedBookmark,
     parentId: number,
-    hoverBindEnabled: boolean,
-    showIcons: boolean,
+    flags: AnchorRenderFlags,
     hasChildren: boolean,
   ): void {
     const meta = anchorMetaMap.get(link)
     if (!meta) {
-      link.replaceWith(createAnchorEl(entry, parentId, hoverBindEnabled, showIcons, hasChildren))
+      link.replaceWith(createAnchorEl(entry, parentId, flags, hasChildren))
       return
     }
 
@@ -439,21 +445,20 @@ export function createBookmarkOverlayController(
       fg,
       title,
       labelText,
-      keymap,
       badgeText,
       iconKind,
       originalIndex,
       subParentId,
       isParentClass,
-    } = resolveAnchorProps(entry, parentId, showIcons, hasChildren)
+    } = resolveAnchorProps(entry, parentId, flags, hasChildren)
 
     if (meta.isParentClass !== isParentClass) {
       link.classList.toggle('bookmark-item-parent', isParentClass)
       meta.isParentClass = isParentClass
     }
-    if (meta.hoverBindEnabled !== hoverBindEnabled) {
-      link.classList.toggle('hover-bind-target', hoverBindEnabled)
-      meta.hoverBindEnabled = hoverBindEnabled
+    if (meta.hoverBindEnabled !== flags.hoverBindEnabled) {
+      link.classList.toggle('hover-bind-target', flags.hoverBindEnabled)
+      meta.hoverBindEnabled = flags.hoverBindEnabled
     }
     if (meta.bg !== bg) {
       link.style.backgroundColor = bg
@@ -498,8 +503,8 @@ export function createBookmarkOverlayController(
       meta.textEl.textContent = labelText
       meta.labelText = labelText
     }
-    if (meta.keymap !== keymap || (meta.badgeEl && meta.badgeEl.textContent !== badgeText)) {
-      if (keymap) {
+    if (meta.badgeText !== badgeText) {
+      if (badgeText) {
         if (!meta.badgeEl) {
           meta.badgeEl = document.createElement('span')
           meta.badgeEl.className = 'bookmark-keymap'
@@ -510,7 +515,7 @@ export function createBookmarkOverlayController(
         meta.badgeEl.remove()
         meta.badgeEl = null
       }
-      meta.keymap = keymap
+      meta.badgeText = badgeText
     }
   }
 
@@ -533,8 +538,7 @@ export function createBookmarkOverlayController(
     container: HTMLDivElement,
     slots: Array<IndexedBookmark | null>,
     parentId: number,
-    hoverBindEnabled: boolean,
-    showIcons: boolean,
+    flags: AnchorRenderFlags,
     parentIdsWithChildren: ReadonlySet<number>,
   ): void {
     const children = container.children
@@ -553,22 +557,11 @@ export function createBookmarkOverlayController(
 
       const hasChildren = !entry.item.parent && parentIdsWithChildren.has(entry.item.index | 0)
       if (!existing) {
-        container.appendChild(
-          createAnchorEl(entry, parentId, hoverBindEnabled, showIcons, hasChildren),
-        )
+        container.appendChild(createAnchorEl(entry, parentId, flags, hasChildren))
       } else if (existing.tagName === 'A') {
-        updateAnchorEl(
-          existing as HTMLAnchorElement,
-          entry,
-          parentId,
-          hoverBindEnabled,
-          showIcons,
-          hasChildren,
-        )
+        updateAnchorEl(existing as HTMLAnchorElement, entry, parentId, flags, hasChildren)
       } else {
-        existing.replaceWith(
-          createAnchorEl(entry, parentId, hoverBindEnabled, showIcons, hasChildren),
-        )
+        existing.replaceWith(createAnchorEl(entry, parentId, flags, hasChildren))
       }
     }
 
@@ -628,8 +621,11 @@ export function createBookmarkOverlayController(
       }
     }
 
-    const hoverBind = currentState.config.hoverBindEnabled
-    const showIcons = isBookmarkOverlayIconsEnabled(currentState.config)
+    const renderFlags: AnchorRenderFlags = {
+      hoverBindEnabled: currentState.config.hoverBindEnabled,
+      showIcons: isBookmarkOverlayIconsEnabled(currentState.config),
+      showKeymapBadges: isBookmarkOverlayKeymapBadgesEnabled(currentState.config),
+    }
     const parentIdsWithChildren = new Set<number>(childMap.keys())
     const orderedContainers: Array<{ pid: number; list: IndexedBookmark[] }> = []
     for (const [pid, list] of childMap.entries()) {
@@ -644,8 +640,7 @@ export function createBookmarkOverlayController(
         container,
         makeSlotList(list),
         pid,
-        hoverBind,
-        showIcons,
+        renderFlags,
         parentIdsWithChildren,
       )
       const currentChild = rootEl.children[i] ?? null
