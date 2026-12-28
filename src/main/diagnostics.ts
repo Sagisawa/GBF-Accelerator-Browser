@@ -2,7 +2,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   redactDiagnosticsText,
@@ -21,12 +30,51 @@ import {
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const MAX_ENTRIES = 2000
+const MAX_FREEZE_EVENTS = 50
 const MAX_DIAGNOSTICS_STRING = 4000
 const MAX_DIAGNOSTICS_DEPTH = 4
 const DEFAULT_EVENT_LOOP_MONITOR_INTERVAL_MS = 250
 const DEFAULT_EVENT_LOOP_LAG_THRESHOLD_MS = 300
+const DEFAULT_FREEZE_SNAPSHOT_LAG_THRESHOLD_MS = 500
+const DEFAULT_FREEZE_SNAPSHOT_COOLDOWN_MS = 3_000
+const MAX_FREEZE_SNAPSHOT_PROCESSES = 8
 const SUSPECTED_SYSTEM_SUSPEND_MS = 60_000
 const DEFAULT_WINDOW_FLUSH_INTERVAL_MS = 40
+const MIN_REPORTED_STALL_MS = 200
+const MAX_REPORTED_STALL_MS = 3_600_000
+const MIN_PROBE_INTERVAL_MS = 50
+const MAX_PROBE_INTERVAL_MS = 60_000
+
+/**
+ * Freeze, crash, and GPU lifecycle events preserved in a dedicated ring buffer so long
+ * sessions with heavy navigation/console traffic never evict root-cause evidence.
+ */
+export const CRITICAL_FREEZE_EVENTS: ReadonlySet<string> = new Set([
+  'main-event-loop-lag',
+  'compositor-frame-stall',
+  'child-process-gone',
+  'render-process-gone',
+  'shell-render-process-gone',
+  'overlay-render-process-gone',
+  'tool-panel-renderer-gone',
+  'webcontents-unresponsive',
+  'webcontents-responsive',
+  'shell-unresponsive',
+  'shell-responsive',
+  'gpu-info-update',
+])
+
+const FREEZE_SNAPSHOT_TRIGGER_EVENTS: ReadonlySet<string> = new Set([
+  'main-event-loop-lag',
+  'compositor-frame-stall',
+  'child-process-gone',
+  'render-process-gone',
+  'shell-render-process-gone',
+  'overlay-render-process-gone',
+  'tool-panel-renderer-gone',
+  'webcontents-unresponsive',
+  'shell-unresponsive',
+])
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -73,10 +121,16 @@ export interface DiagnosticsControllerOptions {
   rendererDir: string
   getEnvironment: () => DiagnosticsEnvironment
   openGameDevTools: () => boolean
+  /** Optional PID -> role-tags resolver evaluated on demand when building snapshots. */
+  getProcessRoles?: () => ReadonlyMap<number, readonly string[]>
+  /** Optional lifecycle hook fired when debug diagnostics toggles on/off. */
+  onEnabledChanged?: (enabled: boolean) => void
   /** Optional sampling interval for main-process event loop lag detection (active only when enabled). */
   eventLoopMonitorIntervalMs?: number
   /** Optional lag threshold in ms before emitting `main-event-loop-lag`. */
   eventLoopLagThresholdMs?: number
+  /** Optional cooldown in ms between event-triggered process snapshots during freezes. */
+  freezeSnapshotCooldownMs?: number
   /** Optional coalescing delay in ms for pushing entries to the live diagnostics window. */
   windowFlushIntervalMs?: number
   /** Optional monotonic clock (ms) for deterministic unit tests; defaults to `performance.now`. */
@@ -91,7 +145,9 @@ export interface DiagnosticsControllerOptions {
  * Returns an empty list rather than throwing: diagnostics must never break a report, and
  * `getAppMetrics` is unavailable before the app is ready (and in tests).
  */
-function collectProcessMetrics(): DiagnosticsProcessMetric[] {
+function collectProcessMetrics(
+  roleMap?: ReadonlyMap<number, readonly string[]> | null,
+): DiagnosticsProcessMetric[] {
   try {
     const metrics = app.getAppMetrics()
     if (!Array.isArray(metrics)) return []
@@ -107,20 +163,63 @@ function collectProcessMetrics(): DiagnosticsProcessMetric[] {
             : typeof serviceName === 'string' && serviceName
               ? serviceName
               : null
+        const pid = Math.round(metric.pid ?? 0)
+        const roles = roleMap?.get(pid)
         return {
           type: typeof metric.type === 'string' ? metric.type : 'unknown',
           name: label,
-          pid: Math.round(metric.pid ?? 0),
+          pid,
           cpuPercent: Math.round((metric.cpu?.percentCPUUsage ?? 0) * 10) / 10,
           // Electron reports the working set in kilobytes.
           memoryMB: Math.round((metric.memory?.workingSetSize ?? 0) / 1024),
           idleWakeupsPerSecond: Math.round(metric.cpu?.idleWakeupsPerSecond ?? 0),
+          ...(roles && roles.length > 0 ? { roles: [...roles] } : {}),
         }
       })
-      .sort((a, b) => b.cpuPercent - a.cpuPercent)
+      .sort((a, b) => b.cpuPercent - a.cpuPercent || b.memoryMB - a.memoryMB)
   } catch {
     return []
   }
+}
+
+/**
+ * Selects a compact, bounded process slice at the moment a freeze or crash occurs:
+ * always retains `Browser` and `GPU` rows (so PID changes / GPU spikes are never dropped)
+ * plus the highest CPU/memory processes up to `maxCount`.
+ */
+export function selectFreezeSnapshotProcesses(
+  metrics: readonly DiagnosticsProcessMetric[],
+  maxCount = MAX_FREEZE_SNAPSHOT_PROCESSES,
+): DiagnosticsProcessMetric[] {
+  if (metrics.length <= maxCount) return [...metrics]
+  const pinned: DiagnosticsProcessMetric[] = []
+  const rest: DiagnosticsProcessMetric[] = []
+  for (const item of metrics) {
+    if (item.type === 'Browser' || item.type === 'GPU') {
+      pinned.push(item)
+    } else {
+      rest.push(item)
+    }
+  }
+  const combined = [...pinned, ...rest]
+  return combined.slice(0, maxCount)
+}
+
+function shouldTriggerFreezeProcessSnapshot(
+  event: string,
+  data?: Record<string, unknown>,
+): boolean {
+  if (!FREEZE_SNAPSHOT_TRIGGER_EVENTS.has(event)) return false
+  if (data && data.processSnapshot !== undefined) return false
+  if (event === 'main-event-loop-lag') {
+    const lagMs = typeof data?.lagMs === 'number' ? data.lagMs : 0
+    return lagMs >= DEFAULT_FREEZE_SNAPSHOT_LAG_THRESHOLD_MS && !data?.suspectedSystemSuspend
+  }
+  if (event === 'compositor-frame-stall') {
+    const stallMs = typeof data?.stallMs === 'number' ? data.stallMs : 0
+    return stallMs >= DEFAULT_FREEZE_SNAPSHOT_LAG_THRESHOLD_MS && !data?.suspectedSystemSuspend
+  }
+  return true
 }
 
 function emptyEnvironment(): DiagnosticsEnvironment {
@@ -161,16 +260,22 @@ export class DiagnosticsController {
   private readonly rendererDir: string
   private readonly getEnvironment: () => DiagnosticsEnvironment
   private readonly openGameDevTools: () => boolean
+  private readonly getProcessRoles?: () => ReadonlyMap<number, readonly string[]>
+  private readonly onEnabledChanged?: (enabled: boolean) => void
   private readonly eventLoopMonitorIntervalMs: number
   private readonly eventLoopLagThresholdMs: number
+  private readonly freezeSnapshotCooldownMs: number
   private readonly windowFlushIntervalMs: number
   private readonly now: () => number
   private readonly startedAt = new Date().toISOString()
   private entries: DiagnosticsEntry[] = []
+  private freezeEvents: DiagnosticsEntry[] = []
   private pendingWindowEntries: DiagnosticsEntry[] = []
   private flushWindowTimer: ReturnType<typeof setTimeout> | null = null
   private eventLoopTimer: ReturnType<typeof setInterval> | null = null
   private lastEventLoopTickAt = 0
+  private lastFreezeSnapshotAt = -Infinity
+  private stallListener: ((event: IpcMainEvent, payload: unknown) => void) | null = null
   private seq = 0
   private window: BrowserWindow | null = null
   private ready = false
@@ -185,6 +290,8 @@ export class DiagnosticsController {
     this.rendererDir = options.rendererDir
     this.getEnvironment = options.getEnvironment
     this.openGameDevTools = options.openGameDevTools
+    this.getProcessRoles = options.getProcessRoles
+    this.onEnabledChanged = options.onEnabledChanged
     this.eventLoopMonitorIntervalMs = Math.max(
       20,
       Math.round(options.eventLoopMonitorIntervalMs ?? DEFAULT_EVENT_LOOP_MONITOR_INTERVAL_MS),
@@ -192,6 +299,10 @@ export class DiagnosticsController {
     this.eventLoopLagThresholdMs = Math.max(
       1,
       Math.round(options.eventLoopLagThresholdMs ?? DEFAULT_EVENT_LOOP_LAG_THRESHOLD_MS),
+    )
+    this.freezeSnapshotCooldownMs = Math.max(
+      0,
+      Math.round(options.freezeSnapshotCooldownMs ?? DEFAULT_FREEZE_SNAPSHOT_COOLDOWN_MS),
     )
     this.windowFlushIntervalMs = Math.max(
       0,
@@ -204,6 +315,15 @@ export class DiagnosticsController {
     return this.enabled && !this.disposed
   }
 
+  ownsWebContents(wc: WebContents): boolean {
+    return Boolean(
+      this.window &&
+        !this.window.isDestroyed() &&
+        !this.window.webContents.isDestroyed() &&
+        this.window.webContents === wc,
+    )
+  }
+
   setSettingEnabled(enabled: boolean): void {
     this.settingEnabled = Boolean(enabled)
     this.applyEnabled(false)
@@ -212,6 +332,15 @@ export class DiagnosticsController {
   setEnabled(enabled: boolean): void {
     this.settingEnabled = Boolean(enabled)
     this.applyEnabled(true)
+  }
+
+  private notifyEnabledChanged(enabled: boolean): void {
+    if (!this.onEnabledChanged) return
+    try {
+      this.onEnabledChanged(enabled)
+    } catch {
+      // Lifecycle observer errors must never break diagnostics toggling.
+    }
   }
 
   private applyEnabled(activateNow: boolean): void {
@@ -225,8 +354,12 @@ export class DiagnosticsController {
       this.window = null
       this.ready = false
       this.entries = []
+      this.freezeEvents = []
+      this.lastFreezeSnapshotAt = -Infinity
+      this.notifyEnabledChanged(false)
       return
     }
+    this.notifyEnabledChanged(true)
     if (!this.disposed) {
       this.startEventLoopMonitor()
     }
@@ -259,8 +392,54 @@ export class DiagnosticsController {
     })
   }
 
+  private collectRoleAnnotatedMetrics(): DiagnosticsProcessMetric[] {
+    const roleMap = new Map<number, string[]>()
+    if (this.getProcessRoles) {
+      try {
+        for (const [pid, roles] of this.getProcessRoles().entries()) {
+          if (!Number.isFinite(pid) || pid <= 0 || !roles.length) continue
+          roleMap.set(pid, [...roles])
+        }
+      } catch {
+        // Ignore role-collection errors so metrics remain available.
+      }
+    }
+    if (this.window && !this.window.isDestroyed() && !this.window.webContents.isDestroyed()) {
+      try {
+        const diagPid =
+          typeof this.window.webContents.getOSProcessId === 'function'
+            ? this.window.webContents.getOSProcessId()
+            : 0
+        if (Number.isFinite(diagPid) && diagPid > 0) {
+          const existing = roleMap.get(diagPid) ?? []
+          if (!existing.includes('diagnostics')) {
+            roleMap.set(diagPid, [...existing, 'diagnostics'])
+          }
+        }
+      } catch {
+        // Ignore teardown races
+      }
+    }
+    return collectProcessMetrics(roleMap)
+  }
+
   record(input: DiagnosticsEntryInput): void {
     if (!this.enabled || this.disposed) return
+    let rawData = input.data
+    if (shouldTriggerFreezeProcessSnapshot(input.event, rawData)) {
+      const currentNow = this.now()
+      if (currentNow - this.lastFreezeSnapshotAt >= this.freezeSnapshotCooldownMs) {
+        this.lastFreezeSnapshotAt = currentNow
+        const snapshot = selectFreezeSnapshotProcesses(this.collectRoleAnnotatedMetrics())
+        if (snapshot.length > 0) {
+          rawData = {
+            ...(rawData ?? {}),
+            processSnapshot: snapshot,
+          }
+        }
+      }
+    }
+
     this.seq += 1
     const entry: DiagnosticsEntry = {
       seq: this.seq,
@@ -269,13 +448,17 @@ export class DiagnosticsController {
       category: input.category,
       event: input.event,
       ...(input.message ? { message: sanitizeDiagnosticsString(input.message) } : {}),
-      ...(input.data
-        ? { data: sanitizeDiagnosticsData(input.data) as Record<string, unknown> }
-        : {}),
+      ...(rawData ? { data: sanitizeDiagnosticsData(rawData) as Record<string, unknown> } : {}),
     }
     this.entries.push(entry)
     if (this.entries.length > MAX_ENTRIES) {
       this.entries = this.entries.slice(-MAX_ENTRIES)
+    }
+    if (CRITICAL_FREEZE_EVENTS.has(entry.event)) {
+      this.freezeEvents.push(entry)
+      if (this.freezeEvents.length > MAX_FREEZE_EVENTS) {
+        this.freezeEvents = this.freezeEvents.slice(-MAX_FREEZE_EVENTS)
+      }
     }
     this.queueEntryForWindow(entry)
   }
@@ -286,8 +469,9 @@ export class DiagnosticsController {
       startedAt: this.startedAt,
       uptimeMs: Math.round(process.uptime() * 1000),
       entries: [...this.entries],
+      freezeEvents: [...this.freezeEvents],
       environment: this.safeEnvironment(),
-      processMetrics: collectProcessMetrics(),
+      processMetrics: this.collectRoleAnnotatedMetrics(),
     }
   }
 
@@ -335,10 +519,15 @@ export class DiagnosticsController {
   }
 
   dispose(): void {
+    const wasEnabled = this.enabled
     if (this.disposed) return
     this.disposed = true
     this.stopEventLoopMonitor()
     this.clearPendingWindowFlush()
+    if (this.stallListener && typeof ipcMain.removeListener === 'function') {
+      ipcMain.removeListener(IPC_CHANNELS.DIAGNOSTICS_REPORT_STALL, this.stallListener)
+      this.stallListener = null
+    }
     this.wasVisibleBeforeBossKey = false
     this.wasMinimizedBeforeBossKey = false
     if (this.window && !this.window.isDestroyed()) {
@@ -347,6 +536,11 @@ export class DiagnosticsController {
     this.window = null
     this.ready = false
     this.entries = []
+    this.freezeEvents = []
+    this.lastFreezeSnapshotAt = -Infinity
+    if (wasEnabled) {
+      this.notifyEnabledChanged(false)
+    }
   }
 
   private safeEnvironment(): DiagnosticsEnvironment {
@@ -356,6 +550,8 @@ export class DiagnosticsController {
       for (const [key, value] of Object.entries(record)) {
         if (typeof value === 'string') {
           record[key] = sanitizeDiagnosticsString(value)
+        } else if (value && typeof value === 'object') {
+          record[key] = sanitizeDiagnosticsData(value)
         }
       }
       return merged
@@ -369,7 +565,7 @@ export class DiagnosticsController {
     return `${JSON.stringify(snapshot, null, 2)}\n`
   }
 
-  private isDiagnosticsSender(event: IpcMainInvokeEvent): boolean {
+  private isDiagnosticsSender(event: Pick<IpcMainInvokeEvent | IpcMainEvent, 'sender'>): boolean {
     return Boolean(
       this.window &&
         !this.window.isDestroyed() &&
@@ -435,6 +631,40 @@ export class DiagnosticsController {
       this.record({ category: 'app', event: 'game-devtools-requested', data: { opened } })
       return opened
     })
+
+    if (typeof ipcMain.on === 'function') {
+      this.stallListener = (event, rawPayload) => {
+        if (!this.isEnabled() || !this.isDiagnosticsSender(event)) return
+        if (!rawPayload || typeof rawPayload !== 'object') return
+        const payload = rawPayload as { stallMs?: unknown; probeIntervalMs?: unknown }
+        if (
+          typeof payload.stallMs !== 'number' ||
+          !Number.isFinite(payload.stallMs) ||
+          payload.stallMs < MIN_REPORTED_STALL_MS ||
+          payload.stallMs > MAX_REPORTED_STALL_MS
+        ) {
+          return
+        }
+        const stallMs = Math.round(payload.stallMs)
+        const probeIntervalMs =
+          typeof payload.probeIntervalMs === 'number' &&
+          Number.isFinite(payload.probeIntervalMs) &&
+          payload.probeIntervalMs >= MIN_PROBE_INTERVAL_MS &&
+          payload.probeIntervalMs <= MAX_PROBE_INTERVAL_MS
+            ? Math.round(payload.probeIntervalMs)
+            : 500
+        this.record({
+          category: 'error',
+          event: 'compositor-frame-stall',
+          data: {
+            stallMs,
+            probeIntervalMs,
+            ...(stallMs >= SUSPECTED_SYSTEM_SUSPEND_MS ? { suspectedSystemSuspend: true } : {}),
+          },
+        })
+      }
+      ipcMain.on(IPC_CHANNELS.DIAGNOSTICS_REPORT_STALL, this.stallListener)
+    }
   }
 
   private createWindow(): void {

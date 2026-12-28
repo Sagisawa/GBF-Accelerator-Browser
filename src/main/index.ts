@@ -10,10 +10,14 @@ import {
   nativeTheme,
   net,
   shell,
+  webContents,
   type WebContents,
 } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
-import type { DiagnosticsEnvironment } from '@shared/diagnostics'
+import type {
+  DiagnosticsEnvironment,
+  DiagnosticsGpuDeviceInfo,
+} from '@shared/diagnostics'
 import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
@@ -45,6 +49,12 @@ import { assessCacheDirRisk } from './cacheDirSafety'
 import { CaPinningRecoveryController } from './caPinningRecovery'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
+import {
+  collectDiagnosticsProcessRoles,
+  collectDiagnosticsRuntimeFeatures,
+  extractGpuFeatureStatus,
+  parseBasicGpuDevices,
+} from './diagnosticsSnapshotHelpers'
 import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
 import { bindModifierGestureDispatcher } from './macModifierGesture'
@@ -148,6 +158,39 @@ let isInstallingUpdate = false
 const PRELOAD_DIR = path.join(__dirname, '../preload')
 const RENDERER_DIR = path.join(__dirname, '../renderer')
 
+let cachedGpuDevices: DiagnosticsGpuDeviceInfo[] | null = null
+let gpuInfoRefreshInFlight = false
+let lastRecordedGpuFeatureStatusJson: string | null = null
+
+function safeGetGpuFeatureStatus(): Record<string, string> | null {
+  try {
+    if (typeof app.getGPUFeatureStatus !== 'function') return null
+    return extractGpuFeatureStatus(app.getGPUFeatureStatus())
+  } catch {
+    return null
+  }
+}
+
+function refreshBasicGpuInfo(): void {
+  if (!diagnostics.isEnabled() || gpuInfoRefreshInFlight || typeof app.getGPUInfo !== 'function') {
+    return
+  }
+  gpuInfoRefreshInFlight = true
+  void app
+    .getGPUInfo('basic')
+    .then((info) => {
+      if (!diagnostics.isEnabled()) return
+      const parsed = parseBasicGpuDevices(info)
+      if (parsed) {
+        cachedGpuDevices = parsed
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      gpuInfoRefreshInFlight = false
+    })
+}
+
 function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
   const engineInfo = engineManager?.getInfo() ?? null
   const proxyState = managedProxyManager?.getState() ?? null
@@ -181,6 +224,18 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     followSystemProxy: proxyState?.followSystemProxy ?? null,
     theme: settings?.theme ?? null,
     language: settings?.language ?? null,
+    cpuCount: os.cpus().length,
+    totalMemoryMB: Math.round(os.totalmem() / (1024 * 1024)),
+    gpuFeatureStatus: safeGetGpuFeatureStatus(),
+    gpuDevices: cachedGpuDevices ? cachedGpuDevices.map((d) => ({ ...d })) : null,
+    runtimeFeatures: collectDiagnosticsRuntimeFeatures({
+      runtimes: runtimes.values(),
+      runtimeCount: runtimes.size,
+      primary: runtime,
+      settings,
+      bookmarkOverlayEnabled: bookmarkManager?.getState().config.enabled,
+      gestureEnabled: gestureManager?.isEnabled(),
+    }),
     trackpadSwipeEnabled: settings?.trackpadSwipeEnabled ?? null,
     trackpadSwipeBackDirection: settings?.trackpadSwipeBackDirection ?? null,
     swipeMonitorActive: isMacScrollSwipeMonitorActive(),
@@ -188,11 +243,33 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
   }
 }
 
-const diagnostics = new DiagnosticsController({
+const diagnostics: DiagnosticsController = new DiagnosticsController({
   preloadDir: PRELOAD_DIR,
   rendererDir: RENDERER_DIR,
   getEnvironment: buildDiagnosticsEnvironment,
   openGameDevTools: () => Boolean(getPrimaryRuntime()?.windowManager.showDevTools()),
+  getProcessRoles: () => {
+    try {
+      const all =
+        typeof webContents?.getAllWebContents === 'function' ? webContents.getAllWebContents() : []
+      return collectDiagnosticsProcessRoles(all, {
+        runtimes: Array.from(runtimes.values()),
+        ownsDiagnosticsWebContents: (wc) => diagnostics.ownsWebContents(wc),
+        ownsExtensionNotificationWebContents: (wc) =>
+          Boolean(extensionNotificationOverlay?.ownsWebContents(wc)),
+      })
+    } catch {
+      return new Map<number, string[]>()
+    }
+  },
+  onEnabledChanged: (enabled) => {
+    lastRecordedGpuFeatureStatusJson = null
+    if (enabled) {
+      refreshBasicGpuInfo()
+    } else {
+      cachedGpuDevices = null
+    }
+  },
 })
 appOverlayPool.register(diagnostics.toManagedOverlayEntry())
 
@@ -213,6 +290,10 @@ process.on('unhandledRejection', (reason) => {
   })
 })
 app.on('child-process-gone', (_event, details) => {
+  if (details.type === 'GPU') {
+    // Allow the next post-restart `gpu-info-update` to be recorded even if feature flags match.
+    lastRecordedGpuFeatureStatusJson = null
+  }
   diagnostics.record({
     category: 'error',
     event: 'child-process-gone',
@@ -223,6 +304,19 @@ app.on('child-process-gone', (_event, details) => {
       exitCode: details.exitCode,
       ...(details.serviceName ? { serviceName: details.serviceName } : {}),
     },
+  })
+})
+app.on('gpu-info-update', () => {
+  if (!diagnostics.isEnabled()) return
+  refreshBasicGpuInfo()
+  const gpuFeatureStatus = safeGetGpuFeatureStatus()
+  const serialized = JSON.stringify(gpuFeatureStatus)
+  if (serialized === lastRecordedGpuFeatureStatusJson) return
+  lastRecordedGpuFeatureStatusJson = serialized
+  diagnostics.record({
+    category: 'app',
+    event: 'gpu-info-update',
+    ...(gpuFeatureStatus ? { data: { gpuFeatureStatus } } : {}),
   })
 })
 

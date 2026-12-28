@@ -296,6 +296,7 @@ export const IPC_CHANNELS = {
   DIAGNOSTICS_SAVE_REPORT: 'diagnostics:saveReport',
   DIAGNOSTICS_COPY_REPORT: 'diagnostics:copyReport',
   DIAGNOSTICS_OPEN_GAME_DEVTOOLS: 'diagnostics:openGameDevTools',
+  DIAGNOSTICS_REPORT_STALL: 'diagnostics:reportStall',
 
   // Session Download Progress (generic, decoupled from extensions)
   DOWNLOADS_GET_LIST: 'downloads:getList',

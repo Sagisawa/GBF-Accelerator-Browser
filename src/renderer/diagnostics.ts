@@ -1,5 +1,6 @@
 import 'virtual:platform-fonts'
 import type { DiagnosticsApi, DiagnosticsEntry, DiagnosticsSnapshot } from '@shared/diagnostics'
+import { createCompositorStallProbe } from './lib/compositorStallProbe'
 import { applyPlatformClass } from './lib/platformClass'
 
 applyPlatformClass()
@@ -84,9 +85,21 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
     `proxy=${env.managedProxyMode ?? '-'}`,
     `upstream=${env.upstreamProxy ?? '-'}`,
     `ca=${env.caFingerprint256?.slice(0, 12) ?? '-'}`,
+    ...(env.gpuFeatureStatus?.gpu_compositing
+      ? [`gpu=${env.gpuFeatureStatus.gpu_compositing}`]
+      : []),
+    ...(env.runtimeFeatures
+      ? [
+          `companions=${env.runtimeFeatures.companionWindowCount}`,
+          ...(env.runtimeFeatures.tarouLoaded ? ['tarou=on'] : []),
+        ]
+      : []),
     // Resource totals sampled at snapshot time; the full per-process list is in the export.
     ...(metrics.length
       ? [`cpu=${totalCpu}%`, `mem=${totalMemMb}MB`, `wake=${totalWakeups}/s`, `procs=${metrics.length}`]
+      : []),
+    ...(snapshot.freezeEvents && snapshot.freezeEvents.length > 0
+      ? [`freezes=${snapshot.freezeEvents.length}`]
       : []),
     `logs=${snapshot.entries.length}`,
   ]
@@ -140,13 +153,32 @@ async function init(): Promise<void> {
   }
   bufferedEntries.length = 0
 
+  const stallProbe =
+    typeof api.reportCompositorStall === 'function'
+      ? createCompositorStallProbe({
+          onStall: (stallMs, probeIntervalMs) => {
+            api.reportCompositorStall?.({ stallMs, probeIntervalMs })
+          },
+        })
+      : null
+  if (stallProbe) {
+    stallProbe.start()
+    window.addEventListener('beforeunload', () => stallProbe.stop(), { once: true })
+  }
+
   copyBtn?.addEventListener('click', async () => {
     const ok = await api.copyReport()
     setStatus(ok ? '完整报告已复制。' : '复制失败。')
   })
   saveBtn?.addEventListener('click', async () => {
-    const result = await api.saveReport()
-    setStatus(result.ok ? `已保存：${result.path}` : `保存失败：${result.error ?? 'unknown'}`)
+    // Pause the rAF stall probe while the native modal Save dialog blocks this window's loop.
+    stallProbe?.stop()
+    try {
+      const result = await api.saveReport()
+      setStatus(result.ok ? `已保存：${result.path}` : `保存失败：${result.error ?? 'unknown'}`)
+    } finally {
+      stallProbe?.start()
+    }
   })
   devtoolsBtn?.addEventListener('click', async () => {
     const opened = await api.openGameDevTools()
