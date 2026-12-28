@@ -310,6 +310,7 @@ async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   })
 
@@ -329,7 +330,43 @@ async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label
 
     for (const width of [290, 360, 450, 560, 620]) {
       win.setContentSize(width, 480)
-      await delay(120)
+      // Wait for Chromium to commit the resized viewport, Vue's ResizeObserver pass to settle,
+      // and TopToolbar's `transition-all duration-150` button size transitions to finish
+      // (avoiding flakes on slower headless macOS CI runners where a fixed 120ms sleep races).
+      await win.webContents.executeJavaScript(`new Promise((resolve) => {
+        const deadline = Date.now() + 2000;
+        const waitFrames = (n, cb) => {
+          if (n <= 0) return cb();
+          requestAnimationFrame(() => waitFrames(n - 1, cb));
+        };
+        const waitForWidth = () => {
+          if (Math.abs(window.innerWidth - ${width}) <= 1 || Date.now() > deadline) {
+            return waitFrames(2, () => {
+              const header = document.querySelector('header');
+              const anims =
+                header && typeof header.getAnimations === 'function'
+                  ? header.getAnimations({ subtree: true })
+                  : [];
+              if (anims.length === 0) {
+                return waitFrames(1, () => resolve(true));
+              }
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                waitFrames(1, () => resolve(true));
+              };
+              const guard = setTimeout(finish, 600);
+              Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+                clearTimeout(guard);
+                finish();
+              });
+            });
+          }
+          setTimeout(waitForWidth, 16);
+        };
+        waitForWidth();
+      })`)
       const inspection = await win.webContents.executeJavaScript(`(() => {
         const header = document.querySelector('header');
         if (!header) return { error: 'missing header' };
