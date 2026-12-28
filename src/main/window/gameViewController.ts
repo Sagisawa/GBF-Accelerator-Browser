@@ -71,6 +71,7 @@ import {
   navigateHistoryForward,
 } from './historyNavigation'
 import { DeferredSyncScheduler } from './deferredSyncScheduler'
+import { inspectElementDetached } from './devToolsInspect'
 
 export interface GameViewCallbacks {
   getMainWindow(): BaseWindow | null
@@ -1491,7 +1492,9 @@ export class GameViewController {
           { type: 'separator' },
           {
             label: this.t('menus.gameMenu.inspect'),
-            click: () => wc.inspectElement(params.x, params.y),
+            click: () => {
+              inspectElementDetached(wc, params.x, params.y)
+            },
           },
         )
 

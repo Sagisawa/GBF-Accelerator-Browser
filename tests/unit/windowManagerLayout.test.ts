@@ -31,6 +31,10 @@ const {
     private destroyed = false
     private zoomFactor = 1
     private muted = false
+    private devToolsOpened = false
+    openDevToolsCalls: Array<Electron.OpenDevToolsOptions | undefined> = []
+    inspectElementCalls: Array<{ x: number; y: number }> = []
+    devToolsCallOrder: string[] = []
     windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null
     loadUrlCalls: string[] = []
     reloadCalls = 0
@@ -104,6 +108,24 @@ const {
     }
     focus(): void {
       this.focusCalls += 1
+    }
+    isDevToolsOpened(): boolean {
+      return this.devToolsOpened
+    }
+    openDevTools(options?: Electron.OpenDevToolsOptions): void {
+      this.devToolsCallOrder.push('openDevTools')
+      this.openDevToolsCalls.push(options)
+      this.devToolsOpened = true
+      this.emit('devtools-opened')
+    }
+    closeDevTools(): void {
+      this.devToolsCallOrder.push('closeDevTools')
+      this.devToolsOpened = false
+      this.emit('devtools-closed')
+    }
+    inspectElement(x: number, y: number): void {
+      this.devToolsCallOrder.push('inspectElement')
+      this.inspectElementCalls.push({ x, y })
     }
     close(): void {
       this.destroyed = true
@@ -8516,6 +8538,157 @@ describe('Non-game viewport metrics guard', () => {
       await new Promise((r) => setTimeout(r, 15))
       expect(shellWc.executeJavaScript).toHaveBeenCalledTimes(2)
     } finally {
+      wm.dispose()
+    }
+  })
+})
+
+describe('context-menu inspectElement opens DevTools detached', () => {
+  it('opens DevTools in detach mode before inspecting on main and companion windows and skips reopening when already open', () => {
+    const dir = makeTempDir('ctx-inspect-detached-')
+    const wm = new WindowManager({
+      profileDataDir: dir,
+      preloadDir: dir,
+      rendererDir: dir,
+    })
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const companionMgr = new CompanionWindowManager({
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+    })
+    const menuMock = vi.mocked(Menu.buildFromTemplate)
+
+    try {
+      const { gameView: mainGameView } = wm.createWindows()
+      const mainWc = mainGameView.webContents as unknown as {
+        emit: (e: string, ...args: unknown[]) => void
+        openDevToolsCalls: Array<Electron.OpenDevToolsOptions | undefined>
+        inspectElementCalls: Array<{ x: number; y: number }>
+        devToolsCallOrder: string[]
+      }
+
+      // Main window: first click opens detached before inspecting
+      menuMock.mockClear()
+      mainWc.emit('context-menu', {}, {
+        x: 32,
+        y: 64,
+        linkURL: '',
+        selectionText: '',
+        isEditable: false,
+        editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
+      })
+      const mainTemplate = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+      const mainInspect = mainTemplate.find(
+        (item) => item.label === translate('zh', 'menus.gameMenu.inspect'),
+      )
+      expect(mainInspect).toBeDefined()
+      mainInspect?.click?.({} as never, undefined, {} as never)
+
+      expect(mainWc.openDevToolsCalls).toEqual([{ mode: 'detach' }])
+      expect(mainWc.inspectElementCalls).toEqual([{ x: 32, y: 64 }])
+      expect(mainWc.devToolsCallOrder).toEqual(['openDevTools', 'inspectElement'])
+      expect(wm.getLayoutState().isDevToolsOpen).toBe(true)
+
+      // Main window: second click while already open skips openDevTools
+      menuMock.mockClear()
+      mainWc.emit('context-menu', {}, {
+        x: 48,
+        y: 96,
+        linkURL: '',
+        selectionText: '',
+        isEditable: false,
+        editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
+      })
+      const mainTemplate2 = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+      const mainInspect2 = mainTemplate2.find(
+        (item) => item.label === translate('zh', 'menus.gameMenu.inspect'),
+      )
+      expect(mainInspect2).toBeDefined()
+      mainInspect2?.click?.({} as never, undefined, {} as never)
+
+      expect(mainWc.openDevToolsCalls).toHaveLength(1)
+      expect(mainWc.inspectElementCalls).toEqual([
+        { x: 32, y: 64 },
+        { x: 48, y: 96 },
+      ])
+      expect(mainWc.devToolsCallOrder).toEqual([
+        'openDevTools',
+        'inspectElement',
+        'inspectElement',
+      ])
+
+      // Companion window: first click opens detached before inspecting
+      const viewsBefore = createdWebContentsViews.length
+      companionMgr.open()
+      expect(createdWebContentsViews.length).toBeGreaterThan(viewsBefore)
+      const compView = createdWebContentsViews.at(-1)!
+      const compWc = compView.webContents as unknown as {
+        emit: (e: string, ...args: unknown[]) => void
+        openDevToolsCalls: Array<Electron.OpenDevToolsOptions | undefined>
+        inspectElementCalls: Array<{ x: number; y: number }>
+        devToolsCallOrder: string[]
+      }
+
+      menuMock.mockClear()
+      compWc.emit('context-menu', {}, {
+        x: 15,
+        y: 25,
+        linkURL: '',
+        selectionText: '',
+        isEditable: false,
+        editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
+      })
+      const compTemplate = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+      const compInspect = compTemplate.find(
+        (item) => item.label === translate('zh', 'menus.companionWindow.inspect'),
+      )
+      expect(compInspect).toBeDefined()
+      compInspect?.click?.({} as never, undefined, {} as never)
+
+      expect(compWc.openDevToolsCalls).toEqual([{ mode: 'detach' }])
+      expect(compWc.inspectElementCalls).toEqual([{ x: 15, y: 25 }])
+      expect(compWc.devToolsCallOrder).toEqual(['openDevTools', 'inspectElement'])
+
+      // Companion window: second click while already open skips openDevTools
+      menuMock.mockClear()
+      compWc.emit('context-menu', {}, {
+        x: 55,
+        y: 75,
+        linkURL: '',
+        selectionText: '',
+        isEditable: false,
+        editFlags: { canCut: false, canCopy: false, canPaste: false, canSelectAll: false },
+      })
+      const compTemplate2 = menuMock.mock.calls.at(-1)?.[0] as Electron.MenuItemConstructorOptions[]
+      const compInspect2 = compTemplate2.find(
+        (item) => item.label === translate('zh', 'menus.companionWindow.inspect'),
+      )
+      expect(compInspect2).toBeDefined()
+      compInspect2?.click?.({} as never, undefined, {} as never)
+
+      expect(compWc.openDevToolsCalls).toHaveLength(1)
+      expect(compWc.inspectElementCalls).toEqual([
+        { x: 15, y: 25 },
+        { x: 55, y: 75 },
+      ])
+      expect(compWc.devToolsCallOrder).toEqual([
+        'openDevTools',
+        'inspectElement',
+        'inspectElement',
+      ])
+    } finally {
+      companionMgr.closeAll()
       wm.dispose()
     }
   })

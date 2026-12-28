@@ -153,6 +153,7 @@ import {
   navigateHistoryBack,
   navigateHistoryForward,
 } from './window/historyNavigation'
+import { inspectElementDetached } from './window/devToolsInspect'
 import { getWindowFrameInsets, type WindowDockManager } from './windowDockManager'
 import {
   boundsDiffer,
@@ -2720,8 +2721,7 @@ export class CompanionWindowManager {
       onFocusAddressBar: () => this.focusEntryAddressBar(entry),
       onCopy: (text) => clipboard.writeText(text),
       onInspect: (x, y) => {
-        const target = entry.gameView.webContents
-        if (!target.isDestroyed()) target.inspectElement(x, y)
+        inspectElementDetached(entry.gameView.webContents, x, y)
       },
       onClose: () => {
         if (!entry.win.isDestroyed()) entry.win.close()
