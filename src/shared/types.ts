@@ -427,6 +427,7 @@ export interface GameLoadError {
 export const DEFAULT_GAME_ZOOM_FACTOR = 1.0
 export const MIN_GAME_ZOOM_FACTOR = 0.5
 export const MAX_GAME_ZOOM_FACTOR = 2.0
+export const GAME_ZOOM_STEP = 0.05
 
 export function clampGameZoomFactor(raw: unknown): number {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) {
@@ -434,6 +435,42 @@ export function clampGameZoomFactor(raw: unknown): number {
   }
   const clamped = Math.min(MAX_GAME_ZOOM_FACTOR, Math.max(MIN_GAME_ZOOM_FACTOR, raw))
   return Math.round(clamped * 100) / 100
+}
+
+/**
+ * Steps a zoom factor up or down by `step` (default 5%), snapping arbitrary 1%-precision
+ * values onto the next step boundary so `+/-` and `Ctrl+wheel` stay on crisp multiples.
+ */
+export function stepGameZoomFactor(
+  current: unknown,
+  direction: 1 | -1,
+  step = GAME_ZOOM_STEP,
+): number {
+  const stepPct = Math.max(1, Math.round(step * 100))
+  const currentPct = Math.round(clampGameZoomFactor(current) * 100)
+  const nextPct =
+    direction > 0
+      ? (Math.floor(currentPct / stepPct) + 1) * stepPct
+      : (Math.ceil(currentPct / stepPct) - 1) * stepPct
+  return clampGameZoomFactor(nextPct / 100)
+}
+
+/**
+ * Parses a user-entered zoom percentage string (e.g. "135", "135%", "１３５％") into a
+ * clamped zoom factor at 1% precision, or returns `null` when the input is not a valid number.
+ */
+export function parseGameZoomPercentInput(raw: string): number | null {
+  const normalized = raw
+    .trim()
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/％/g, '%')
+    .replace(/．/g, '.')
+    .trim()
+  const match = /^(\d+(?:\.\d+)?)\s*%?$/.exec(normalized)
+  if (!match) return null
+  const percent = Number(match[1])
+  if (!Number.isFinite(percent)) return null
+  return clampGameZoomFactor(percent / 100)
 }
 
 /**

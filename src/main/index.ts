@@ -23,6 +23,7 @@ import {
   DEFAULT_DOCK_STATE,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_WINDOW_OPACITY,
+  stepGameZoomFactor,
   type AppLanguage,
   type AppSettings,
   type AppTheme,
@@ -930,9 +931,13 @@ function syncMacApplicationMenu(language: AppLanguage): void {
     else if (cmd === 'toggleAlwaysOnTop') {
       rt.windowManager.toggleAlwaysOnTop({ fromShortcut: true })
     } else if (cmd === 'zoomIn') {
-      rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor + 0.1)
+      rt.windowManager.setGameZoomFactor(
+        stepGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor, 1),
+      )
     } else if (cmd === 'zoomOut') {
-      rt.windowManager.setGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor - 0.1)
+      rt.windowManager.setGameZoomFactor(
+        stepGameZoomFactor(rt.windowManager.getLayoutState().gameZoomFactor, -1),
+      )
     } else if (cmd === 'zoomReset') {
       rt.windowManager.setGameZoomFactor(DEFAULT_GAME_ZOOM_FACTOR)
     } else if (cmd === 'toggleDevTools') {

@@ -1,6 +1,6 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import type { AppLanguage, CompanionWindowKind, QuickSiteItem } from '@shared/types'
-import { DEFAULT_GAME_ZOOM_FACTOR } from '@shared/types'
+import { DEFAULT_GAME_ZOOM_FACTOR, stepGameZoomFactor } from '@shared/types'
 import type { MenuIconTone } from '../menuIconRasterizer'
 import { buildQuickSitesMenuItems } from '../quickSitesMenu'
 import {
@@ -27,11 +27,11 @@ export function buildZoomMenuItems(
   return [
     {
       label: ctx.t('menus.companionWindow.zoomIn'),
-      click: () => ctx.setZoomFactor(entry.zoomFactor + 0.1),
+      click: () => ctx.setZoomFactor(stepGameZoomFactor(entry.zoomFactor, 1)),
     },
     {
       label: ctx.t('menus.companionWindow.zoomOut'),
-      click: () => ctx.setZoomFactor(entry.zoomFactor - 0.1),
+      click: () => ctx.setZoomFactor(stepGameZoomFactor(entry.zoomFactor, -1)),
     },
     {
       label: ctx.t('menus.companionWindow.resetZoom'),
@@ -41,7 +41,7 @@ export function buildZoomMenuItems(
     ...ZOOM_PRESETS.map((preset) => ({
       label: `${Math.round(preset * 100)}%`,
       type: 'radio' as const,
-      checked: Math.abs(entry.zoomFactor - preset) < 0.01,
+      checked: Math.abs(entry.zoomFactor - preset) < 0.005,
       click: () => ctx.setZoomFactor(preset),
     })),
   ]
@@ -167,8 +167,14 @@ export function buildWindowMenuTemplate(
         percent: Math.round(entry.zoomFactor * 100),
       }),
       submenu: [
-        { label: t('menus.companionWindow.zoomInShort'), click: () => model.setZoomFactor(entry.zoomFactor + 0.1) },
-        { label: t('menus.companionWindow.zoomOutShort'), click: () => model.setZoomFactor(entry.zoomFactor - 0.1) },
+        {
+          label: t('menus.companionWindow.zoomInShort'),
+          click: () => model.setZoomFactor(stepGameZoomFactor(entry.zoomFactor, 1)),
+        },
+        {
+          label: t('menus.companionWindow.zoomOutShort'),
+          click: () => model.setZoomFactor(stepGameZoomFactor(entry.zoomFactor, -1)),
+        },
         { label: t('menus.companionWindow.resetZoomShort'), click: () => model.setZoomFactor(DEFAULT_GAME_ZOOM_FACTOR) },
       ],
     },
@@ -238,7 +244,7 @@ export function buildToolbarMenuTemplate(
     const icon = model.getToolbarMenuIcon?.(kind, tone)
     return icon ? { icon } : {}
   }
-  const hasCustomZoom = Math.abs(entry.zoomFactor - DEFAULT_GAME_ZOOM_FACTOR) > 0.01
+  const hasCustomZoom = Math.abs(entry.zoomFactor - DEFAULT_GAME_ZOOM_FACTOR) > 0.005
   const hasPageBarVisible = entry.mobageBarVisible || entry.gbfSubmenuVisible
   return [
     {

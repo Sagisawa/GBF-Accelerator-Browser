@@ -18,6 +18,7 @@ import {
   DEFAULT_GREE_FOCUS_EMULATION,
   DEFAULT_GREE_TOUCH_EMULATION_MODE,
   normalizeGreeTouchEmulationMode,
+  stepGameZoomFactor,
   type AppLanguage,
   type AppTheme,
   type GameLoadError,
@@ -805,7 +806,9 @@ export class GameViewController {
       const wheel = inputEvent as Electron.MouseWheelInputEvent
       if (typeof wheel.deltaY === 'number' && wheel.deltaY !== 0) {
         event.preventDefault()
-        this.setGameZoomFactorDeferred(this.gameZoomFactor + (wheel.deltaY > 0 ? 0.1 : -0.1))
+        this.setGameZoomFactorDeferred(
+          stepGameZoomFactor(this.gameZoomFactor, wheel.deltaY > 0 ? 1 : -1),
+        )
       }
     })
 
@@ -1241,11 +1244,11 @@ export class GameViewController {
     if (input.type !== 'keyDown') return false
     if (!(input.control || input.meta) || input.alt) return false
     if (input.key === '=' || input.key === '+') {
-      this.setGameZoomFactorWithSync(this.gameZoomFactor + 0.1)
+      this.setGameZoomFactorWithSync(stepGameZoomFactor(this.gameZoomFactor, 1))
       return true
     }
     if (input.key === '-' || input.key === '_') {
-      this.setGameZoomFactorWithSync(this.gameZoomFactor - 0.1)
+      this.setGameZoomFactorWithSync(stepGameZoomFactor(this.gameZoomFactor, -1))
       return true
     }
     if (input.key === '0') {

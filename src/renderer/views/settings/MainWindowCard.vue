@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Minus, Monitor, Plus } from 'lucide-vue-next'
+import { computed, nextTick, ref } from 'vue'
+import { Minus, Monitor, Plus, RotateCcw } from 'lucide-vue-next'
 import {
   clampGameZoomFactor,
   clampWindowOpacity,
   DEFAULT_GAME_ZOOM_FACTOR,
   DEFAULT_WINDOW_OPACITY,
+  GAME_ZOOM_STEP,
+  MAX_GAME_ZOOM_FACTOR,
   MAX_WINDOW_OPACITY,
+  MIN_GAME_ZOOM_FACTOR,
   MIN_WINDOW_OPACITY,
+  parseGameZoomPercentInput,
+  stepGameZoomFactor,
   WINDOW_OPACITY_STEP,
 } from '@shared/types'
 import {
@@ -25,7 +30,131 @@ import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
-const zoomPercent = computed(() => Math.round((store.layout.gameZoomFactor ?? 1) * 100))
+const MIN_ZOOM_PERCENT = Math.round(MIN_GAME_ZOOM_FACTOR * 100)
+const MAX_ZOOM_PERCENT = Math.round(MAX_GAME_ZOOM_FACTOR * 100)
+const DEFAULT_ZOOM_PERCENT = Math.round(DEFAULT_GAME_ZOOM_FACTOR * 100)
+
+const zoomInputRef = ref<HTMLInputElement | null>(null)
+const isEditingZoom = ref(false)
+const isZoomDraftDirty = ref(false)
+const zoomDraft = ref('')
+const pendingZoom = ref<number | null>(null)
+let zoomRequestSeq = 0
+let selectOnNextMouseUp = false
+
+const effectiveZoomFactor = computed(() =>
+  clampGameZoomFactor(pendingZoom.value ?? store.layout.gameZoomFactor ?? DEFAULT_GAME_ZOOM_FACTOR),
+)
+const zoomPercent = computed(() => Math.round(effectiveZoomFactor.value * 100))
+const isCustomZoom = computed(() => zoomPercent.value !== DEFAULT_ZOOM_PERCENT)
+const zoomInputDisplay = computed(() => {
+  if (!isEditingZoom.value) return `${zoomPercent.value}%`
+  return isZoomDraftDirty.value ? zoomDraft.value : String(zoomPercent.value)
+})
+
+async function applyGameZoom(rawZoom: number): Promise<void> {
+  const nextZoom = clampGameZoomFactor(rawZoom)
+  if (nextZoom === effectiveZoomFactor.value) return
+  pendingZoom.value = nextZoom
+  const seq = ++zoomRequestSeq
+  try {
+    await store.setGameZoom(nextZoom)
+  } catch (err) {
+    console.error('[MainWindowCard] Failed to set game zoom:', err)
+  } finally {
+    if (seq === zoomRequestSeq) {
+      pendingZoom.value = null
+    }
+  }
+}
+
+function stepGameZoom(direction: 1 | -1): void {
+  void applyGameZoom(stepGameZoomFactor(effectiveZoomFactor.value, direction, GAME_ZOOM_STEP))
+}
+
+function resetGameZoom(): void {
+  isEditingZoom.value = false
+  isZoomDraftDirty.value = false
+  selectOnNextMouseUp = false
+  zoomInputRef.value?.blur()
+  void applyGameZoom(DEFAULT_GAME_ZOOM_FACTOR)
+}
+
+function onZoomInputFocus(event: FocusEvent): void {
+  isEditingZoom.value = true
+  isZoomDraftDirty.value = false
+  zoomDraft.value = String(zoomPercent.value)
+  selectOnNextMouseUp = true
+  const input = event.target as HTMLInputElement | null
+  void nextTick(() => {
+    input?.select()
+  })
+}
+
+function onZoomInputMouseUp(event: MouseEvent): void {
+  if (!selectOnNextMouseUp) return
+  event.preventDefault()
+  selectOnNextMouseUp = false
+  ;(event.target as HTMLInputElement | null)?.select()
+}
+
+function onZoomInput(event: Event): void {
+  selectOnNextMouseUp = false
+  isZoomDraftDirty.value = true
+  zoomDraft.value = (event.target as HTMLInputElement).value
+}
+
+function commitZoomDraft(): void {
+  const parsed = parseGameZoomPercentInput(zoomDraft.value)
+  if (parsed !== null) {
+    void applyGameZoom(parsed)
+  }
+}
+
+function onZoomInputBlur(): void {
+  selectOnNextMouseUp = false
+  if (!isEditingZoom.value) return
+  if (isZoomDraftDirty.value) {
+    commitZoomDraft()
+  }
+  isEditingZoom.value = false
+  isZoomDraftDirty.value = false
+}
+
+function onZoomInputKeydown(event: KeyboardEvent): void {
+  selectOnNextMouseUp = false
+  if (event.isComposing || event.key === 'Process') return
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (isZoomDraftDirty.value) {
+      commitZoomDraft()
+    }
+    isEditingZoom.value = false
+    isZoomDraftDirty.value = false
+    zoomInputRef.value?.blur()
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    isEditingZoom.value = false
+    isZoomDraftDirty.value = false
+    zoomInputRef.value?.blur()
+    return
+  }
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault()
+    const direction: 1 | -1 = event.key === 'ArrowUp' ? 1 : -1
+    const step = event.shiftKey ? GAME_ZOOM_STEP : 0.01
+    const base =
+      (isZoomDraftDirty.value ? parseGameZoomPercentInput(zoomDraft.value) : null) ??
+      effectiveZoomFactor.value
+    const nextZoom = stepGameZoomFactor(base, direction, step)
+    zoomDraft.value = String(Math.round(nextZoom * 100))
+    isZoomDraftDirty.value = false
+    void applyGameZoom(nextZoom)
+  }
+}
+
 const windowOpacity = computed(() => clampWindowOpacity(store.appSettings.windowOpacity))
 const windowOpacityPercent = computed(() => Math.round(windowOpacity.value * 100))
 const showOpacityUnfocusedOption = computed(
@@ -48,33 +177,73 @@ const resetWindowOpacityShortcut = computed(() =>
     </UiCardHeader>
 
     <div class="flex flex-col text-fs-12">
-      <div class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+      <div
+        data-testid="game-zoom-row"
+        class="py-2.5 pt-0.5 hairline-b flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+      >
         <span class="text-fs-13 font-medium text-label-primary">{{
           t('settings.window.gameZoomLabel')
         }}</span>
-        <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5 ml-auto">
+        <div class="flex items-center gap-1.5 ml-auto shrink-0">
           <button
+            v-if="isCustomZoom"
             type="button"
-            class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95"
-            @click="store.setGameZoom(clampGameZoomFactor((store.layout.gameZoomFactor ?? 1) - 0.1))"
-          >
-            <Minus class="w-3 h-3" />
-          </button>
-          <button
-            type="button"
-            class="px-2.5 min-h-6 py-0.5 rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer"
+            data-testid="game-zoom-reset"
+            class="w-7 h-7 rounded-lg ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer active:scale-95"
             :title="t('settings.window.gameZoomResetTip', { percent: zoomPercent })"
-            @click="store.setGameZoom(DEFAULT_GAME_ZOOM_FACTOR)"
+            :aria-label="t('settings.window.gameZoomResetTip', { percent: zoomPercent })"
+            @mousedown.prevent
+            @click="resetGameZoom"
           >
-            {{ zoomPercent }}%
+            <RotateCcw class="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95"
-            @click="store.setGameZoom(clampGameZoomFactor((store.layout.gameZoomFactor ?? 1) + 0.1))"
-          >
-            <Plus class="w-3 h-3" />
-          </button>
+          <div class="ui-field inline-flex items-center gap-0.5 rounded-xl p-0.5">
+            <button
+              type="button"
+              data-testid="game-zoom-dec"
+              class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+              :disabled="effectiveZoomFactor <= MIN_GAME_ZOOM_FACTOR"
+              :title="t('settings.window.gameZoomDecrease')"
+              :aria-label="t('settings.window.gameZoomDecrease')"
+              @click="stepGameZoom(-1)"
+            >
+              <Minus class="w-3 h-3" />
+            </button>
+            <input
+              ref="zoomInputRef"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              spellcheck="false"
+              data-testid="game-zoom-input"
+              class="w-[64px] shrink-0 min-h-6 px-1 py-0.5 rounded-lg text-center text-label-primary hover:bg-slate-500/10 focus:bg-transparent font-mono tnum font-semibold cursor-text"
+              :value="zoomInputDisplay"
+              :aria-label="t('settings.window.gameZoomLabel')"
+              :title="
+                t('settings.window.gameZoomInputTip', {
+                  percent: zoomPercent,
+                  min: MIN_ZOOM_PERCENT,
+                  max: MAX_ZOOM_PERCENT,
+                })
+              "
+              @focus="onZoomInputFocus"
+              @mouseup="onZoomInputMouseUp"
+              @input="onZoomInput"
+              @blur="onZoomInputBlur"
+              @keydown="onZoomInputKeydown"
+            />
+            <button
+              type="button"
+              data-testid="game-zoom-inc"
+              class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
+              :disabled="effectiveZoomFactor >= MAX_GAME_ZOOM_FACTOR"
+              :title="t('settings.window.gameZoomIncrease')"
+              :aria-label="t('settings.window.gameZoomIncrease')"
+              @click="stepGameZoom(1)"
+            >
+              <Plus class="w-3 h-3" />
+            </button>
+          </div>
         </div>
       </div>
 

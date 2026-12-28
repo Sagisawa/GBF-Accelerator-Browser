@@ -5103,12 +5103,12 @@ describe('WindowManager Win11 Snap protection & inline panel auto-restore', () =
       fs.rmSync(layoutPath, { force: true })
       fitSpy.mockClear()
       expect(ctrl.handleGameZoomKeyInput({ type: 'keyDown', control: true, key: '=' })).toBe(true)
-      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1.1, 5)
+      expect(ctrl.getGameZoomFactor()).toBeCloseTo(1.05, 5)
       expect(persistSpy).toHaveBeenCalled()
       expect(fitSpy).toHaveBeenCalled()
       expect(
         (JSON.parse(fs.readFileSync(layoutPath, 'utf8')) as { gameZoomFactor: number }).gameZoomFactor,
-      ).toBeCloseTo(1.1, 5)
+      ).toBeCloseTo(1.05, 5)
 
       // --- wheel: viewport updates on every tick, persistence + fit happen once ---
       fs.rmSync(layoutPath, { force: true })

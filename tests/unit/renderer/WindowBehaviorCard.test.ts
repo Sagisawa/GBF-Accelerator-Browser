@@ -714,4 +714,165 @@ describe('WindowBehaviorCard.vue', () => {
     await wrapper.setProps({ expandTopBarOptionsTrigger: 1 })
     expect(addrTrigger.attributes('aria-expanded')).toBe('true')
   })
+
+  it('supports 5% stepping, direct 1%-precision numeric input, keyboard nudging, and 100% reset for game zoom', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appMeta = reactive({
+      name: 'GBF Accelerator Browser',
+      shortName: 'GBF Accel Browser',
+      version: '1.1.1',
+      repoSlug: 'Sagisawa/GBF-Accelerator-Browser',
+      repoUrl: 'https://github.com/Sagisawa/GBF-Accelerator-Browser',
+      platform: 'win32',
+    })
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.layout = reactive({ ...store.layout, gameZoomFactor: 1.0 })
+
+    const setGameZoomSpy = vi.spyOn(store, 'setGameZoom').mockImplementation(async (zoomFactor) => {
+      store.layout.gameZoomFactor = zoomFactor
+    })
+
+    const wrapper = mount(WindowBehaviorCard, {
+      global: { plugins: [pinia] },
+    })
+
+    const decBtn = wrapper.get('[data-testid="game-zoom-dec"]')
+    const incBtn = wrapper.get('[data-testid="game-zoom-inc"]')
+    const input = wrapper.get('[data-testid="game-zoom-input"]')
+    const inputEl = input.element as HTMLInputElement
+
+    // At default 100%, reset button is hidden and display includes %
+    expect(inputEl.value).toBe('100%')
+    expect(wrapper.find('[data-testid="game-zoom-reset"]').exists()).toBe(false)
+
+    // Stepper uses 5% increments (e.g. 130% -> 135% -> 140% -> 135%)
+    store.layout.gameZoomFactor = 1.3
+    await wrapper.vm.$nextTick()
+    expect(inputEl.value).toBe('130%')
+    expect(wrapper.find('[data-testid="game-zoom-reset"]').exists()).toBe(true)
+
+    await incBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.35)
+    expect(inputEl.value).toBe('135%')
+
+    await incBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.4)
+    expect(inputEl.value).toBe('140%')
+
+    await decBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.35)
+    expect(inputEl.value).toBe('135%')
+
+    // Focusing switches to raw digits; typing an arbitrary integer + Enter commits and formats with %
+    await input.trigger('focus')
+    await wrapper.vm.$nextTick()
+    expect(inputEl.value).toBe('135')
+
+    await input.setValue('137')
+    await input.trigger('keydown', { key: 'Enter' })
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.37)
+    expect(inputEl.value).toBe('137%')
+
+    // Full-width digits + blur also work and clamp within 50%-200%
+    await input.trigger('focus')
+    await input.setValue('１３５％')
+    await input.trigger('blur')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.35)
+    expect(inputEl.value).toBe('135%')
+
+    // Invalid input reverts without calling setGameZoom
+    const callsBeforeInvalid = setGameZoomSpy.mock.calls.length
+    await input.trigger('focus')
+    await input.setValue('abc')
+    await input.trigger('blur')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy.mock.calls.length).toBe(callsBeforeInvalid)
+    expect(inputEl.value).toBe('135%')
+
+    // Escape cancels edits without committing
+    await input.trigger('focus')
+    await input.setValue('180')
+    await input.trigger('keydown', { key: 'Escape' })
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy.mock.calls.length).toBe(callsBeforeInvalid)
+    expect(inputEl.value).toBe('135%')
+
+    // ArrowUp / ArrowDown fine-tune by 1%, Shift+ArrowUp steps by 5%
+    await input.trigger('focus')
+    await input.trigger('keydown', { key: 'ArrowUp' })
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.36)
+    expect(inputEl.value).toBe('136')
+
+    await input.trigger('keydown', { key: 'ArrowUp', shiftKey: true })
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.4)
+    expect(inputEl.value).toBe('140')
+
+    // Reset button restores 100% and hides itself
+    await wrapper.get('[data-testid="game-zoom-reset"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy).toHaveBeenLastCalledWith(1.0)
+    expect(inputEl.value).toBe('100%')
+    expect(wrapper.find('[data-testid="game-zoom-reset"]').exists()).toBe(false)
+
+    // Bounds disable the matching stepper buttons
+    store.layout.gameZoomFactor = 0.5
+    await wrapper.vm.$nextTick()
+    expect((decBtn.element as HTMLButtonElement).disabled).toBe(true)
+    expect((incBtn.element as HTMLButtonElement).disabled).toBe(false)
+
+    store.layout.gameZoomFactor = 2.0
+    await wrapper.vm.$nextTick()
+    expect((decBtn.element as HTMLButtonElement).disabled).toBe(false)
+    expect((incBtn.element as HTMLButtonElement).disabled).toBe(true)
+
+    // IME composing Enter/Escape must not commit or exit edit mode prematurely
+    store.layout.gameZoomFactor = 1.35
+    await wrapper.vm.$nextTick()
+    await input.trigger('focus')
+    await input.setValue('145')
+    const callsBeforeIme = setGameZoomSpy.mock.calls.length
+    await input.trigger('keydown', { key: 'Enter', isComposing: true })
+    await input.trigger('keydown', { key: 'Escape', isComposing: true })
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy.mock.calls.length).toBe(callsBeforeIme)
+    expect(inputEl.value).toBe('145')
+    await input.trigger('keydown', { key: 'Escape' })
+    await wrapper.vm.$nextTick()
+    expect(inputEl.value).toBe('135%')
+
+    // Focusing without typing follows external zoom changes and never overwrites them on blur
+    await input.trigger('focus')
+    await wrapper.vm.$nextTick()
+    expect(inputEl.value).toBe('135')
+    store.layout.gameZoomFactor = 1.45
+    await wrapper.vm.$nextTick()
+    expect(inputEl.value).toBe('145')
+    const callsBeforeCleanBlur = setGameZoomSpy.mock.calls.length
+    await input.trigger('blur')
+    await wrapper.vm.$nextTick()
+    expect(setGameZoomSpy.mock.calls.length).toBe(callsBeforeCleanBlur)
+    expect(inputEl.value).toBe('145%')
+
+    // Failed IPC calls are caught cleanly and fall back to the real persisted store value
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      setGameZoomSpy.mockRejectedValueOnce(new Error('IPC closed'))
+      await incBtn.trigger('click')
+      await Promise.resolve()
+      await wrapper.vm.$nextTick()
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+      expect(inputEl.value).toBe('145%')
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })

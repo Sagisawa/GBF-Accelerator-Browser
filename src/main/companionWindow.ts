@@ -35,6 +35,7 @@ import {
   resolveTopChromeToggleTransition,
   sanitizeTopChromeOrder,
   sanitizeTopChromeTier,
+  stepGameZoomFactor,
   type AddressBarSearchEngine,
   type AppLanguage,
   type AppTheme,
@@ -2377,10 +2378,10 @@ export class CompanionWindowManager {
       if (!(input.control || input.meta) || input.alt) return
       if (input.key === '=' || input.key === '+') {
         event.preventDefault()
-        this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, 1))
       } else if (input.key === '-' || input.key === '_') {
         event.preventDefault()
-        this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, -1))
       } else if (input.key === '0') {
         event.preventDefault()
         this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
@@ -2632,10 +2633,10 @@ export class CompanionWindowManager {
       if (!(input.control || input.meta) || input.alt) return
       if (input.key === '=' || input.key === '+') {
         event.preventDefault()
-        this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, 1))
       } else if (input.key === '-' || input.key === '_') {
         event.preventDefault()
-        this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, -1))
       } else if (input.key === '0') {
         event.preventDefault()
         this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
@@ -3844,8 +3845,10 @@ export class CompanionWindowManager {
       else if (cmd === 'reload') this.reloadEntry(entry)
       else if (cmd === 'focusAddressBar') this.focusEntryAddressBar(entry)
       else if (cmd === 'toggleAlwaysOnTop') this.toggleEntryAlwaysOnTop(entry)
-      else if (cmd === 'zoomIn') this.setEntryZoomFactor(entry, entry.zoomFactor + 0.1)
-      else if (cmd === 'zoomOut') this.setEntryZoomFactor(entry, entry.zoomFactor - 0.1)
+      else if (cmd === 'zoomIn')
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, 1))
+      else if (cmd === 'zoomOut')
+        this.setEntryZoomFactor(entry, stepGameZoomFactor(entry.zoomFactor, -1))
       else if (cmd === 'zoomReset') this.setEntryZoomFactor(entry, DEFAULT_GAME_ZOOM_FACTOR)
       else if (cmd === 'toggleDevTools' && !wc.isDestroyed()) {
         if (wc.isDevToolsOpened()) wc.closeDevTools()
