@@ -1097,6 +1097,8 @@ describe('EngineManager cache directory safety guard & diagnostics', () => {
         isPackaged: true,
         platform: 'win32',
         execPath: path.join(installDir, 'GBF Accelerator Browser.exe'),
+        fsReaddirSync: (dir) =>
+          fs.readdirSync(process.platform === 'win32' ? dir : dir.replace(/\\/g, '/')),
       },
       diagnosticsSink: sink,
       deps: {
@@ -1150,6 +1152,8 @@ describe('EngineManager cache directory safety guard & diagnostics', () => {
         isPackaged: true,
         platform: 'win32',
         execPath: path.join(installDir, 'GBF Accelerator Browser.exe'),
+        fsReaddirSync: (dir) =>
+          fs.readdirSync(process.platform === 'win32' ? dir : dir.replace(/\\/g, '/')),
       },
       diagnosticsSink: sink,
       deps: {
