@@ -701,8 +701,8 @@ describe('createBookmarkOverlayController two-level sub-bookmark behavior', () =
     controller.dispose()
   })
 
-  it('keeps closed sub-containers fully hidden and non-interactive in bookmarkOverlay.html CSS', () => {
-    const htmlPath = path.resolve(process.cwd(), 'src/renderer/bookmarkOverlay.html')
+  it('keeps closed sub-containers fully hidden and non-interactive in gameSurfaceOverlay.html CSS', () => {
+    const htmlPath = path.resolve(process.cwd(), 'src/renderer/gameSurfaceOverlay.html')
     const html = fs.readFileSync(htmlPath, 'utf8')
 
     // Closed sub-containers must never expose `.bookmark-item-parent` over the main list.
@@ -712,5 +712,84 @@ describe('createBookmarkOverlayController two-level sub-bookmark behavior', () =
       /\.bookmark-container-sub\s+\.bookmark-item-lacia,\s*\.bookmark-container-sub\s+a\.bookmark-item-lacia\s*\{[^}]*opacity:\s*0;[^}]*pointer-events:\s*none/,
     )
     expect(html).toMatch(/\.bookmark-container-sub\.sub-open\s*\{[^}]*z-index:\s*4;[^}]*opacity:\s*1/)
+  })
+
+  it('scopes viewport rect, right-docked CSS vars, and wheel events to #bookmark-viewport', () => {
+    document.body.innerHTML = `
+      <div id="bookmark-viewport">
+        <div id="gbf-bookmark-lacia"></div>
+      </div>
+    `
+    const viewportEl = document.getElementById('bookmark-viewport') as HTMLDivElement
+    const rootEl = document.getElementById('gbf-bookmark-lacia') as HTMLDivElement
+    const setInteractive = vi.fn()
+    const setHoveredIndex = vi.fn()
+    let hitTarget: Element | null = null
+
+    const controller = createBookmarkOverlayController({
+      rootEl,
+      viewportEl,
+      setInteractive,
+      setHoveredIndex,
+      elementFromPoint: () => hitTarget,
+      getViewportRect: () => ({ left: 250, top: 34, width: 150, height: 300 }),
+    })
+
+    controller.applyState({
+      ...buildOverlayState(
+        [
+          {
+            name: '底部书签',
+            url: '#mypage',
+            background: '#297fc8',
+            index: 20,
+            parent: 0,
+            keymap: '',
+          },
+        ],
+        { position: 'right', hideDelay: -2 },
+      ),
+      overlayVisible: true,
+      topSafeInsetPx: 34,
+      stripWidthPx: 150,
+    })
+
+    expect(viewportEl.classList.contains('bookmark-right')).toBe(true)
+    expect(viewportEl.style.getPropertyValue('--bm-top-inset')).toBe('34px')
+    expect(viewportEl.style.getPropertyValue('--bm-strip-width')).toBe('150px')
+
+    const main = rootEl.querySelector<HTMLDivElement>('.bookmark-container:not(.bookmark-container-sub)')!
+    vi.spyOn(main, 'getBoundingClientRect').mockReturnValue({ height: 700 } as DOMRect)
+
+    // Wheel over the central game / floating-ball area (outside #bookmark-viewport) is ignored
+    const outsidePrevent = vi.fn()
+    controller.handleWheel({ deltaY: 200, clientX: 100, clientY: 200, preventDefault: outsidePrevent })
+    expect(outsidePrevent).not.toHaveBeenCalled()
+    expect(main.style.transform).toBe('')
+
+    // Wheel inside the right-docked bookmark column scrolls the bookmark list
+    const insidePrevent = vi.fn()
+    controller.handleWheel({ deltaY: 200, clientX: 380, clientY: 200, preventDefault: insidePrevent })
+    expect(insidePrevent).toHaveBeenCalledTimes(1)
+    expect(main.style.transform).toBe('translateY(-120px)')
+
+    // Hover an anchor so interactive/hovered states are active, then hide bookmark layer alone
+    const anchor = main.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')!
+    hitTarget = anchor
+    controller.handlePointerAt(380, 200)
+    expect(rootEl.classList.contains('is-expanded')).toBe(true)
+    expect(setInteractive).toHaveBeenLastCalledWith(true)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(0)
+
+    controller.applyState({
+      ...buildOverlayState([], { enabled: true }),
+      overlayVisible: false,
+    })
+    expect(viewportEl.style.display).toBe('none')
+    expect(rootEl.classList.contains('is-expanded')).toBe(false)
+    expect(setInteractive).toHaveBeenLastCalledWith(false)
+    expect(setHoveredIndex).toHaveBeenLastCalledWith(null)
+
+    controller.dispose()
   })
 })

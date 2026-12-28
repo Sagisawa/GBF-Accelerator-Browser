@@ -11,7 +11,7 @@ vi.mock('electron', () => ({
 
 import { Menu } from 'electron'
 import { FloatingBallManager, type FloatingBallRuntimeHandlers } from '../../src/main/floatingBallManager'
-import type { FloatingBallOverlay } from '../../src/main/floatingBallOverlay'
+import type { FloatingBallOverlayPort } from '../../src/main/gameSurfaceOverlay'
 import {
   assignFloatingBallKeymap,
   computeFloatingBallPixelPos,
@@ -59,7 +59,7 @@ function createMockOverlay() {
       }),
       getCurrentSnapshot: vi.fn(() => null),
       hideImmediate: vi.fn(),
-    } as unknown as FloatingBallOverlay,
+    } as unknown as FloatingBallOverlayPort,
   }
 }
 

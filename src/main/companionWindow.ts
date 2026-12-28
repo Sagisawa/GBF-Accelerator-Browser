@@ -73,11 +73,10 @@ import { BeforeMouseGestureTracker } from './beforeMouseGestureTracker'
 import { applyOpacityToWindow } from './windowOpacityController'
 import { MinimizeKeepAliveHost } from './minimizeKeepAliveHost'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
-import { BookmarkOverlay } from './bookmarkOverlay'
+import { GameSurfaceOverlay } from './gameSurfaceOverlay'
 import type { DiagnosticsSink } from './diagnostics'
 import { attachGameWebContentsDiagnostics } from './webContentsDiagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
-import { FloatingBallOverlay } from './floatingBallOverlay'
 import { TopToastOverlay } from './topToastOverlay'
 import {
   clampWindowBoundsToWorkArea,
@@ -114,7 +113,6 @@ import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
-import { GestureOverlay } from './gestureOverlay'
 import {
   isMacPrimaryMouseButtonPressed,
   MacViewClipper,
@@ -1120,19 +1118,13 @@ export class CompanionWindowManager {
       win.contentView.addChildView(rightMaskView)
     }
 
-    const bookmarkOverlay = new BookmarkOverlay({
+    const gameSurfaceOverlay = new GameSurfaceOverlay({
       preloadDir: this.preloadDir,
       rendererDir: this.rendererDir,
       topSafeInsetPx: 0,
-      onInteractiveReset: () => this.bookmarkManager?.setHoveredIndex(null, runtimeKey),
-    })
-    const floatingBallOverlay = new FloatingBallOverlay({
-      preloadDir: this.preloadDir,
-      rendererDir: this.rendererDir,
-    })
-    const gestureOverlay = new GestureOverlay({
-      preloadDir: this.preloadDir,
-      rendererDir: this.rendererDir,
+      onBookmarkInteractiveReset: () => this.bookmarkManager?.setHoveredIndex(null, runtimeKey),
+      diagnosticsSink: this.diagnosticsSink,
+      diagnosticsLabel: `game-surface-overlay:${runtimeKey}`,
     })
     const topToastOverlay = new TopToastOverlay({
       preloadDir: this.preloadDir,
@@ -1143,13 +1135,7 @@ export class CompanionWindowManager {
 
     const overlayCoord = new WindowOverlayCoordinator()
     overlayCoord.registerOverlay(
-      toManagedOverlayEntry('bookmark-overlay', bookmarkOverlay),
-    )
-    overlayCoord.registerOverlay(
-      toManagedOverlayEntry('floating-ball-overlay', floatingBallOverlay),
-    )
-    overlayCoord.registerOverlay(
-      toManagedOverlayEntry('gesture-overlay', gestureOverlay),
+      toManagedOverlayEntry('game-surface-overlay', gameSurfaceOverlay),
     )
     overlayCoord.registerOverlay(
       toManagedOverlayEntry('top-toast-overlay', topToastOverlay),
@@ -1253,9 +1239,7 @@ export class CompanionWindowManager {
       leftMaskView,
       rightMaskView,
       macClipper,
-      bookmarkOverlay,
-      floatingBallOverlay,
-      gestureOverlay,
+      gameSurfaceOverlay,
       topToastOverlay,
       overlayCoord,
       winSnapCtrl: new WinSnapMaximizeController(),
@@ -1395,9 +1379,7 @@ export class CompanionWindowManager {
       })
     }
 
-    gestureOverlay.init(win)
-    bookmarkOverlay.init(win)
-    floatingBallOverlay.init(win)
+    gameSurfaceOverlay.init(win)
     topToastOverlay.init(win)
     this.syncEntryChildAlwaysOnTop(entry, alwaysOnTop)
     if (initialOpacity < 1) {
@@ -1752,7 +1734,7 @@ export class CompanionWindowManager {
   }
 
   private registerOverlayManagers(entry: CompanionWindowEntry): void {
-    this.bookmarkManager?.registerRuntime(entry.runtimeKey, entry.bookmarkOverlay, {
+    this.bookmarkManager?.registerRuntime(entry.runtimeKey, entry.gameSurfaceOverlay.bookmarks, {
       getMainWindow: () => (entry.win.isDestroyed() ? null : entry.win),
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
       shouldShowOverlay: () => this.shouldShowEntryOverlay(entry),
@@ -1769,7 +1751,7 @@ export class CompanionWindowManager {
       },
     })
 
-    this.floatingBallManager?.registerRuntime(entry.runtimeKey, entry.floatingBallOverlay, {
+    this.floatingBallManager?.registerRuntime(entry.runtimeKey, entry.gameSurfaceOverlay.floatingBall, {
       getHostWindow: () => (entry.win.isDestroyed() ? null : entry.win),
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
       shouldShowOverlay: () => this.shouldShowEntryFloatingBallOverlay(entry),
@@ -1788,7 +1770,7 @@ export class CompanionWindowManager {
       },
     })
 
-    this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gestureOverlay, {
+    this.gestureManager?.registerRuntime(entry.runtimeKey, entry.gameSurfaceOverlay.gesture, {
       getOverlayBounds: () => this.getEntryClipScreenBounds(entry),
       getCurrentGameUrl: () => this.getEntryCurrentUrl(entry),
       getFallbackGameEntry: () => this.getDefaultGameEntry(),
@@ -3811,30 +3793,17 @@ export class CompanionWindowManager {
     }
     if (this.resolveEntryByWindowWebContents(wc) !== null) return true
     for (const entry of this.windows.values()) {
-      if (
-        !entry.win.isDestroyed() &&
-        (entry.bookmarkOverlay.ownsWebContents(wc) || entry.floatingBallOverlay.ownsWebContents(wc))
-      ) {
+      if (!entry.win.isDestroyed() && entry.gameSurfaceOverlay.ownsWebContents(wc)) {
         return true
       }
     }
     return false
   }
 
-  /** Bookmark overlay senders owned by any companion window. */
-  ownsBookmarkOverlayWebContents(wc: WebContents): boolean {
+  /** Unified game-surface overlay senders owned by any companion window. */
+  ownsGameSurfaceOverlayWebContents(wc: WebContents): boolean {
     for (const entry of this.windows.values()) {
-      if (!entry.win.isDestroyed() && entry.bookmarkOverlay.ownsWebContents(wc)) {
-        return true
-      }
-    }
-    return false
-  }
-
-  /** Floating-ball overlay senders owned by any companion window. */
-  ownsFloatingBallOverlayWebContents(wc: WebContents): boolean {
-    for (const entry of this.windows.values()) {
-      if (!entry.win.isDestroyed() && entry.floatingBallOverlay.ownsWebContents(wc)) {
+      if (!entry.win.isDestroyed() && entry.gameSurfaceOverlay.ownsWebContents(wc)) {
         return true
       }
     }
@@ -3846,8 +3815,7 @@ export class CompanionWindowManager {
       if (entry.win.isDestroyed()) continue
       if (
         (!entry.gameView.webContents.isDestroyed() && entry.gameView.webContents === wc) ||
-        entry.bookmarkOverlay.ownsWebContents(wc) ||
-        entry.floatingBallOverlay.ownsWebContents(wc)
+        entry.gameSurfaceOverlay.ownsWebContents(wc)
       ) {
         return entry.runtimeKey
       }

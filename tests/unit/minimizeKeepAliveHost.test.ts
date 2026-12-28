@@ -281,38 +281,55 @@ vi.mock('../../src/main/macClipHelper', async (importOriginal) => {
   }
 })
 
-vi.mock('../../src/main/bookmarkOverlay', () => ({
-  BookmarkOverlay: class {
+vi.mock('../../src/main/gameSurfaceOverlay', () => ({
+  GameSurfaceOverlay: class {
+    readonly bookmarks = {
+      ownsWebContents: () => false,
+      getCurrentOverlayState: () => null,
+      setInteractive: () => {},
+      syncLayout: () => {},
+      pushState: () => {},
+      hideImmediate: () => {},
+      releaseIfHidden: () => false,
+      syncAlwaysOnTop: () => {},
+      syncOpacity: () => {},
+      dispose: () => {},
+    }
+    readonly floatingBall = {
+      ownsWebContents: () => false,
+      setInteractive: () => {},
+      setInteractionActive: () => {},
+      showFeedback: () => {},
+      getCurrentSnapshot: () => null,
+      syncLayout: () => {},
+      hideImmediate: () => {},
+      releaseIfHidden: () => false,
+      syncAlwaysOnTop: () => {},
+      syncOpacity: () => {},
+      dispose: () => {},
+    }
+    readonly gesture = {
+      prewarm: () => {},
+      isReady: () => false,
+      isVisible: () => false,
+      showFrame: () => {},
+      fadeOut: () => {},
+      hideImmediate: () => {},
+      releaseIfHidden: () => false,
+      syncAlwaysOnTop: () => {},
+      syncOpacity: () => {},
+      dispose: () => {},
+    }
     init(): void {}
     syncAlwaysOnTop(): void {}
+    syncOpacity(): void {}
     ownsWebContents(): boolean {
       return false
     }
     hideImmediate(): void {}
-    dispose(): void {}
-  },
-}))
-
-vi.mock('../../src/main/floatingBallOverlay', () => ({
-  FloatingBallOverlay: class {
-    init(): void {}
-    syncAlwaysOnTop(): void {}
-    ownsWebContents(): boolean {
+    releaseIfHidden(): boolean {
       return false
     }
-    hideImmediate(): void {}
-    dispose(): void {}
-  },
-}))
-
-vi.mock('../../src/main/gestureOverlay', () => ({
-  GestureOverlay: class {
-    init(): void {}
-    syncAlwaysOnTop(): void {}
-    ownsWebContents(): boolean {
-      return false
-    }
-    hideImmediate(): void {}
     dispose(): void {}
   },
 }))

@@ -19,10 +19,12 @@ import {
 
 export interface BookmarkOverlayControllerDeps {
   rootEl: HTMLDivElement
+  viewportEl?: HTMLDivElement | null
   setInteractive: (interactive: boolean) => void
   setHoveredIndex: (index: number | null) => void
   elementFromPoint?: (x: number, y: number) => Element | null
   getViewportSize?: () => { width: number; height: number }
+  getViewportRect?: () => { left: number; top: number; width: number; height: number }
 }
 
 export interface BookmarkOverlayController {
@@ -31,7 +33,12 @@ export interface BookmarkOverlayController {
   getOpenSubParentId: () => number | null
   handlePointerAt: (clientX: number, clientY: number) => void
   handlePointerLeave: () => void
-  handleWheel: (event: Pick<WheelEvent, 'deltaY' | 'preventDefault'>) => void
+  handleWheel: (
+    event: Pick<WheelEvent, 'deltaY' | 'preventDefault'> & {
+      clientX?: number
+      clientY?: number
+    },
+  ) => void
   handleResize: () => void
   dispose: () => void
 }
@@ -87,13 +94,24 @@ function createPlaceholderEl(): HTMLDivElement {
 export function createBookmarkOverlayController(
   deps: BookmarkOverlayControllerDeps,
 ): BookmarkOverlayController {
-  const { rootEl } = deps
+  const { rootEl, viewportEl } = deps
   const resolveElementFromPoint =
     deps.elementFromPoint ?? ((x: number, y: number) => document.elementFromPoint(x, y))
   const getViewportSize =
     deps.getViewportSize ?? (() => ({ width: window.innerWidth, height: window.innerHeight }))
+  const getViewportRect =
+    deps.getViewportRect ??
+    (() => {
+      if (viewportEl) {
+        const rect = viewportEl.getBoundingClientRect()
+        return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
+      }
+      const size = getViewportSize()
+      return { left: 0, top: 0, width: size.width, height: size.height }
+    })
 
   let currentState: BookmarkOverlayState | null = null
+  let layerVisible = true
   let currentEffectiveScale = 1
   let currentLanguage: AppLanguage = 'zh'
   let scrollOffsetY = 0
@@ -164,7 +182,7 @@ export function createBookmarkOverlayController(
       return
     }
     const contentHeight = active.getBoundingClientRect().height
-    const maxScroll = Math.max(0, Math.ceil(contentHeight - getViewportSize().height))
+    const maxScroll = Math.max(0, Math.ceil(contentHeight - getViewportRect().height))
     scrollOffsetY = Math.max(0, Math.min(maxScroll, scrollOffsetY))
     for (const container of containerMap.values()) {
       container.style.transform =
@@ -222,6 +240,27 @@ export function createBookmarkOverlayController(
     rootEl.style.setProperty('--bookmark-idle-opacity', String(config.opacity ?? 1))
     rootEl.style.setProperty('--bm-scale', String(currentEffectiveScale))
     rootEl.classList.toggle('bookmark-right', config.position === 'right')
+    if (viewportEl) {
+      viewportEl.classList.toggle('bookmark-right', config.position === 'right')
+      if (
+        typeof currentState.topSafeInsetPx === 'number' &&
+        Number.isFinite(currentState.topSafeInsetPx)
+      ) {
+        viewportEl.style.setProperty(
+          '--bm-top-inset',
+          `${Math.max(0, Math.round(currentState.topSafeInsetPx))}px`,
+        )
+      }
+      if (
+        typeof currentState.stripWidthPx === 'number' &&
+        Number.isFinite(currentState.stripWidthPx)
+      ) {
+        viewportEl.style.setProperty(
+          '--bm-strip-width',
+          `${Math.max(1, Math.round(currentState.stripWidthPx))}px`,
+        )
+      }
+    }
     rootEl.classList.toggle('not-mixed-bookmark', config.mixed !== 'yes')
     rootEl.classList.toggle('has-icons', isBookmarkOverlayIconsEnabled(config))
     rootEl.classList.remove('align-left-bookmark', 'align-center-bookmark', 'align-right-bookmark')
@@ -639,21 +678,23 @@ export function createBookmarkOverlayController(
 
   function isPointerInsideExpandedColumn(clientX: number, clientY: number): boolean {
     if (!currentState) return false
-    const { width: viewportWidth, height: viewportHeight } = getViewportSize()
-    if (clientX < 0 || clientY < 0 || clientX >= viewportWidth || clientY >= viewportHeight) {
+    const { left, top, width: viewportWidth, height: viewportHeight } = getViewportRect()
+    const localX = clientX - left
+    const localY = clientY - top
+    if (localX < 0 || localY < 0 || localX >= viewportWidth || localY >= viewportHeight) {
       return false
     }
     const outerWidth =
       (getBookmarkItemOuterWidth(currentState.config.size, currentState.config.customWidth) + 12) *
       currentEffectiveScale
     if (currentState.config.position === 'right') {
-      return clientX >= viewportWidth - outerWidth
+      return localX >= viewportWidth - outerWidth
     }
-    return clientX <= outerWidth
+    return localX <= outerWidth
   }
 
   function handlePointerAt(clientX: number, clientY: number): void {
-    if (!currentState || !currentState.config.enabled) {
+    if (!layerVisible || !currentState || !currentState.config.enabled) {
       setInteractiveSafe(false)
       setHoveredIndexSafe(null)
       return
@@ -733,11 +774,24 @@ export function createBookmarkOverlayController(
     }
   }
 
-  function handleWheel(event: Pick<WheelEvent, 'deltaY' | 'preventDefault'>): void {
+  function handleWheel(
+    event: Pick<WheelEvent, 'deltaY' | 'preventDefault'> & {
+      clientX?: number
+      clientY?: number
+    },
+  ): void {
     if (
+      !layerVisible ||
       !currentState ||
       !currentState.config.enabled ||
       (!isExpanded && currentState.config.hideDelay !== -2)
+    ) {
+      return
+    }
+    if (
+      typeof event.clientX === 'number' &&
+      typeof event.clientY === 'number' &&
+      !isPointerInsideExpandedColumn(event.clientX, event.clientY)
     ) {
       return
     }
@@ -745,7 +799,7 @@ export function createBookmarkOverlayController(
     if (!active) return
     const maxScroll = Math.max(
       0,
-      Math.ceil(active.getBoundingClientRect().height - getViewportSize().height),
+      Math.ceil(active.getBoundingClientRect().height - getViewportRect().height),
     )
     if (maxScroll <= 0) return
     event.preventDefault()
@@ -762,6 +816,20 @@ export function createBookmarkOverlayController(
       state.effectiveScale > 0
         ? state.effectiveScale
         : computeBookmarkEffectiveScale(state.config, 1)
+    if (state.overlayVisible === false) {
+      layerVisible = false
+      handlePointerLeave()
+      if (viewportEl) {
+        viewportEl.style.display = 'none'
+      }
+      applyConfigStyles()
+      clearHideOpacityTimer()
+      return
+    }
+    layerVisible = true
+    if (viewportEl) {
+      viewportEl.style.display = ''
+    }
     if (!state.config.enabled) {
       handlePointerLeave()
     }

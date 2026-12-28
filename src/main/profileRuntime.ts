@@ -17,7 +17,6 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import type { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
-import { BookmarkOverlay } from './bookmarkOverlay'
 import { CompanionWindowManager } from './companionWindow'
 import type { LocalCaBundle } from './certVerifier'
 import { DownloadManager } from './downloadManager'
@@ -38,10 +37,9 @@ import {
 } from './extensionHostStartup'
 import { isGBFGamePageUrl } from './gbfDomains'
 import { FloatingBallManager } from './floatingBallManager'
-import { FloatingBallOverlay } from './floatingBallOverlay'
+import { GameSurfaceOverlay } from './gameSurfaceOverlay'
 import { GameSessionController } from './gameSession'
 import type { GestureManager } from './gestureManager'
-import { GestureOverlay } from './gestureOverlay'
 import {
   cancelModifierGesture,
   registerModifierGestureTarget,
@@ -117,11 +115,9 @@ export class ProfileRuntime {
   readonly customExtensionHost: CustomExtensionHost
   readonly userscriptHost: UserscriptHost
   readonly floatingBallManager: FloatingBallManager
-  readonly gestureOverlay: GestureOverlay
+  readonly gameSurfaceOverlay: GameSurfaceOverlay
   readonly topToastOverlay: TopToastOverlay
   readonly immersiveHandleOverlay: ImmersiveHandleOverlay
-  readonly bookmarkOverlay: BookmarkOverlay
-  readonly floatingBallOverlay: FloatingBallOverlay
   readonly downloadManager: DownloadManager
 
   private readonly engineManager: EngineManager
@@ -524,11 +520,13 @@ export class ProfileRuntime {
     this.windowManager.setPrimarySidePanelAudioEnabled(initialTarouSound)
     this.extensionBridge.setPrimaryExtensionAudioEnabled(initialTarouSound)
 
-    this.gestureOverlay = new GestureOverlay({
+    this.gameSurfaceOverlay = new GameSurfaceOverlay({
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
+      topSafeInsetPx: 34,
+      onBookmarkInteractiveReset: () => this.bookmarkManager.setHoveredIndex(null, this.profileId),
       diagnosticsSink: options.diagnosticsSink,
-      diagnosticsLabel: `gesture-overlay:${this.profileId}`,
+      diagnosticsLabel: `game-surface-overlay:${this.profileId}`,
     })
     this.topToastOverlay = new TopToastOverlay({
       preloadDir: options.preloadDir,
@@ -546,15 +544,6 @@ export class ProfileRuntime {
         this.windowManager.setImmersiveToolbarRevealed(true)
       },
     })
-    this.bookmarkOverlay = new BookmarkOverlay({
-      preloadDir: options.preloadDir,
-      rendererDir: options.rendererDir,
-      onInteractiveReset: () => this.bookmarkManager.setHoveredIndex(null, this.profileId),
-    })
-    this.floatingBallOverlay = new FloatingBallOverlay({
-      preloadDir: options.preloadDir,
-      rendererDir: options.rendererDir,
-    })
 
     // Register all profile overlays in the main window's overlay coordinator pool so opacity,
     // always-on-top, theme, language, Boss Key, and teardown stay synchronized from one place.
@@ -562,16 +551,10 @@ export class ProfileRuntime {
       toManagedOverlayEntry('top-toast-overlay', this.topToastOverlay),
     )
     this.windowManager.registerOverlay(
-      toManagedOverlayEntry('bookmark-overlay', this.bookmarkOverlay),
+      toManagedOverlayEntry('game-surface-overlay', this.gameSurfaceOverlay),
     )
     this.windowManager.registerOverlay(
       toManagedOverlayEntry('immersive-handle-overlay', this.immersiveHandleOverlay),
-    )
-    this.windowManager.registerOverlay(
-      toManagedOverlayEntry('floating-ball-overlay', this.floatingBallOverlay),
-    )
-    this.windowManager.registerOverlay(
-      toManagedOverlayEntry('gesture-overlay', this.gestureOverlay),
     )
   }
 
@@ -756,11 +739,9 @@ export class ProfileRuntime {
     const windowsCreatedAtMs = Math.round(process.uptime() * 1000)
     this.startupWindowsCreatedMs = windowsCreatedAtMs
 
-    this.gestureOverlay.init(mainWindow)
+    this.gameSurfaceOverlay.init(mainWindow)
     this.topToastOverlay.init(mainWindow)
     this.immersiveHandleOverlay.init(mainWindow)
-    this.bookmarkOverlay.init(mainWindow)
-    this.floatingBallOverlay.init(mainWindow)
     if (this.windowManager.getLayoutState().alwaysOnTop) {
       this.windowManager.syncOverlaysAlwaysOnTop()
     }
@@ -769,7 +750,7 @@ export class ProfileRuntime {
       this.syncWindowOpacity(initialOpacity)
     }
 
-    this.bookmarkManager.registerRuntime(this.profileId, this.bookmarkOverlay, {
+    this.bookmarkManager.registerRuntime(this.profileId, this.gameSurfaceOverlay.bookmarks, {
       getMainWindow: () => this.windowManager.getMainWindow(),
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
       shouldShowOverlay: () => this.windowManager.shouldShowGameOverlay(),
@@ -791,7 +772,7 @@ export class ProfileRuntime {
       },
     })
 
-    this.floatingBallManager.registerRuntime(this.profileId, this.floatingBallOverlay, {
+    this.floatingBallManager.registerRuntime(this.profileId, this.gameSurfaceOverlay.floatingBall, {
       getHostWindow: () => this.windowManager.getMainWindow(),
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
       shouldShowOverlay: () => this.windowManager.shouldShowFloatingBallOverlay(),
@@ -810,7 +791,7 @@ export class ProfileRuntime {
       },
     })
 
-    this.gestureManager.registerRuntime(this.profileId, this.gestureOverlay, {
+    this.gestureManager.registerRuntime(this.profileId, this.gameSurfaceOverlay.gesture, {
       getOverlayBounds: () => this.windowManager.getGameClipScreenBounds(),
       getCurrentGameUrl: () => this.windowManager.getGameTabInfo().url,
       getFallbackGameEntry: () => this.getEffectiveGameEntry(),
@@ -1077,25 +1058,16 @@ export class ProfileRuntime {
       this.toolPanelWindow.ownsWebContents(wc) ||
       this.topToastOverlay.ownsWebContents(wc) ||
       this.immersiveHandleOverlay.ownsWebContents(wc) ||
-      this.bookmarkOverlay.ownsWebContents(wc) ||
-      this.floatingBallOverlay.ownsWebContents(wc) ||
+      this.gameSurfaceOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
     )
   }
 
-  /** Any bookmark overlay (main window or companion) that this profile owns. */
-  ownsBookmarkOverlayWebContents(wc: WebContents): boolean {
+  /** Any unified game-surface overlay (main window or companion) that this profile owns. */
+  ownsGameSurfaceOverlayWebContents(wc: WebContents): boolean {
     return (
-      this.bookmarkOverlay.ownsWebContents(wc) ||
-      this.companionWindows.ownsBookmarkOverlayWebContents(wc)
-    )
-  }
-
-  /** Any floating-ball overlay (main window or companion) that this profile owns. */
-  ownsFloatingBallOverlayWebContents(wc: WebContents): boolean {
-    return (
-      this.floatingBallOverlay.ownsWebContents(wc) ||
-      this.companionWindows.ownsFloatingBallOverlayWebContents(wc)
+      this.gameSurfaceOverlay.ownsWebContents(wc) ||
+      this.companionWindows.ownsGameSurfaceOverlayWebContents(wc)
     )
   }
 
@@ -1112,8 +1084,7 @@ export class ProfileRuntime {
       this.companionWindows.getInteractionKeyBySender(sender) ??
       (this.windowManager.ownsWebContents(sender) ||
       this.toolPanelWindow.ownsWebContents(sender) ||
-      this.bookmarkOverlay.ownsWebContents(sender) ||
-      this.floatingBallOverlay.ownsWebContents(sender)
+      this.gameSurfaceOverlay.ownsWebContents(sender)
         ? this.profileId
         : null)
     )

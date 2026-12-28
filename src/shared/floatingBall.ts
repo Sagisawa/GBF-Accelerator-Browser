@@ -96,6 +96,7 @@ export interface FloatingBallOverlaySnapshot {
   viewportHeight: number
   balls: FloatingBallOverlayBallSnapshot[]
   feedback: FloatingBallFeedback | null
+  overlayVisible?: boolean
 }
 
 export interface FloatingBallNavigateResult {

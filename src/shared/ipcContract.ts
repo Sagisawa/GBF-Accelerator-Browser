@@ -672,7 +672,9 @@ export interface IpcPushContract {
   [IPC_CHANNELS.GESTURE_CONFIG_CHANGED]: [config: GestureConfig]
   [IPC_CHANNELS.GESTURE_OVERLAY_FRAME]: [frame: GestureOverlayFrame]
   [IPC_CHANNELS.BOOKMARK_STATE_CHANGED]: [state: BookmarkState]
-  [IPC_CHANNELS.BOOKMARK_OVERLAY_CURSOR]: [payload: { x: number; y: number } | null]
+  [IPC_CHANNELS.BOOKMARK_OVERLAY_CURSOR]: [
+    payload: { type: 'move'; x: number; y: number } | { type: 'leave' },
+  ]
   [IPC_CHANNELS.BOOKMARK_OPEN_MANAGER]: [editIndex?: number | 'top-bar']
   [IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED]: [state: FloatingBallState]
   [IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT]: [snapshot: FloatingBallOverlaySnapshot]

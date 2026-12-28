@@ -60,7 +60,7 @@ function readCssWithImports(entryPath: string, seen = new Set<string>()): string
 
 describe('renderer entry Content-Security-Policy', () => {
   it('discovers every renderer entry html file', () => {
-    expect(htmlEntries.length).toBeGreaterThanOrEqual(12)
+    expect(htmlEntries.length).toBeGreaterThanOrEqual(11)
     expect(htmlEntries).toContain('index.html')
     expect(htmlEntries).toContain('toolPanel.html')
     for (const htmlFile of htmlEntries) {

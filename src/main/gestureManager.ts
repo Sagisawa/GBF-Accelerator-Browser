@@ -23,7 +23,7 @@ import {
   type CorruptJsonFileReport,
 } from './atomicFile'
 import type { DiagnosticsSink } from './diagnostics'
-import type { GestureOverlay } from './gestureOverlay'
+import type { GestureOverlayPort } from './gameSurfaceOverlay'
 
 export type { GesturePointerPhase }
 
@@ -57,7 +57,7 @@ const DEFAULT_OVERLAY_PREWARM_DELAY_MS = 1500
 
 interface RuntimeGestureContext {
   runtimeId: string
-  overlay: GestureOverlay
+  overlay: GestureOverlayPort
   handlers: GestureActionHandlers
   recognizer: GestureRecognizer
   activeBounds: Rectangle | null
@@ -82,7 +82,7 @@ export class GestureManager {
 
   constructor(options: {
     userDataDir: string
-    overlay?: GestureOverlay
+    overlay?: GestureOverlayPort
     handlers?: GestureActionHandlers
     onConfigChanged?: (config: GestureConfig) => void
     getLanguage?: () => AppLanguage
@@ -138,7 +138,7 @@ export class GestureManager {
 
   registerRuntime(
     runtimeId: string,
-    overlay: GestureOverlay,
+    overlay: GestureOverlayPort,
     handlers: GestureActionHandlers,
   ): void {
     const existing = this.runtimes.get(runtimeId)

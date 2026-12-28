@@ -83,6 +83,9 @@ export interface BookmarkState {
 export interface BookmarkOverlayState extends BookmarkState {
   effectiveScale?: number
   language?: AppLanguage
+  overlayVisible?: boolean
+  topSafeInsetPx?: number
+  stripWidthPx?: number
 }
 
 export interface BookmarkImportOptions {

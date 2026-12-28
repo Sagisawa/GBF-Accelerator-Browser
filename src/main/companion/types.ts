@@ -25,9 +25,7 @@ import { MobileScrollbarCssController } from '../mobileScrollbarCss'
 import { MobileTouchEmulationController } from '../mobileTouchEmulation'
 import { MobileFocusEmulationController } from '../mobileFocusEmulation'
 import type { MinimizeKeepAliveHost } from '../minimizeKeepAliveHost'
-import { BookmarkOverlay } from '../bookmarkOverlay'
-import { FloatingBallOverlay } from '../floatingBallOverlay'
-import { GestureOverlay } from '../gestureOverlay'
+import { GameSurfaceOverlay } from '../gameSurfaceOverlay'
 import { TopToastOverlay } from '../topToastOverlay'
 import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
 import type { TopChromeHeightAnimator } from '../window/topChromeAnimator'
@@ -176,9 +174,7 @@ export interface CompanionWindowEntry {
   leftMaskView: View | null
   rightMaskView: View | null
   macClipper: MacViewClipper
-  bookmarkOverlay: BookmarkOverlay
-  floatingBallOverlay: FloatingBallOverlay
-  gestureOverlay: GestureOverlay
+  gameSurfaceOverlay: GameSurfaceOverlay
   topToastOverlay: TopToastOverlay
   overlayCoord: WindowOverlayCoordinator
   winSnapCtrl: WinSnapMaximizeController

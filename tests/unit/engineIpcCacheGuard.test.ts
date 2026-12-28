@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const { ipcHandlers } = vi.hoisted(() => ({
@@ -251,8 +252,12 @@ describe('engineIpc cache directory guards', () => {
     vi.stubGlobal('fetch', fetchSpy)
 
     const seenCandidates: string[] = []
+    const installRoot =
+      process.platform === 'win32'
+        ? 'D:\\GBF Accelerator Browser'
+        : path.join(path.sep, 'Applications', 'GBF Accelerator Browser')
     const { bridge, shellEvent } = setupEngineBridge({
-      binaryPath: 'D:\\GBF Accelerator Browser\\resources\\engine\\GBF_Accelerator.exe',
+      binaryPath: path.join(installRoot, 'resources', 'engine', 'GBF_Accelerator.exe'),
       assessCacheDirRisk: (dir) => {
         seenCandidates.push(dir)
         if (dir.toLowerCase().includes('resources')) {

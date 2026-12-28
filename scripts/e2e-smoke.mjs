@@ -3,7 +3,7 @@
  * Real headless Electron E2E smoke suite & P1 baseline telemetry.
  *
  * Verifies against the built `out/` artifacts inside an actual Electron + Chromium runtime:
- *   1. Preload sandbox integrity (13 standalone files, zero `out/preload/chunks/`).
+ *   1. Preload sandbox integrity (11 standalone files, zero `out/preload/chunks/`).
  *   2. Real `BaseWindow` + clip `View` + `WebContentsView` + `gamePreload.js` viewport invariant
  *      (`resizeCount === 0`, constant `innerWidth`, zero leaked globals on `window`).
  *   3. Real built `out/renderer/index.html` `TopToolbar` narrow-window non-overlap (`290/360/450/560px`).
@@ -30,7 +30,7 @@ const OUT_DIR = path.join(ROOT_DIR, 'out')
 const PRELOAD_DIR = path.join(OUT_DIR, 'preload')
 const RENDERER_DIR = path.join(OUT_DIR, 'renderer')
 const ELECTRON_TIMEOUT_MS = 90_000
-const EXPECTED_PRELOAD_COUNT = 13
+const EXPECTED_PRELOAD_COUNT = 11
 
 // ---------------------------------------------------------------------------
 // 1. Node Launcher: verify build outputs, compile real helpers, spawn Electron
@@ -130,7 +130,7 @@ if (!process.versions.electron) {
 // 2. Inside Electron: real Chromium + Views + Session verification
 // ---------------------------------------------------------------------------
 const require = createRequire(import.meta.url)
-const { app, BaseWindow, BrowserWindow, session, View, WebContentsView } = require('electron')
+const { app, BaseWindow, BrowserWindow, ipcMain, session, View, WebContentsView } = require('electron')
 
 const tmpDir = process.env.GBF_E2E_TEMP_DIR
 const helpersPath = process.env.GBF_E2E_HELPERS_PATH
@@ -310,6 +310,7 @@ async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   })
 
@@ -329,7 +330,43 @@ async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label
 
     for (const width of [290, 360, 450, 560, 620]) {
       win.setContentSize(width, 480)
-      await delay(120)
+      // Wait for Chromium to commit the resized viewport, Vue's ResizeObserver pass to settle,
+      // and TopToolbar's `transition-all duration-150` button size transitions to finish
+      // (avoiding flakes on slower headless macOS CI runners where a fixed 120ms sleep races).
+      await win.webContents.executeJavaScript(`new Promise((resolve) => {
+        const deadline = Date.now() + 2000;
+        const waitFrames = (n, cb) => {
+          if (n <= 0) return cb();
+          requestAnimationFrame(() => waitFrames(n - 1, cb));
+        };
+        const waitForWidth = () => {
+          if (Math.abs(window.innerWidth - ${width}) <= 1 || Date.now() > deadline) {
+            return waitFrames(2, () => {
+              const header = document.querySelector('header');
+              const anims =
+                header && typeof header.getAnimations === 'function'
+                  ? header.getAnimations({ subtree: true })
+                  : [];
+              if (anims.length === 0) {
+                return waitFrames(1, () => resolve(true));
+              }
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                waitFrames(1, () => resolve(true));
+              };
+              const guard = setTimeout(finish, 600);
+              Promise.allSettled(anims.map((a) => a.finished)).then(() => {
+                clearTimeout(guard);
+                finish();
+              });
+            });
+          }
+          setTimeout(waitForWidth, 16);
+        };
+        waitForWidth();
+      })`)
       const inspection = await win.webContents.executeJavaScript(`(() => {
         const header = document.querySelector('header');
         if (!header) return { error: 'missing header' };
@@ -393,6 +430,204 @@ async function runNarrowToolbarOverlapCheck(preloadPath = mockPreloadPath, label
     }
   }
   return checkedWidths
+}
+
+async function runGameSurfaceOverlayProbe() {
+  ipcMain.handle('bookmark:getState', async () => ({
+    list: [
+      {
+        id: 'probe-bm',
+        name: 'Probe',
+        url: '#mypage',
+        background: '#297fc8',
+        index: 1,
+        parent: 0,
+        keymap: '',
+      },
+    ],
+    config: { enabled: true },
+    overlayVisible: false,
+    topSafeInsetPx: 34,
+    stripWidthPx: 150,
+  }))
+  ipcMain.handle('floatingBall:getOverlaySnapshot', async () => ({
+    state: { enabled: true, reloadOnSameUrl: false, balls: [] },
+    theme: 'light',
+    language: 'zh',
+    viewportWidth: 480,
+    viewportHeight: 700,
+    balls: [],
+    feedback: null,
+    overlayVisible: false,
+  }))
+
+  const win = new BrowserWindow({
+    width: 480,
+    height: 700,
+    show: false,
+    transparent: true,
+    frame: false,
+    focusable: false,
+    paintWhenInitiallyHidden: true,
+    webPreferences: {
+      preload: path.join(PRELOAD_DIR, 'gameSurfaceOverlayPreload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+
+  try {
+    await win.loadFile(path.join(RENDERER_DIR, 'gameSurfaceOverlay.html'))
+    await delay(100)
+    const probe = await win.webContents.executeJavaScript(`({
+      hasApi: Boolean(window.gameSurfaceOverlay && window.gameSurfaceOverlay.bookmark && window.gameSurfaceOverlay.floatingBall && window.gameSurfaceOverlay.gesture),
+      leakedGlobals: ['ipcRenderer', 'require', 'process', 'Buffer', 'bookmarkOverlay', 'floatingBallOverlay', 'gestureOverlay'].filter(
+        (key) => typeof window[key] !== 'undefined'
+      ),
+      rootPointerEvents: {
+        html: getComputedStyle(document.documentElement).pointerEvents,
+        body: getComputedStyle(document.body).pointerEvents,
+      },
+      hiddenLayers: {
+        bookmark: document.getElementById('bookmark-viewport')?.style.display,
+        floatingBall: document.getElementById('floating-ball-root')?.style.display,
+        gesture: document.getElementById('gesture-root')?.style.display,
+      },
+    })`)
+
+    assert.equal(probe.hasApi, true, 'window.gameSurfaceOverlay must expose all 3 layer APIs')
+    assert.deepEqual(
+      probe.leakedGlobals,
+      [],
+      `gameSurfaceOverlayPreload leaked unexpected globals: ${probe.leakedGlobals.join(', ')}`,
+    )
+    assert.notEqual(
+      probe.rootPointerEvents.html,
+      'none',
+      'html must keep default pointer-events so bookmark grace hover and mouseleave work',
+    )
+    assert.notEqual(
+      probe.rootPointerEvents.body,
+      'none',
+      'body must keep default pointer-events so blank overlay moves/wheel work',
+    )
+    assert.deepEqual(probe.hiddenLayers, {
+      bookmark: 'none',
+      floatingBall: 'none',
+      gesture: 'none',
+    })
+
+    // Verify real Chromium layer show -> single-layer hide -> all-hidden round trip.
+    win.webContents.send('bookmark:stateChanged', {
+      list: [
+        {
+          id: 'probe-bm',
+          name: 'Probe',
+          url: '#mypage',
+          background: '#297fc8',
+          index: 1,
+          parent: 0,
+          keymap: '',
+        },
+      ],
+      config: {
+        enabled: true,
+        position: 'left',
+        hideDelay: -1,
+        opacity: 1,
+        size: 2,
+        customWidth: 62,
+        customHeight: 24,
+        align: 'left',
+        margin: 8,
+        mixed: 'yes',
+        animation: true,
+        scaleWithGame: false,
+        showIcons: false,
+        keymapEnabled: true,
+        hoverBindEnabled: true,
+        reloadOnSameUrl: false,
+      },
+      effectiveScale: 1,
+      language: 'zh',
+      overlayVisible: true,
+      topSafeInsetPx: 34,
+      stripWidthPx: 150,
+    })
+    win.webContents.send('floatingBall:overlaySnapshot', {
+      state: { enabled: true, reloadOnSameUrl: false, balls: [] },
+      theme: 'dark',
+      language: 'zh',
+      viewportWidth: 480,
+      viewportHeight: 700,
+      balls: [
+        {
+          item: {
+            id: 'ball-1',
+            name: 'Ball 1',
+            enabled: true,
+            displayMode: 'overlay',
+            color: '#38bdf8',
+            opacity: 0.85,
+            keymap: '',
+            savedUrl: null,
+            savedAt: null,
+            position: { xRatio: 0.9, yRatio: 0.7 },
+          },
+          pixelPos: { x: 400, y: 460 },
+        },
+      ],
+      feedback: null,
+      overlayVisible: true,
+    })
+    win.webContents.send('gesture:overlayFrame', {
+      visible: true,
+      points: [
+        { x: 20, y: 40 },
+        { x: 120, y: 40 },
+      ],
+      pattern: 'R',
+      arrowsText: '→',
+      actionLabel: '前进',
+      matched: true,
+      trailColor: '#38bdf8',
+      trailWidth: 3,
+      showTrail: true,
+      showHint: true,
+    })
+    await delay(50)
+    const shownLayers = await win.webContents.executeJavaScript(`({
+      bookmark: document.getElementById('bookmark-viewport')?.style.display,
+      floatingBall: document.getElementById('floating-ball-root')?.style.display,
+      gesture: document.getElementById('gesture-root')?.style.display,
+    })`)
+    assert.deepEqual(shownLayers, { bookmark: '', floatingBall: '', gesture: '' })
+
+    win.webContents.send('floatingBall:overlaySnapshot', {
+      state: { enabled: false, reloadOnSameUrl: false, balls: [] },
+      theme: 'dark',
+      language: 'zh',
+      viewportWidth: 480,
+      viewportHeight: 700,
+      balls: [],
+      feedback: null,
+      overlayVisible: false,
+    })
+    await delay(50)
+    const afterBallHide = await win.webContents.executeJavaScript(`({
+      bookmark: document.getElementById('bookmark-viewport')?.style.display,
+      floatingBall: document.getElementById('floating-ball-root')?.style.display,
+      gesture: document.getElementById('gesture-root')?.style.display,
+    })`)
+    assert.deepEqual(afterBallHide, { bookmark: '', floatingBall: 'none', gesture: '' })
+  } finally {
+    ipcMain.removeHandler('bookmark:getState')
+    ipcMain.removeHandler('floatingBall:getOverlaySnapshot')
+    if (!win.isDestroyed()) {
+      win.destroy()
+    }
+  }
 }
 
 async function runCustomExtensionFailClosedCheck() {
@@ -474,6 +709,7 @@ app.whenReady().then(async () => {
         ? await runNarrowToolbarOverlapCheck(win32MockPreloadPath, 'win32-sim')
         : []),
     ]
+    await runGameSurfaceOverlayProbe()
     await runCustomExtensionFailClosedCheck()
 
     const rssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1))
@@ -483,6 +719,7 @@ app.whenReady().then(async () => {
       appMetricsProcesses: app.getAppMetrics().length,
       viewportResizeCount: 0,
       toolbarWidthsChecked,
+      gameSurfaceOverlayProbe: true,
       customExtensionsFailClosed: true,
     }
     console.log(`[e2e:smoke] PASS ${JSON.stringify(metrics)}`)
