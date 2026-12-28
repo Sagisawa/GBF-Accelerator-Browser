@@ -36,7 +36,19 @@ class FakeChildProcess extends EventEmitter {
   }
 }
 
+let savedEngineBinEnv: string | undefined
+
+beforeEach(() => {
+  savedEngineBinEnv = process.env.GBF_ACCELERATOR_BIN
+  delete process.env.GBF_ACCELERATOR_BIN
+})
+
 afterEach(() => {
+  if (savedEngineBinEnv === undefined) {
+    delete process.env.GBF_ACCELERATOR_BIN
+  } else {
+    process.env.GBF_ACCELERATOR_BIN = savedEngineBinEnv
+  }
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     fs.rmSync(dir, { recursive: true, force: true })
@@ -44,21 +56,6 @@ afterEach(() => {
 })
 
 describe('EngineManager', () => {
-  let savedEngineBinEnv: string | undefined
-
-  beforeEach(() => {
-    savedEngineBinEnv = process.env.GBF_ACCELERATOR_BIN
-    delete process.env.GBF_ACCELERATOR_BIN
-  })
-
-  afterEach(() => {
-    if (savedEngineBinEnv === undefined) {
-      delete process.env.GBF_ACCELERATOR_BIN
-    } else {
-      process.env.GBF_ACCELERATOR_BIN = savedEngineBinEnv
-    }
-  })
-
   it('detects unsupported -watch-stdin and -managed flag stderr from Go flag parser', () => {
     expect(isUnsupportedWatchStdinStderr('flag provided but not defined: -watch-stdin\nUsage...')).toBe(
       true,
