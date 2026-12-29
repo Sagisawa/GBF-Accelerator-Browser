@@ -1695,4 +1695,294 @@ describe('notification icon fetching hardening', () => {
     await rpc(customToken, 'tabs.update', [3, { url: 'https://game.granbluefantasy.jp/#mypage' }])
     expect(navigateGame).toHaveBeenCalledTimes(1)
   })
+
+  it('keeps the WS heartbeat timer idle when no clients are connected and starts/stops it on demand', async () => {
+    const net = await import('node:net')
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const internals = bridge as unknown as { heartbeatTimer: NodeJS.Timeout | null }
+    expect(internals.heartbeatTimer).toBeNull()
+
+    const client = net.createConnection({ host: '127.0.0.1', port })
+    await new Promise<void>((resolve, reject) => {
+      client.once('error', reject)
+      client.once('connect', () => {
+        client.write(
+          `GET /ws?token=${encodeURIComponent(token)}&role=sw HTTP/1.1\r\n` +
+            `Host: 127.0.0.1:${port}\r\n` +
+            `Upgrade: websocket\r\n` +
+            `Connection: Upgrade\r\n` +
+            `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+            `Sec-WebSocket-Version: 13\r\n\r\n`,
+        )
+      })
+      client.once('data', () => resolve())
+    })
+
+    await vi.waitFor(() => {
+      expect(internals.heartbeatTimer).not.toBeNull()
+    })
+
+    client.destroy()
+    await vi.waitFor(() => {
+      expect(internals.heartbeatTimer).toBeNull()
+    })
+  })
+
+  it('encodes Network.webSocketFrameReceived once and fans it out only to attached extensions', async () => {
+    const { EventEmitter } = await import('node:events')
+    const net = await import('node:net')
+
+    const debuggerEmitter = new EventEmitter()
+    let isAttached = false
+    const gameWc = Object.assign(new EventEmitter(), {
+      id: 77,
+      isDestroyed: () => false,
+      getURL: () => 'https://game.granbluefantasy.jp/#raid',
+      debugger: Object.assign(debuggerEmitter, {
+        isAttached: () => isAttached,
+        attach: vi.fn(() => { isAttached = true }),
+        detach: vi.fn(() => { isAttached = false }),
+        sendCommand: vi.fn(async () => ({})),
+      }),
+    })
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => gameWc as never,
+      getGameTabInfo: () => ({ id: 77, windowId: 1, url: 'https://game.granbluefantasy.jp/#raid', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port } = await bridge.start()
+    activeBridges.push(bridge)
+    bridge.attachToGameWebContents(gameWc as never)
+
+    const tokenA = bridge.issueBridgeToken()
+    const tokenB = bridge.issueBridgeToken()
+    const tokenC = bridge.issueBridgeToken()
+    bridge.registerExtension({
+      extensionId: 'ext-a',
+      extBaseUrl: 'chrome-extension://ext-a/',
+      bridgeToken: tokenA,
+      permissions: ['debugger'],
+    })
+    bridge.registerExtension({
+      extensionId: 'ext-b',
+      extBaseUrl: 'chrome-extension://ext-b/',
+      bridgeToken: tokenB,
+      permissions: ['debugger'],
+    })
+    bridge.registerExtension({
+      extensionId: 'ext-c',
+      extBaseUrl: 'chrome-extension://ext-c/',
+      bridgeToken: tokenC,
+      permissions: ['debugger'],
+    })
+
+    const connectWs = async (tok: string, origin: string) => {
+      const chunks: Buffer[] = []
+      const sock = net.createConnection({ host: '127.0.0.1', port })
+      await new Promise<void>((resolve, reject) => {
+        sock.once('error', reject)
+        sock.once('connect', () => {
+          sock.write(
+            `GET /ws?token=${encodeURIComponent(tok)}&role=sw HTTP/1.1\r\n` +
+              `Host: 127.0.0.1:${port}\r\n` +
+              `Origin: ${origin}\r\n` +
+              `Upgrade: websocket\r\n` +
+              `Connection: Upgrade\r\n` +
+              `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+              `Sec-WebSocket-Version: 13\r\n\r\n`,
+          )
+        })
+        sock.once('data', () => resolve())
+      })
+      sock.on('data', (d) => chunks.push(d))
+      return { sock, chunks }
+    }
+
+    const wsA = await connectWs(tokenA, 'chrome-extension://ext-a')
+    const wsB = await connectWs(tokenB, 'chrome-extension://ext-b')
+    const wsC = await connectWs(tokenC, 'chrome-extension://ext-c')
+
+    try {
+      // Only ext-a and ext-b attach to the debugger; ext-c remains unattached.
+      for (const [tok, origin] of [
+        [tokenA, 'chrome-extension://ext-a'],
+        [tokenB, 'chrome-extension://ext-b'],
+      ]) {
+        const resp = await fetch(`http://127.0.0.1:${port}/rpc`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Bridge-Token': tok,
+            Origin: origin,
+          },
+          body: JSON.stringify({ method: 'debugger.attach', args: [{ tabId: 77 }, '1.3'] }),
+        })
+        expect(resp.ok).toBe(true)
+      }
+
+      const stringifySpy = vi.spyOn(JSON, 'stringify')
+      debuggerEmitter.emit('message', {}, 'Network.webSocketFrameReceived', {
+        requestId: 'ws-1',
+        response: { payloadData: '{"battle":true}' },
+      })
+
+      await vi.waitFor(() => {
+        expect(Buffer.concat(wsA.chunks).toString('utf8')).toContain('Network.webSocketFrameReceived')
+        expect(Buffer.concat(wsB.chunks).toString('utf8')).toContain('Network.webSocketFrameReceived')
+      })
+      expect(Buffer.concat(wsC.chunks).toString('utf8')).not.toContain('Network.webSocketFrameReceived')
+      // Single serialization shared across both attached extensions.
+      expect(stringifySpy).toHaveBeenCalledTimes(1)
+      stringifySpy.mockRestore()
+    } finally {
+      wsA.sock.destroy()
+      wsB.sock.destroy()
+      wsC.sock.destroy()
+    }
+  })
+
+  it('does not resurrect heartbeatTimer during stop() when wsClients contains both a dead and live socket', async () => {
+    const net = await import('node:net')
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => null,
+      getGameTabInfo: () => ({ id: 1, windowId: 1, url: 'https://game.granbluefantasy.jp/', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port, token } = await bridge.start()
+    activeBridges.push(bridge)
+
+    const liveClient = net.createConnection({ host: '127.0.0.1', port })
+    await new Promise<void>((resolve, reject) => {
+      liveClient.once('error', reject)
+      liveClient.once('connect', () => {
+        liveClient.write(
+          `GET /ws?token=${encodeURIComponent(token)}&role=sw HTTP/1.1\r\n` +
+            `Host: 127.0.0.1:${port}\r\n` +
+            `Upgrade: websocket\r\n` +
+            `Connection: Upgrade\r\n` +
+            `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+            `Sec-WebSocket-Version: 13\r\n\r\n`,
+        )
+      })
+      liveClient.once('data', () => resolve())
+    })
+
+    const internals = bridge as unknown as {
+      heartbeatTimer: NodeJS.Timeout | null
+      wsClients: Set<import('node:net').Socket>
+    }
+    await vi.waitFor(() => {
+      expect(internals.heartbeatTimer).not.toBeNull()
+    })
+
+    // Inject an already-destroyed socket ahead of the live socket so broadcastEvent('bridge.shutdown')
+    // triggers writeFrameToSockets() removal while another socket is still present.
+    const deadSocket = { destroyed: true, destroy: vi.fn(), write: vi.fn() } as unknown as import('node:net').Socket
+    const existing = Array.from(internals.wsClients)
+    internals.wsClients.clear()
+    internals.wsClients.add(deadSocket)
+    for (const sock of existing) internals.wsClients.add(sock)
+
+    await bridge.stop()
+    expect(internals.heartbeatTimer).toBeNull()
+    liveClient.destroy()
+  })
+
+  it('skips JSON.stringify on CDP WS frames when no extension WS clients are connected while still clearing detach tracking', async () => {
+    const { EventEmitter } = await import('node:events')
+    const debuggerEmitter = new EventEmitter()
+    let isAttached = false
+    const gameWc = Object.assign(new EventEmitter(), {
+      id: 88,
+      isDestroyed: () => false,
+      getURL: () => 'https://game.granbluefantasy.jp/#raid',
+      debugger: Object.assign(debuggerEmitter, {
+        isAttached: () => isAttached,
+        attach: vi.fn(() => { isAttached = true }),
+        detach: vi.fn(() => { isAttached = false }),
+        sendCommand: vi.fn(async () => ({})),
+      }),
+    })
+
+    const bridge = new ExtensionHostBridge({
+      getMainWindow: () => null,
+      getGameSession: () => ({}) as never,
+      getGameWebContents: () => gameWc as never,
+      getGameTabInfo: () => ({ id: 88, windowId: 1, url: 'https://game.granbluefantasy.jp/#raid', title: 'GBF' }),
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    const { port } = await bridge.start()
+    activeBridges.push(bridge)
+    bridge.attachToGameWebContents(gameWc as never)
+
+    const tokenA = bridge.issueBridgeToken()
+    bridge.registerExtension({
+      extensionId: 'ext-idle',
+      extBaseUrl: 'chrome-extension://ext-idle/',
+      bridgeToken: tokenA,
+      permissions: ['debugger'],
+    })
+
+    const resp = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': tokenA,
+        Origin: 'chrome-extension://ext-idle',
+      },
+      body: JSON.stringify({ method: 'debugger.attach', args: [{ tabId: 88 }, '1.3'] }),
+    })
+    expect(resp.ok).toBe(true)
+
+    const stringifySpy = vi.spyOn(JSON, 'stringify')
+    debuggerEmitter.emit('message', {}, 'Network.webSocketFrameReceived', {
+      requestId: 'ws-2',
+      response: { payloadData: '{"battle":true}' },
+    })
+    expect(stringifySpy).not.toHaveBeenCalled()
+
+    // External detach with zero WS clients skips serialization yet clears local tracking.
+    isAttached = false
+    debuggerEmitter.emit('detach', {}, 'target_closed')
+    expect(stringifySpy).not.toHaveBeenCalled()
+    stringifySpy.mockRestore()
+
+    const targetsResp = await fetch(`http://127.0.0.1:${port}/rpc`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Bridge-Token': tokenA,
+        Origin: 'chrome-extension://ext-idle',
+      },
+      body: JSON.stringify({ method: 'debugger.getTargets', args: [] }),
+    })
+    const targetsJson = (await targetsResp.json()) as { result: Array<{ attached: boolean }> }
+    expect(targetsJson.result[0]?.attached).toBe(false)
+  })
 })

@@ -9,7 +9,9 @@
  *   3. Real built `out/renderer/index.html` `TopToolbar` narrow-window non-overlap (`290/360/450/560px`).
  *   4. Real `Electron.session` + `CustomExtensionHost` fail-closed gate when `riskAcknowledgedAt`
  *      is absent.
- *   5. P1 startup duration and RSS memory baseline metrics.
+ *   5. Real native platform addon ABI smoke (`win_snap.node` / `mac_clip.node`) against a hidden
+ *      `BaseWindow`.
+ *   6. P1 startup duration, bundle size summary, and RSS memory baseline metrics.
  *
  * Usage:
  *   pnpm build && pnpm test:e2e
@@ -692,6 +694,124 @@ async function runCustomExtensionFailClosedCheck() {
   }
 }
 
+async function runNativeAddonAbiSmoke() {
+  if (process.platform === 'win32') {
+    const addonPath = path.join(ROOT_DIR, 'resources', 'native', 'win_snap.node')
+    assert.equal(fs.existsSync(addonPath), true, `Missing Windows native addon: ${addonPath}`)
+    const mod = { exports: {} }
+    process.dlopen(mod, addonPath)
+    const addon = mod.exports
+    for (const fnName of [
+      'attachMaximizeHitTest',
+      'setMaximizeHitRect',
+      'detachMaximizeHitTest',
+      'setDirectResizeMinContentWidth',
+      'isWindowArranged',
+      'getWindowFrameBounds',
+    ]) {
+      assert.equal(
+        typeof addon[fnName],
+        'function',
+        `win_snap.node missing expected export: ${fnName}`,
+      )
+    }
+
+    const win = new BaseWindow({ width: 640, height: 480, show: false })
+    try {
+      const handle = win.getNativeWindowHandle()
+      assert.ok(Buffer.isBuffer(handle) && handle.length > 0, 'Expected non-empty HWND buffer')
+      const attached = addon.attachMaximizeHitTest(handle, () => {})
+      assert.equal(attached, true, 'attachMaximizeHitTest should attach to a real BaseWindow HWND')
+      const hitRectOk = addon.setMaximizeHitRect(handle, 46, 0, 46, 34, true)
+      assert.equal(hitRectOk, true, 'setMaximizeHitRect should succeed on attached HWND')
+      const clamped = addon.setDirectResizeMinContentWidth(handle, 320)
+      assert.equal(clamped, true, 'setDirectResizeMinContentWidth should succeed on attached HWND')
+      const arranged = addon.isWindowArranged(handle)
+      assert.ok(
+        arranged === false || arranged === true || arranged === undefined,
+        'isWindowArranged must return boolean or undefined',
+      )
+      // Hidden windows intentionally short-circuit to `undefined` in win_snap.cc (`!IsWindowVisible`).
+      const frame = addon.getWindowFrameBounds(handle)
+      assert.equal(
+        frame,
+        undefined,
+        'getWindowFrameBounds must return undefined on a hidden BaseWindow without crashing',
+      )
+      const detached = addon.detachMaximizeHitTest(handle)
+      assert.equal(detached, true, 'detachMaximizeHitTest should cleanly detach')
+    } finally {
+      if (!win.isDestroyed()) win.destroy()
+    }
+    return 'win_snap.node'
+  }
+
+  if (process.platform === 'darwin') {
+    const addonPath = path.join(ROOT_DIR, 'resources', 'native', 'mac_clip.node')
+    assert.equal(fs.existsSync(addonPath), true, `Missing macOS native addon: ${addonPath}`)
+    const mod = { exports: {} }
+    process.dlopen(mod, addonPath)
+    const addon = mod.exports
+    for (const fnName of [
+      'listSubviewPointers',
+      'wrapAddedSubview',
+      'updateClipContainer',
+      'removeClipContainer',
+      'getWindowNumber',
+      'setWindowExcludedFromWindowsMenu',
+    ]) {
+      assert.equal(
+        typeof addon[fnName],
+        'function',
+        `mac_clip.node missing expected export: ${fnName}`,
+      )
+    }
+
+    const win = new BaseWindow({ width: 640, height: 480, show: false })
+    try {
+      const handle = win.getNativeWindowHandle()
+      assert.ok(Buffer.isBuffer(handle) && handle.length > 0, 'Expected non-empty NSView handle')
+      const subviews = addon.listSubviewPointers(handle)
+      assert.ok(Array.isArray(subviews), 'listSubviewPointers must return string[]')
+      const winNum = addon.getWindowNumber(handle)
+      assert.equal(typeof winNum, 'number', 'getWindowNumber must return number')
+      const excluded = addon.setWindowExcludedFromWindowsMenu(handle, true)
+      assert.equal(typeof excluded, 'boolean', 'setWindowExcludedFromWindowsMenu must return boolean')
+    } finally {
+      if (!win.isDestroyed()) win.destroy()
+    }
+    return 'mac_clip.node'
+  }
+
+  return 'skipped'
+}
+
+function collectBundleSummaryKb() {
+  const walkBytes = (dir, filterFn) => {
+    if (!fs.existsSync(dir)) return 0
+    let sum = 0
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        sum += walkBytes(full, filterFn)
+      } else if (!filterFn || filterFn(entry.name)) {
+        sum += fs.statSync(full).size
+      }
+    }
+    return sum
+  }
+  const toKb = (bytes) => Number((bytes / 1024).toFixed(1))
+  const mainIndexPath = path.join(OUT_DIR, 'main', 'index.js')
+  const preloadCount = fs.readdirSync(PRELOAD_DIR).filter((name) => name.endsWith('.js')).length
+  return {
+    mainIndexKb: fs.existsSync(mainIndexPath) ? toKb(fs.statSync(mainIndexPath).size) : 0,
+    preloadCount,
+    rendererJsKb: toKb(walkBytes(RENDERER_DIR, (n) => n.endsWith('.js'))),
+    rendererCssKb: toKb(walkBytes(RENDERER_DIR, (n) => n.endsWith('.css'))),
+    rendererFontKb: toKb(walkBytes(RENDERER_DIR, (n) => n.endsWith('.woff2'))),
+  }
+}
+
 app.whenReady().then(async () => {
   const startupMs = Math.round(performance.now() - tStart)
   const watchdog = setTimeout(() => {
@@ -711,6 +831,8 @@ app.whenReady().then(async () => {
     ]
     await runGameSurfaceOverlayProbe()
     await runCustomExtensionFailClosedCheck()
+    const nativeAddonSmoke = await runNativeAddonAbiSmoke()
+    const bundleKb = collectBundleSummaryKb()
 
     const rssMb = Number((process.memoryUsage().rss / (1024 * 1024)).toFixed(1))
     const metrics = {
@@ -721,6 +843,8 @@ app.whenReady().then(async () => {
       toolbarWidthsChecked,
       gameSurfaceOverlayProbe: true,
       customExtensionsFailClosed: true,
+      nativeAddonSmoke,
+      bundleKb,
     }
     console.log(`[e2e:smoke] PASS ${JSON.stringify(metrics)}`)
     clearTimeout(watchdog)

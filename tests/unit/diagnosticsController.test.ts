@@ -961,4 +961,93 @@ describe('diagnosticsSnapshotHelpers & nested environment sanitization', () => {
     expect(env.gpuDevices?.[0]?.driverVersion).toContain('token=<redacted>')
     expect(env.gpuDevices?.[0]?.driverVersion).not.toContain('secretval')
   })
+
+  it('captures rare crash events into recentCrashEvents even while debug mode is off without polling or touching entries', () => {
+    const getProcessRoles = vi.fn(() => new Map<number, readonly string[]>())
+    const controller = makeController({ getProcessRoles })
+    expect(controller.isEnabled()).toBe(false)
+
+    // Regular traffic is still dropped with zero overhead
+    controller.record({ category: 'nav', event: 'did-navigate', message: 'https://example.com' })
+    expect(controller.getSnapshot().entries).toHaveLength(0)
+    expect(controller.getSnapshot().recentCrashEvents).toHaveLength(0)
+    getProcessRoles.mockClear()
+
+    // Catastrophic crash event is captured and redacted without invoking role/metrics sampling
+    controller.record({
+      category: 'error',
+      event: 'render-process-gone',
+      message: 'crashed with token=secret999',
+      data: { reason: 'oom' },
+    })
+    expect(getProcessRoles).not.toHaveBeenCalled()
+
+    // Ring buffer caps at 25 entries
+    for (let i = 0; i < 30; i++) {
+      controller.record({
+        category: 'error',
+        event: 'webcontents-unresponsive',
+        data: { idx: i },
+      })
+    }
+
+    // Enabling debug mode afterward still exposes the preserved crash ring buffer
+    controller.setSettingEnabled(true)
+    const snap = controller.getSnapshot()
+    expect(snap.entries).toHaveLength(0)
+    expect(snap.recentCrashEvents).toHaveLength(25)
+    expect(snap.recentCrashEvents?.at(-1)).toMatchObject({
+      event: 'webcontents-unresponsive',
+      data: { idx: 29 },
+    })
+
+    // Disabling debug mode clears entries/freezeEvents while keeping passive crash evidence until dispose
+    controller.setSettingEnabled(false)
+    expect(controller.getSnapshot().entries).toHaveLength(0)
+    expect(controller.getSnapshot().freezeEvents).toEqual([])
+    expect(controller.getSnapshot().recentCrashEvents).toHaveLength(25)
+
+    // Redaction check for real engine/main fatal events on a fresh controller
+    const c2 = makeController()
+    c2.record({
+      category: 'error',
+      event: 'engine-crashed',
+      message: 'exit code=1 token=mysecret123',
+    })
+    c2.record({
+      category: 'error',
+      event: 'main-uncaught-exception',
+      message: 'boom Authorization: Bearer secret456',
+    })
+    const c2Events = c2.getSnapshot().recentCrashEvents ?? []
+    expect(c2Events).toHaveLength(2)
+    expect(c2Events[0]?.event).toBe('engine-crashed')
+    expect(c2Events[0]?.message).not.toContain('mysecret123')
+    expect(c2Events[0]?.message).toContain('token=<redacted>')
+    expect(c2Events[1]?.event).toBe('main-uncaught-exception')
+    expect(c2Events[1]?.message).toContain('Authorization: Bearer <redacted>')
+    expect(c2Events[1]?.message).not.toContain('secret456')
+
+    // Real controller.getSink() wired to attachGameWebContentsDiagnostics captures
+    // render-process-gone and webcontents-unresponsive passively without touching wc.getURL()
+    const wc = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      getURL: vi.fn(() => 'https://game.granbluefantasy.jp/#raid'),
+    })
+    attachGameWebContentsDiagnostics(wc as never, c2.getSink(), { source: 'main:game' })
+    wc.emit('did-finish-load')
+    wc.emit('unresponsive')
+    wc.emit('render-process-gone', {}, { reason: 'oom', exitCode: 137 })
+    expect(wc.getURL).not.toHaveBeenCalled()
+    expect(c2.getSnapshot().entries).toHaveLength(0)
+    expect(c2.getSnapshot().recentCrashEvents?.map((e) => e.event)).toEqual([
+      'engine-crashed',
+      'main-uncaught-exception',
+      'webcontents-unresponsive',
+      'render-process-gone',
+    ])
+
+    c2.dispose()
+    expect(c2.getSnapshot().recentCrashEvents).toEqual([])
+  })
 })

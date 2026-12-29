@@ -101,6 +101,9 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
     ...(snapshot.freezeEvents && snapshot.freezeEvents.length > 0
       ? [`freezes=${snapshot.freezeEvents.length}`]
       : []),
+    ...(snapshot.recentCrashEvents && snapshot.recentCrashEvents.length > 0
+      ? [`crashes=${snapshot.recentCrashEvents.length}`]
+      : []),
     `logs=${snapshot.entries.length}`,
   ]
   envEl.textContent = parts.join(' · ')
