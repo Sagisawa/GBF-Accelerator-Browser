@@ -69,6 +69,24 @@ export const TAROU_RELOAD_NEEDED_TOAST_ID = 'tarou-reload-required'
 export const TAROU_RELOAD_NEEDED_ACTION_ID = 'reload-gbf-for-tarou'
 const TAROU_RELOAD_NEEDED_TOAST_DURATION_MS = 7000
 
+export interface ProfileRuntimeFactories {
+  createSessionController: (...args: ConstructorParameters<typeof GameSessionController>) => GameSessionController
+  createDownloadManager: (...args: ConstructorParameters<typeof DownloadManager>) => DownloadManager
+  createWindowDockManager: (...args: ConstructorParameters<typeof WindowDockManager>) => WindowDockManager
+  createWindowManager: (...args: ConstructorParameters<typeof WindowManager>) => WindowManager
+  createToolPanelWindow: (...args: ConstructorParameters<typeof ToolPanelWindow>) => ToolPanelWindow
+  createFloatingBallManager: (...args: ConstructorParameters<typeof FloatingBallManager>) => FloatingBallManager
+  createCompanionWindows: (...args: ConstructorParameters<typeof CompanionWindowManager>) => CompanionWindowManager
+  createExtensionBridge: (...args: ConstructorParameters<typeof ExtensionHostBridge>) => ExtensionHostBridge
+  createExtensionRegistry: (...args: ConstructorParameters<typeof ExtensionRegistry>) => ExtensionRegistry
+  createTarouHost: (...args: ConstructorParameters<typeof TarouExtensionHost>) => TarouExtensionHost
+  createCustomExtensionHost: (...args: ConstructorParameters<typeof CustomExtensionHost>) => CustomExtensionHost
+  createUserscriptHost: (...args: ConstructorParameters<typeof UserscriptHost>) => UserscriptHost
+  createGameSurfaceOverlay: (...args: ConstructorParameters<typeof GameSurfaceOverlay>) => GameSurfaceOverlay
+  createTopToastOverlay: (...args: ConstructorParameters<typeof TopToastOverlay>) => TopToastOverlay
+  createImmersiveHandleOverlay: (...args: ConstructorParameters<typeof ImmersiveHandleOverlay>) => ImmersiveHandleOverlay
+}
+
 export interface ProfileRuntimeOptions {
   profile: ProfileInfo
   profileDataDir: string
@@ -98,6 +116,11 @@ export interface ProfileRuntimeOptions {
    * The shell is created before this resolves; game navigation waits for it.
    */
   engineReadyForSession?: Promise<void>
+  /**
+   * Optional dependency factories for behavioural lifecycle tests without changing
+   * production instantiation order or defaults.
+   */
+  factories?: Partial<ProfileRuntimeFactories>
 }
 
 export class ProfileRuntime {
@@ -166,21 +189,34 @@ export class ProfileRuntime {
     this.engineReadyForSession = options.engineReadyForSession
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
+    const f = options.factories
 
     const initialGameEntry = this.getEffectiveGameEntry()
-    this.sessionCtrl = new GameSessionController(this.profile.partition, {
+    const sessionCtrlOpts = {
       onDiagnostics: options.diagnosticsSink,
-      canAllowUserscriptClipboard: (targetUrl, details) =>
-        this.userscriptHost?.canAllowClipboardAccess(targetUrl, details) ?? false,
+      canAllowUserscriptClipboard: (
+        targetUrl: string,
+        details?: { embeddingOrigin?: string; isMainFrame?: boolean },
+      ) => this.userscriptHost?.canAllowClipboardAccess(targetUrl, details) ?? false,
       initialGameEntry,
       initialMobileUaMode: isMobileGameEntry(initialGameEntry),
-    })
-    this.downloadManager = new DownloadManager({
-      onChanged: (items) => {
+    }
+    this.sessionCtrl = f?.createSessionController
+      ? f.createSessionController(this.profile.partition, sessionCtrlOpts)
+      : new GameSessionController(this.profile.partition, sessionCtrlOpts)
+
+    const downloadManagerOpts = {
+      onChanged: (items: DownloadItemInfo[]) => {
         this.sendToShell(IPC_CHANNELS.DOWNLOADS_CHANGED, items)
         this.syncDownloadTaskbarProgress(items)
       },
-      onLifecycleEvent: ({ type, item }) => {
+      onLifecycleEvent: ({
+        type,
+        item,
+      }: {
+        type: 'started' | 'completed' | 'interrupted'
+        item: DownloadItemInfo
+      }) => {
         const lang = this.appSettingsManager.getSettings().language
         const key =
           type === 'started'
@@ -193,7 +229,7 @@ export class ProfileRuntime {
           message: translate(lang, key, { name: item.filename }),
         })
       },
-      onOriginResolved: (sourceWc) => {
+      onOriginResolved: (sourceWc: unknown) => {
         if (!sourceWc || typeof sourceWc !== 'object') return
         const wc = sourceWc as WebContents
         if (wc.isDestroyed()) return
@@ -206,16 +242,23 @@ export class ProfileRuntime {
         if (wc.navigationHistory?.canGoBack()) return
         win.close()
       },
-    })
+    }
+    this.downloadManager = f?.createDownloadManager
+      ? f.createDownloadManager(downloadManagerOpts)
+      : new DownloadManager(downloadManagerOpts)
     this.downloadManager.attachSession(this.sessionCtrl.getSession())
-    this.windowDockManager = new WindowDockManager({
+
+    const dockManagerOpts = {
       profileDataDir: this.profileDataDir,
       diagnosticsSink: options.diagnosticsSink,
       onCorruptStorage: this.reportCorruptStorage,
       isAutoSnapEnabled: () => this.appSettingsManager.getSettings().windowAutoSnapEnabled,
-    })
+    }
+    this.windowDockManager = f?.createWindowDockManager
+      ? f.createWindowDockManager(dockManagerOpts)
+      : new WindowDockManager(dockManagerOpts)
 
-    this.windowManager = new WindowManager({
+    const windowManagerOpts: ConstructorParameters<typeof WindowManager>[0] = {
       profileDataDir: this.profileDataDir,
       profile: this.profile,
       partition: this.profile.partition,
@@ -251,11 +294,14 @@ export class ProfileRuntime {
       onPageFaviconUpdated: (pageUrl, favicons, session) => {
         options.quickSiteFaviconService?.observePageFavicons(pageUrl, favicons, session)
       },
-    })
+    }
+    this.windowManager = f?.createWindowManager
+      ? f.createWindowManager(windowManagerOpts)
+      : new WindowManager(windowManagerOpts)
 
     const initialLayout = this.windowManager.getLayoutState()
     const initialSettings = this.appSettingsManager.getSettings()
-    this.toolPanelWindow = new ToolPanelWindow({
+    const toolPanelOpts = {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       dockManager: this.windowDockManager,
@@ -273,9 +319,9 @@ export class ProfileRuntime {
       primarySidePanelAudioEnabled: false,
       getGameMuted: () => this.windowManager.getLayoutState().isMuted,
       getGameTabInfo: () => this.windowManager.getGameTabInfo(),
-      navigateGame: (url) => this.windowManager.navigate(url),
+      navigateGame: (url: string) => this.windowManager.navigate(url),
       getExtensionCompatProfile: () => this.extensionBridge.getCompatProfile(),
-      onCompanionOpenRequested: (url) => {
+      onCompanionOpenRequested: (url?: string) => {
         if (url) {
           this.companionWindows.open({ url })
           return
@@ -287,7 +333,7 @@ export class ProfileRuntime {
       },
       onShown: options.onToolPanelShown,
       onHidden: options.onToolPanelHidden,
-      onPanelWidthCommitted: (width) => {
+      onPanelWidthCommitted: (width: number) => {
         this.windowManager.setRightWidth(width, { fromPanelWindow: true })
       },
       onBeforeSidePanelExpand: () => {
@@ -308,34 +354,40 @@ export class ProfileRuntime {
       onHardReloadGame: () => {
         this.windowManager.reloadIgnoringCache()
       },
-      onBeforeInputEvent: (input, source) =>
+      onBeforeInputEvent: (input: Electron.Input, source: 'game' | 'shell') =>
         this.bookmarkManager.handleBeforeInputEvent(input, source, this.profileId) ||
         this.floatingBallManager.handleBeforeInputEvent(input, source, this.profileId),
-      onWindowFocusChanged: (focused) => {
+      onWindowFocusChanged: (focused: boolean) => {
         this.onWindowFocusChanged?.(focused)
       },
-      trackPopupWindow: (popup, opts) => {
+      trackPopupWindow: (popup: BrowserWindow, opts?: { usesAppIcon?: boolean }) => {
         this.windowManager.trackPopupWindow(popup, opts)
       },
-      playAudioFallback: (audioUrl, volume) => {
+      playAudioFallback: (audioUrl: string, volume?: number) => {
         this.windowManager.playAudioFallback(audioUrl, volume)
       },
       diagnosticsSink: options.diagnosticsSink,
-    })
+    }
+    this.toolPanelWindow = f?.createToolPanelWindow
+      ? f.createToolPanelWindow(toolPanelOpts)
+      : new ToolPanelWindow(toolPanelOpts)
     this.windowManager.setToolPanelDelegate(this.toolPanelWindow)
 
-    this.floatingBallManager = new FloatingBallManager({
+    const floatingBallOpts = {
       profileDataDir: this.profileDataDir,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getTheme: () => this.appSettingsManager.getSettings().theme,
       onCorruptStorage: this.reportCorruptStorage,
-      onStateChanged: (state) => {
+      onStateChanged: (state: ReturnType<FloatingBallManager['getState']>) => {
         this.sendToShell(IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED, state)
         this.companionWindows?.syncFloatingBalls()
       },
-    })
+    }
+    this.floatingBallManager = f?.createFloatingBallManager
+      ? f.createFloatingBallManager(floatingBallOpts)
+      : new FloatingBallManager(floatingBallOpts)
 
-    this.companionWindows = new CompanionWindowManager({
+    const companionOpts: ConstructorParameters<typeof CompanionWindowManager>[0] = {
       profile: this.profile,
       partition: this.profile.partition,
       preloadDir: options.preloadDir,
@@ -416,7 +468,10 @@ export class ProfileRuntime {
         }
       },
       diagnosticsSink: options.diagnosticsSink,
-    })
+    }
+    this.companionWindows = f?.createCompanionWindows
+      ? f.createCompanionWindows(companionOpts)
+      : new CompanionWindowManager(companionOpts)
     this.windowManager.setCompanionTouchEmulationSync((syncOptions) => {
       void this.companionWindows.syncGreeTouchEmulation(syncOptions)
     })
@@ -424,20 +479,20 @@ export class ProfileRuntime {
       void this.companionWindows.syncGreeFocusEmulation()
     })
 
-    this.extensionBridge = new ExtensionHostBridge({
+    const bridgeOpts = {
       getMainWindow: () => this.windowManager.getMainWindow(),
       getGameSession: () => this.sessionCtrl.getSession(),
       getGameWebContents: () => this.windowManager.getAliveGameWebContents(),
       getGameTabInfo: () => this.windowManager.getGameTabInfo(),
-      navigateGame: (url) => this.windowManager.navigate(url),
-      openCompanionWindow: (url) => {
+      navigateGame: (url: string) => this.windowManager.navigate(url),
+      openCompanionWindow: (url: string) => {
         this.companionWindows.open({ url })
       },
       getDefaultGameEntry: () => this.getEffectiveGameEntry(),
       getSidePanelInfo: () => this.windowManager.getSidePanelInfo(),
       openSidePanel: () => this.windowManager.openSidePanel(),
       onExclusivePopupOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
-      playAudioInExtension: (audioUrl, volume) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
+      playAudioInExtension: (audioUrl: string, volume?: number) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
@@ -446,7 +501,7 @@ export class ProfileRuntime {
         !this.windowManager.isMobileTouchEmulationHoldingCdp() &&
         !this.windowManager.isMobileFocusEmulationHoldingCdp(),
       compatProfile: GENERIC_EXTENSION_COMPAT_PROFILE,
-      onBadgeChanged: (badgeText, extensionId) => {
+      onBadgeChanged: (badgeText: string, extensionId?: string) => {
         if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {
           this.customExtensionHost.setBadgeText(badgeText, extensionId)
           return
@@ -455,7 +510,11 @@ export class ProfileRuntime {
           this.tarouHost.setBadgeText(badgeText)
         }
       },
-      onContextMenuItemsChanged: (items, extensionName, extensionId) => {
+      onContextMenuItemsChanged: (
+        items: Parameters<WindowManager['setExtensionContextMenuItems']>[1],
+        extensionName?: string,
+        extensionId?: string,
+      ) => {
         if (extensionId && this.customExtensionHost.ownsExtensionId(extensionId)) {
           this.windowManager.setExtensionContextMenuItems(extensionId, items, extensionName)
           return
@@ -470,15 +529,15 @@ export class ProfileRuntime {
           this.tarouHost.saveContextMenuItems(items)
         }
       },
-      onSidePanelOptionsChanged: (extensionId) => {
+      onSidePanelOptionsChanged: (extensionId: string) => {
         if (this.customExtensionHost.ownsExtensionId(extensionId)) {
           this.customExtensionHost.refreshRuntimeState(extensionId)
         }
       },
-      onNotification: (payload) => {
+      onNotification: (payload: { title: string; message: string }) => {
         this.notifyToolbarToast(payload)
       },
-      showDesktopNotification: (payload) => {
+      showDesktopNotification: (payload: Omit<Parameters<ExtensionNotificationOverlay['push']>[0], 'profileId'>) => {
         this.extensionNotificationOverlay?.push({
           ...payload,
           profileId: this.profileId,
@@ -491,62 +550,90 @@ export class ProfileRuntime {
           desktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
         }
       },
-    })
+    }
+    this.extensionBridge = f?.createExtensionBridge
+      ? f.createExtensionBridge(bridgeOpts)
+      : new ExtensionHostBridge(bridgeOpts)
     this.extensionBridge.setDockManager(this.windowDockManager)
 
-    this.extensionRegistry = new ExtensionRegistry({
+    const registryOpts = {
       bridge: this.extensionBridge,
-    })
+    }
+    this.extensionRegistry = f?.createExtensionRegistry
+      ? f.createExtensionRegistry(registryOpts)
+      : new ExtensionRegistry(registryOpts)
 
-    this.tarouHost = new TarouExtensionHost({
+    const tarouHostOpts = {
       userDataDir: this.profileDataDir,
       appRootDir: options.appRootDir,
       bridge: this.extensionBridge,
       registry: this.extensionRegistry,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       onCorruptStorage: this.reportCorruptStorage,
-    })
-    this.customExtensionHost = new CustomExtensionHost({
+    }
+    this.tarouHost = f?.createTarouHost
+      ? f.createTarouHost(tarouHostOpts)
+      : new TarouExtensionHost(tarouHostOpts)
+
+    const customExtHostOpts = {
       userDataDir: this.profileDataDir,
       bridge: this.extensionBridge,
       registry: this.extensionRegistry,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getTarouSourceDir: () => this.tarouHost.getStatus().sourceDir,
       onCorruptStorage: this.reportCorruptStorage,
-    })
-    this.userscriptHost = new UserscriptHost({
+    }
+    this.customExtensionHost = f?.createCustomExtensionHost
+      ? f.createCustomExtensionHost(customExtHostOpts)
+      : new CustomExtensionHost(customExtHostOpts)
+
+    const userscriptHostOpts = {
       userDataDir: this.profileDataDir,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       onCorruptStorage: this.reportCorruptStorage,
-    })
+    }
+    this.userscriptHost = f?.createUserscriptHost
+      ? f.createUserscriptHost(userscriptHostOpts)
+      : new UserscriptHost(userscriptHostOpts)
     const initialTarouSound = this.tarouHost.isSoundEnabled()
     this.windowManager.setPrimarySidePanelAudioEnabled(initialTarouSound)
     this.extensionBridge.setPrimaryExtensionAudioEnabled(initialTarouSound)
 
-    this.gameSurfaceOverlay = new GameSurfaceOverlay({
+    const gameSurfaceOverlayOpts = {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       topSafeInsetPx: 34,
       onBookmarkInteractiveReset: () => this.bookmarkManager.setHoveredIndex(null, this.profileId),
       diagnosticsSink: options.diagnosticsSink,
       diagnosticsLabel: `game-surface-overlay:${this.profileId}`,
-    })
-    this.topToastOverlay = new TopToastOverlay({
+    }
+    this.gameSurfaceOverlay = f?.createGameSurfaceOverlay
+      ? f.createGameSurfaceOverlay(gameSurfaceOverlayOpts)
+      : new GameSurfaceOverlay(gameSurfaceOverlayOpts)
+
+    const topToastOverlayOpts = {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
       theme: this.appSettingsManager.getSettings().theme,
       language: this.appSettingsManager.getSettings().language,
-    })
-    this.immersiveHandleOverlay = new ImmersiveHandleOverlay({
+    }
+    this.topToastOverlay = f?.createTopToastOverlay
+      ? f.createTopToastOverlay(topToastOverlayOpts)
+      : new TopToastOverlay(topToastOverlayOpts)
+
+    const immersiveHandleOverlayOpts = {
       preloadDir: options.preloadDir,
       rendererDir: options.rendererDir,
-      onDragStateChanged: (dragging) => {
+      onDragStateChanged: (dragging: boolean) => {
         this.windowManager.setImmersiveHandleDragging(dragging)
       },
       onRequestReveal: () => {
         this.windowManager.setImmersiveToolbarRevealed(true)
       },
-    })
+    }
+    this.immersiveHandleOverlay = f?.createImmersiveHandleOverlay
+      ? f.createImmersiveHandleOverlay(immersiveHandleOverlayOpts)
+      : new ImmersiveHandleOverlay(immersiveHandleOverlayOpts)
 
     // Register all profile overlays in the main window's overlay coordinator pool so opacity,
     // always-on-top, theme, language, Boss Key, and teardown stay synchronized from one place.
