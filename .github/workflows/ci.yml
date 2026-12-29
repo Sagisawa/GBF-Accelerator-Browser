@@ -98,5 +98,8 @@ jobs:
       - name: Build Electron app
         run: pnpm build
 
+      - name: Check build artifact budgets
+        run: pnpm perf:baseline:check
+
       - name: Headless Electron E2E smoke suite
         run: pnpm test:e2e

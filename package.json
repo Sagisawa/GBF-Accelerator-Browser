@@ -24,6 +24,7 @@
     "test:e2e": "node scripts/e2e-smoke.mjs",
     "test:soak": "node scripts/e2e-soak.mjs",
     "perf:baseline": "node scripts/perf-baseline.mjs",
+    "perf:baseline:check": "node scripts/perf-baseline.mjs --check",
     "engine:sync": "node scripts/sync-engine.mjs",
     "engine:sync:release": "node scripts/sync-engine.mjs --source release",
     "docs:screenshots": "node scripts/capture-screenshots.mjs",
