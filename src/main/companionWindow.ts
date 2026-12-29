@@ -5,7 +5,6 @@ import {
   clipboard,
   Menu,
   screen,
-  systemPreferences,
   View,
   WebContentsView,
   type MenuItemConstructorOptions,
@@ -97,7 +96,6 @@ import {
   sanitizeGamePageMetrics,
   TOP_ADDRESS_BAR_HEIGHT,
   TOP_BOOKMARK_BAR_HEIGHT,
-  TOP_CHROME_MIN_REMAINING_GAME_HEIGHT,
   WINDOW_FIT_WIDTH_TOLERANCE_PX,
 } from './gameViewport'
 import {
@@ -203,7 +201,7 @@ import {
   buildTopChromeTierAndOrderSubmenu,
   canAddCurrentPageToTopBar,
 } from './topBookmarkMenu'
-import { TopChromeHeightAnimator } from './window/topChromeAnimator'
+import { TopChromeMotionController } from './window/topChromeMotionController'
 import { toManagedOverlayEntry } from './window/overlayLifecyclePool'
 import { WindowOverlayCoordinator } from './window/windowOverlayCoordinator'
 import { OsWindowTitleDeduper, WindowTitleSync } from './window/windowTitleSync'
@@ -645,23 +643,6 @@ export class CompanionWindowManager {
     }
   }
 
-  private computeEntryMaxAllowedTopChromeExtraHeight(contentHeight: number): number {
-    if (!Number.isFinite(contentHeight) || contentHeight <= 0) return 0
-    const maxByHeight = Math.max(
-      0,
-      contentHeight - COMPANION_TITLE_BAR_HEIGHT - TOP_CHROME_MIN_REMAINING_GAME_HEIGHT,
-    )
-    return Math.min(TOP_ADDRESS_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT, maxByHeight)
-  }
-
-  private shouldReduceTopChromeMotion(): boolean {
-    try {
-      return Boolean(systemPreferences?.getAnimationSettings?.()?.prefersReducedMotion)
-    } catch {
-      return false
-    }
-  }
-
   private sendEntryTopChromeMotion(
     entry: CompanionWindowEntry,
     extraHeight: number | null,
@@ -673,52 +654,11 @@ export class CompanionWindowManager {
     wc.send(IPC_CHANNELS.COMPANION_TITLEBAR_TOP_CHROME_MOTION, { extraHeight, animating })
   }
 
-  private hasActiveEntryTopChromeMotion(entry: CompanionWindowEntry): boolean {
-    return (
-      entry.topChromeAnimator.isAnimating() ||
-      entry.topChromeDragActive ||
-      entry.topChromeOverrideExtraHeight !== null ||
-      entry.topChromePinnedGameHeight !== null
-    )
-  }
-
   private stopEntryTopChromeMotion(
     entry: CompanionWindowEntry,
     options?: { notifyRenderer?: boolean },
   ): void {
-    const hadActive = this.hasActiveEntryTopChromeMotion(entry)
-    entry.topChromeAnimator.cancel()
-    entry.topChromeOverrideExtraHeight = null
-    entry.topChromeDragActive = false
-    entry.topChromePinnedGameHeight = null
-    if (hadActive && options?.notifyRenderer !== false) {
-      this.sendEntryTopChromeMotion(entry, null, false)
-    }
-  }
-
-  private applyEntryTopChromeMotionFrame(
-    entry: CompanionWindowEntry,
-    rawExtraHeight: number,
-    notifyRenderer: boolean,
-  ): void {
-    if (entry.win.isDestroyed() || entry.win.isMinimized() || entry.windowKind === 'external') {
-      return
-    }
-    const [, contentHeight] = entry.win.getContentSize()
-    const maxExtra = this.computeEntryMaxAllowedTopChromeExtraHeight(contentHeight)
-    const clamped = Math.min(maxExtra, Math.max(0, rawExtraHeight))
-    const prevRounded =
-      entry.topChromeOverrideExtraHeight !== null
-        ? Math.round(entry.topChromeOverrideExtraHeight)
-        : null
-    const nextRounded = Math.round(clamped)
-    entry.topChromeOverrideExtraHeight = clamped
-    if (prevRounded !== nextRounded) {
-      this.updateEntryViewBounds(entry, { motionTick: true })
-    }
-    if (notifyRenderer) {
-      this.sendEntryTopChromeMotion(entry, clamped, true)
-    }
+    entry.topChromeMotion.stop(options)
   }
 
   private animateEntryTopChromeTransition(
@@ -727,47 +667,22 @@ export class CompanionWindowManager {
     options?: { animate?: boolean },
   ): void {
     if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
-    const canAnimate =
-      Boolean(options?.animate) &&
-      !this.shouldReduceTopChromeMotion() &&
-      !entry.win.isMinimized()
-    if (!canAnimate) {
-      const hadActive = this.hasActiveEntryTopChromeMotion(entry)
-      this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
-      this.updateEntryViewBounds(entry)
-      this.pushEntryTitlebarState(entry)
-      if (hadActive) {
-        this.sendEntryTopChromeMotion(entry, null, false)
-      }
-      return
-    }
-    const [, contentHeight] = entry.win.getContentSize()
-    const resolved = this.resolveEntryTopChromeLayout(entry, contentHeight)
-    entry.resolvedTopChromeTier = resolved.topChromeTier
-    const targetExtra = computeTopChromeExtraHeight(
-      resolved.topChromeTier,
-      this.getEntryTopChromeOrder(entry),
-    )
-    entry.topChromeDragActive = false
-    // Skip animating sub-4px height deltas (e.g. swapping 34px address-first <-> 32px
-    // bookmarks-first at Tier 1), which would otherwise mount a 2px sliver of the hidden row.
-    if (Math.abs(targetExtra - prevExtra) < 4) {
-      const hadActive = this.hasActiveEntryTopChromeMotion(entry)
-      this.stopEntryTopChromeMotion(entry, { notifyRenderer: false })
-      this.updateEntryViewBounds(entry)
-      this.pushEntryTitlebarState(entry)
-      if (hadActive) {
-        this.sendEntryTopChromeMotion(entry, null, false)
-      }
-      return
-    }
-    const minExtra = Math.round(Math.min(prevExtra, targetExtra))
-    entry.topChromePinnedGameHeight = Math.max(
-      1,
-      contentHeight - (COMPANION_TITLE_BAR_HEIGHT + minExtra),
-    )
-    entry.topChromeAnimator.animate(prevExtra, targetExtra)
-    this.pushEntryTitlebarState(entry)
+    entry.topChromeMotion.transition({
+      prevExtra,
+      animate: options?.animate,
+      resolveTarget: (contentHeight) => {
+        const resolved = this.resolveEntryTopChromeLayout(entry, contentHeight)
+        entry.resolvedTopChromeTier = resolved.topChromeTier
+        return {
+          targetExtra: computeTopChromeExtraHeight(
+            resolved.topChromeTier,
+            this.getEntryTopChromeOrder(entry),
+          ),
+          titleBarHeight: COMPANION_TITLE_BAR_HEIGHT,
+        }
+      },
+      emitState: () => this.pushEntryTitlebarState(entry),
+    })
   }
 
   private setEntryTopChromeTier(
@@ -778,13 +693,9 @@ export class CompanionWindowManager {
     if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
     const nextTier = sanitizeTopChromeTier(tier)
     const currentEffective = this.getEntryDesiredTopChromeTier(entry)
-    const hasPending =
-      entry.topChromeDragActive ||
-      entry.topChromeOverrideExtraHeight !== null ||
-      entry.topChromeAnimator.isAnimating()
-    if (currentEffective === nextTier && !hasPending) return
+    if (currentEffective === nextTier && !entry.topChromeMotion.hasPendingOverride()) return
     const prevExtra =
-      entry.topChromeOverrideExtraHeight ??
+      entry.topChromeMotion.getOverrideExtraHeight() ??
       computeTopChromeExtraHeight(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
     entry.topChromeTierOverride = nextTier
     this.animateEntryTopChromeTransition(entry, prevExtra, options)
@@ -799,7 +710,7 @@ export class CompanionWindowManager {
     const nextOrder = sanitizeTopChromeOrder(order)
     if (this.getEntryTopChromeOrder(entry) === nextOrder) return
     const prevExtra =
-      entry.topChromeOverrideExtraHeight ??
+      entry.topChromeMotion.getOverrideExtraHeight() ??
       computeTopChromeExtraHeight(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry))
     entry.topChromeOrderOverride = nextOrder
     this.animateEntryTopChromeTransition(entry, prevExtra, options)
@@ -811,41 +722,11 @@ export class CompanionWindowManager {
     options?: { animateBack?: boolean },
   ): void {
     if (entry.windowKind === 'external' || entry.win.isDestroyed()) return
-    const order = this.getEntryTopChromeOrder(entry)
-    if (extraHeight === null) {
-      if (!entry.topChromeDragActive && entry.topChromeOverrideExtraHeight === null) return
-      entry.topChromeDragActive = false
-      if (entry.topChromeAnimator.isAnimating()) return
-      const fromPx =
-        entry.topChromeOverrideExtraHeight ??
-        computeTopChromeExtraHeight(entry.resolvedTopChromeTier, order)
-      const targetPx = computeTopChromeExtraHeight(entry.resolvedTopChromeTier, order)
-      if (
-        options?.animateBack &&
-        !this.shouldReduceTopChromeMotion() &&
-        Math.abs(targetPx - fromPx) >= 0.5
-      ) {
-        const [, contentHeight] = entry.win.getContentSize()
-        const minExtra = Math.round(Math.min(fromPx, targetPx))
-        entry.topChromePinnedGameHeight = Math.max(
-          1,
-          contentHeight - (COMPANION_TITLE_BAR_HEIGHT + minExtra),
-        )
-        entry.topChromeAnimator.animate(fromPx, targetPx)
-        return
-      }
-      this.stopEntryTopChromeMotion(entry)
-      this.updateEntryViewBounds(entry)
-      return
-    }
-    if (typeof extraHeight !== 'number' || !Number.isFinite(extraHeight)) return
-    entry.topChromeAnimator.cancel()
-    entry.topChromeDragActive = true
-    if (entry.topChromePinnedGameHeight === null) {
-      const [, contentHeight] = entry.win.getContentSize()
-      entry.topChromePinnedGameHeight = Math.max(1, contentHeight - COMPANION_TITLE_BAR_HEIGHT)
-    }
-    this.applyEntryTopChromeMotionFrame(entry, extraHeight, false)
+    entry.topChromeMotion.setDragPreview(extraHeight, {
+      getTargetExtra: () =>
+        computeTopChromeExtraHeight(entry.resolvedTopChromeTier, this.getEntryTopChromeOrder(entry)),
+      animateBack: options?.animateBack,
+    })
   }
 
   private getEntryTopBookmarkBarBottomY(entry: CompanionWindowEntry): number {
@@ -853,7 +734,7 @@ export class CompanionWindowManager {
     if (
       this.getEntryTopChromeOrder(entry) === 'bookmarks-first' &&
       entry.resolvedTopChromeTier >= 1 &&
-      entry.topChromeOverrideExtraHeight === null
+      entry.topChromeMotion.getOverrideExtraHeight() === null
     ) {
       return COMPANION_TITLE_BAR_HEIGHT + TOP_BOOKMARK_BAR_HEIGHT
     }
@@ -866,7 +747,7 @@ export class CompanionWindowManager {
     if (!isTopChromeAddressRowVisible(entry.resolvedTopChromeTier, order)) {
       return COMPANION_TITLE_BAR_HEIGHT
     }
-    if (order === 'address-first' && entry.topChromeOverrideExtraHeight === null) {
+    if (order === 'address-first' && entry.topChromeMotion.getOverrideExtraHeight() === null) {
       return COMPANION_TITLE_BAR_HEIGHT + TOP_ADDRESS_BAR_HEIGHT
     }
     return entry.topBarHeight
@@ -879,7 +760,7 @@ export class CompanionWindowManager {
         continue
       }
       const prevExtra =
-        entry.topChromeOverrideExtraHeight ??
+        entry.topChromeMotion.getOverrideExtraHeight() ??
         Math.max(0, entry.topBarHeight - COMPANION_TITLE_BAR_HEIGHT)
       this.animateEntryTopChromeTransition(entry, prevExtra, options)
     }
@@ -1189,15 +1070,19 @@ export class CompanionWindowManager {
           })
         : 0
 
-    const topChromeAnimator = new TopChromeHeightAnimator({
-      onFrame: (extraHeight) => this.applyEntryTopChromeMotionFrame(entry, extraHeight, true),
-      onComplete: () => {
-        entry.topChromeOverrideExtraHeight = null
-        entry.topChromeDragActive = false
-        entry.topChromePinnedGameHeight = null
-        if (entry.win.isDestroyed()) return
-        this.updateEntryViewBounds(entry)
-        this.sendEntryTopChromeMotion(entry, null, false)
+    const topChromeMotion = new TopChromeMotionController({
+      canRunFrame: () =>
+        !entry.win.isDestroyed() && !entry.win.isMinimized() && entry.windowKind !== 'external',
+      canAnimate: () =>
+        !entry.win.isDestroyed() && !entry.win.isMinimized() && entry.windowKind !== 'external',
+      canRestoreFromDrag: () => !entry.win.isDestroyed() && entry.windowKind !== 'external',
+      canFinishAnimation: () => !entry.win.isDestroyed(),
+      getContentHeight: () => entry.win.getContentSize()[1] ?? 0,
+      getTitleBarHeight: () => COMPANION_TITLE_BAR_HEIGHT,
+      onSendMotion: (extraHeight, animating) =>
+        this.sendEntryTopChromeMotion(entry, extraHeight, animating),
+      onUpdateBounds: (opts) => {
+        this.updateEntryViewBounds(entry, opts)
       },
     })
 
@@ -1231,10 +1116,7 @@ export class CompanionWindowManager {
       topChromeTierOverride: null,
       topChromeOrderOverride: null,
       resolvedTopChromeTier: initialResolvedTier,
-      topChromeAnimator,
-      topChromeOverrideExtraHeight: null,
-      topChromeDragActive: false,
-      topChromePinnedGameHeight: null,
+      topChromeMotion,
       lastPushedBookmarksVersion: 0,
       win,
       gameClipView,
@@ -1567,7 +1449,7 @@ export class CompanionWindowManager {
     })
     win.on('closed', () => {
       this.clearEntryTitleSyncTimer(entry)
-      entry.topChromeAnimator.dispose()
+      entry.topChromeMotion.dispose()
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.winSnapCtrl.detach(entry.win)
@@ -3641,7 +3523,7 @@ export class CompanionWindowManager {
       return true
     }
 
-    if (!motionTick && entry.topChromeAnimator.isAnimating()) {
+    if (!motionTick && entry.topChromeMotion.isAnimating()) {
       this.stopEntryTopChromeMotion(entry)
     }
 
@@ -3650,11 +3532,12 @@ export class CompanionWindowManager {
     if (!motionTick) {
       entry.resolvedTopChromeTier = resolvedTop.topChromeTier
     }
+    const overrideExtra = entry.topChromeMotion.getOverrideExtraHeight()
     const activeMotion =
-      motionTick || (entry.topChromeDragActive && entry.topChromeOverrideExtraHeight !== null)
+      motionTick || (entry.topChromeMotion.isDragActive() && overrideExtra !== null)
     const effectiveTopBarHeight =
-      activeMotion && entry.topChromeOverrideExtraHeight !== null
-        ? COMPANION_TITLE_BAR_HEIGHT + Math.round(entry.topChromeOverrideExtraHeight)
+      activeMotion && overrideExtra !== null
+        ? COMPANION_TITLE_BAR_HEIGHT + Math.round(overrideExtra)
         : resolvedTop.topBarHeight
     entry.topBarHeight = effectiveTopBarHeight
 
@@ -3663,7 +3546,9 @@ export class CompanionWindowManager {
       contentWidth,
       contentHeight,
       topBarHeight: effectiveTopBarHeight,
-      pinnedGameHeight: activeMotion ? (entry.topChromePinnedGameHeight ?? undefined) : undefined,
+      pinnedGameHeight: activeMotion
+        ? (entry.topChromeMotion.getPinnedGameHeight() ?? undefined)
+        : undefined,
       leftSidebarWidth: 0,
       rightWidth: 0,
       rightCollapsed: true,
@@ -4113,7 +3998,7 @@ export class CompanionWindowManager {
   closeAll(): void {
     for (const entry of Array.from(this.windows.values())) {
       this.clearEntryTitleSyncTimer(entry)
-      entry.topChromeAnimator.dispose()
+      entry.topChromeMotion.dispose()
       this.releaseEntryTrackpadSwipe(entry)
       this.releaseEntryModifierGesture(entry)
       entry.macClipper.reset(entry.win)

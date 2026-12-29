@@ -28,7 +28,7 @@ import type { MinimizeKeepAliveHost } from '../minimizeKeepAliveHost'
 import { GameSurfaceOverlay } from '../gameSurfaceOverlay'
 import { TopToastOverlay } from '../topToastOverlay'
 import { MacTilingResizeTracker, ReloadMetricsGuard } from '../gameViewport'
-import type { TopChromeHeightAnimator } from '../window/topChromeAnimator'
+import type { TopChromeMotionController } from '../window/topChromeMotionController'
 import type { WindowOverlayCoordinator } from '../window/windowOverlayCoordinator'
 import type { OsWindowTitleDeduper, WindowTitleSync } from '../window/windowTitleSync'
 import type { TrackpadSwipeConfig } from '../macTrackpadSwipeBack'
@@ -159,10 +159,7 @@ export interface CompanionWindowEntry {
   topChromeTierOverride: TopChromeTier | null
   topChromeOrderOverride: TopChromeOrder | null
   resolvedTopChromeTier: TopChromeTier
-  topChromeAnimator: TopChromeHeightAnimator
-  topChromeOverrideExtraHeight: number | null
-  topChromeDragActive: boolean
-  topChromePinnedGameHeight: number | null
+  topChromeMotion: TopChromeMotionController
   lastPushedBookmarksVersion: number
   win: BrowserWindow
   gameClipView: View
