@@ -441,8 +441,6 @@
             rgba(var(--ball-r), var(--ball-g), var(--ball-b), calc(var(--ball-alpha) * 0.44)),
             rgba(15, 23, 42, calc(var(--ball-alpha) * 0.54))
           );
-        backdrop-filter: blur(18px) saturate(165%);
-        -webkit-backdrop-filter: blur(18px) saturate(165%);
         box-shadow:
           0 8px 22px -6px rgba(0, 0, 0, 0.48),
           0 0 0 0.5px rgba(255, 255, 255, 0.14),
@@ -454,7 +452,6 @@
           box-shadow 0.2s ease,
           border-color 0.2s ease,
           filter 0.18s ease;
-        will-change: transform;
       }
 
       .floating-ball-btn[data-saved="true"] {
@@ -474,6 +471,7 @@
       .floating-ball-btn.is-dragging {
         cursor: grabbing;
         opacity: 1;
+        will-change: transform;
       }
 
       .ios-ring-outer {
@@ -571,8 +569,6 @@
         pointer-events: none;
         opacity: 0;
         transition: opacity 0.15s ease;
-        backdrop-filter: blur(14px) saturate(150%);
-        -webkit-backdrop-filter: blur(14px) saturate(150%);
       }
 
       #floating-ball-root[data-theme="dark"] #floating-ball-toast {
@@ -640,12 +636,11 @@
         gap: 6px;
         padding: 12px 20px;
         border-radius: 16px;
-        background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 45%), rgba(17, 25, 42, 0.84);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 45%), rgba(17, 25, 42, 0.88);
         border: 1px solid rgba(56, 189, 248, 0.45);
         box-shadow:
           inset 0 1px 0 rgba(255, 255, 255, 0.14),
           0 14px 34px -8px rgba(2, 6, 23, 0.6);
-        backdrop-filter: blur(18px) saturate(160%);
         min-width: 132px;
         text-align: center;
         pointer-events: none;

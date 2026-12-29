@@ -13,7 +13,6 @@
         --handle-opacity: 0.5;
         --handle-bg: rgba(255, 255, 255, 0.72);
         --handle-bg-hover: rgba(255, 255, 255, 0.92);
-        --handle-bg-solid: #fafcff;
         --handle-border: rgba(255, 255, 255, 0.86);
         --handle-edge: rgba(15, 23, 42, 0.14);
         --handle-shadow: 0 4px 12px -4px rgba(15, 23, 42, 0.22);
@@ -24,7 +23,6 @@
       html.dark {
         --handle-bg: rgba(14, 21, 35, 0.76);
         --handle-bg-hover: rgba(14, 21, 35, 0.94);
-        --handle-bg-solid: #0e1523;
         --handle-border: rgba(255, 255, 255, 0.14);
         --handle-edge: rgba(0, 0, 0, 0.55);
         --handle-shadow: 0 6px 16px -4px rgba(0, 0, 0, 0.65);
@@ -105,8 +103,6 @@
         border-top: none;
         border-radius: 0 0 8px 8px;
         background: var(--handle-bg);
-        -webkit-backdrop-filter: blur(16px) saturate(160%);
-        backdrop-filter: blur(16px) saturate(160%);
         box-shadow:
           0 0 0 0.5px var(--handle-edge),
           var(--handle-shadow);
@@ -140,12 +136,6 @@
       #handle-btn:hover #handle-grip {
         width: 24px;
         background: var(--handle-grip-hover);
-      }
-
-      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-        #handle-surface {
-          background: var(--handle-bg-solid);
-        }
       }
     </style>
   </head>
