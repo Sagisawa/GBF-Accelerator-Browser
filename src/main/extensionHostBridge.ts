@@ -1,5 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import http from 'node:http'
 import type { Socket } from 'node:net'
 import path from 'node:path'
@@ -17,7 +16,6 @@ import type { AppLanguage, WindowDockSide } from '@shared/types'
 import {
   DEFAULT_EXTENSION_BADGE_ICON_SIZES,
   findLoadedExtensionForUrl,
-  isPathInsideRoot,
   resolveAppIconPath,
   resolveAppNotificationIconPath,
   resolveExtensionAssetFilePath,
@@ -36,6 +34,8 @@ import {
 } from './lifecycle'
 import { normalizeExtensionRelPath } from './extensionStaging'
 import { pickSafePort } from './extensionBridge/netPorts'
+import { ScriptingGateExecutor } from './extensionBridge/scriptingGateExecutor'
+import { SharedCdpSessionManager } from './extensionBridge/sharedCdpManager'
 import type { WindowDockManager } from './windowDockManager'
 import {
   buildWsHandshakeResponse,
@@ -49,14 +49,10 @@ export { encodeWsFrame, encodeWsTextFrame }
 export type TarouContextMenuItem = ExtensionContextMenuItem
 
 import {
-  MAX_FRAME_LOG_BYTES,
   MAX_NOTIFICATION_ICON_CACHE,
-  MAX_RESOURCE_BUFFER_BYTES,
-  MAX_INSERTED_CSS_PER_EXTENSION,
   MAX_NOTIFICATION_ICON_BYTES,
   MAX_POPUP_AUTOSIZE_HEIGHT,
   MAX_POPUP_AUTOSIZE_WIDTH,
-  MAX_SCRIPTING_SOURCE_BYTES,
   MAX_WS_BUFFER_BYTES,
   MAX_WS_FRAME_BYTES,
   MIN_POPUP_AUTOSIZE_HEIGHT,
@@ -65,7 +61,6 @@ import {
   type BridgeExtensionState,
   type ScriptingCssPayload,
   type ScriptingInjectionPayload,
-  type ScriptingTargetPayload,
   type BridgeHostAdapter,
   type ExtensionRegistration,
   type PopupWindowEntry,
@@ -76,7 +71,6 @@ import {
   getExtensionOrigin,
   matchesChromeUrlPattern,
   normalizeStartNavigation,
-  patternCoversPattern,
   readImageFileAsDataUrl,
   stripUrlFragment,
 } from './extensionBridge/urlAndIconUtils'
@@ -114,8 +108,8 @@ export class ExtensionHostBridge {
   private wiredGameWebContents = new WeakSet<WebContents>()
   /** Last committed main-frame URL per WebContents, used to classify in-page navigations. */
   private lastMainFrameUrl = new WeakMap<WebContents, string>()
-  private cdpNetworkEnabledWebContents = new WeakSet<WebContents>()
-  private debuggerAttachedExtensions = new WeakMap<WebContents, Set<string>>()
+  private readonly sharedCdp: SharedCdpSessionManager
+  private readonly scriptingGate: ScriptingGateExecutor
   private dockManager: WindowDockManager | null = null
   private getLanguageFn: (() => AppLanguage) | null = null
   private popupOpacity = 1
@@ -125,6 +119,16 @@ export class ExtensionHostBridge {
     const initialProfile = adapter.compatProfile ?? GENERIC_EXTENSION_COMPAT_PROFILE
     this.defaultState = createEmptyExtensionState('__default__', initialProfile, true)
     this.token = this.defaultState.bridgeToken
+    this.sharedCdp = new SharedCdpSessionManager({
+      canDetachDebugger: () => this.adapter.canDetachDebugger?.() !== false,
+    })
+    this.scriptingGate = new ScriptingGateExecutor({
+      getExtensions: () => this.extensions.values(),
+      getGameTabInfo: () => this.adapter.getGameTabInfo(),
+      getGameWebContents: () => this.adapter.getGameWebContents(),
+      getPopupWindows: () => this.popupWindows.values(),
+      canAccessPopupEntry: (entry, state) => this.canAccessPopupEntry(entry, state),
+    })
   }
 
   private getActiveState(): BridgeExtensionState {
@@ -420,7 +424,7 @@ export class ExtensionHostBridge {
       state.offscreenWindow.destroy()
     }
     state.offscreenWindow = null
-    this.releaseInsertedCssForGameTab(state)
+    this.scriptingGate.releaseInsertedCssForGameTab(state)
     state.insertedCssKeys.clear()
     this.extensions.delete(extensionId)
 
@@ -435,12 +439,7 @@ export class ExtensionHostBridge {
 
     const activeWc = this.adapter.getGameWebContents()
     if (activeWc) {
-      const attached = this.debuggerAttachedExtensions.get(activeWc)
-      if (attached && attached.delete(extensionId) && attached.size === 0) {
-        this.debuggerAttachedExtensions.delete(activeWc)
-        this.cdpNetworkEnabledWebContents.delete(activeWc)
-        void this.releaseSharedCdpSession(activeWc)
-      }
+      void this.sharedCdp.detachExtension(activeWc, extensionId)
     }
 
     if (this.primaryExtensionId === extensionId) {
@@ -483,334 +482,6 @@ export class ExtensionHostBridge {
       extState.extensionId === '__default__' || extState.extensionId === this.primaryExtensionId
     if (!isPrimarySlot) return false
     return entry.extensionId === '__default__' || entry.extensionId === this.primaryExtensionId
-  }
-
-  /**
-   * Records that the user invoked `state` while the game tab `tabId` was active.
-   * Mirrors Chrome's `activeTab` grant: it is per tab, and is dropped on cross-document navigation.
-   */
-  private grantScriptingActiveTabAccess(state: BridgeExtensionState, tabId: number): void {
-    if (!state.permissions.includes('activeTab')) return
-    if (!Number.isInteger(tabId) || tabId <= 0) return
-    state.scriptingActiveTabGrants.add(tabId)
-  }
-
-  private revokeScriptingActiveTabGrants(): void {
-    for (const state of this.extensions.values()) {
-      state.scriptingActiveTabGrants.clear()
-    }
-  }
-
-  /**
-   * Generic `chrome.scripting` access gate: `<all_urls>`, a matching `host_permissions` pattern, or
-   * `activeTab` plus a user invocation on that tab. Nothing else may touch a page.
-   */
-  private hasScriptingAccess(
-    state: BridgeExtensionState,
-    tabId: number,
-    targetUrl: string,
-  ): boolean {
-    if (state.permissions.includes('<all_urls>') || state.hostPermissions.includes('<all_urls>')) {
-      return true
-    }
-    if (targetUrl && state.hostPermissions.some((pattern) => matchesChromeUrlPattern(targetUrl, pattern))) {
-      return true
-    }
-    return state.permissions.includes('activeTab') && state.scriptingActiveTabGrants.has(tabId)
-  }
-
-  /**
-   * Persistent content-script registrations must stay inside the manifest's declared hosts.
-   * `activeTab` is deliberately excluded: it is a one-shot grant, not a standing permission.
-   */
-  private isMatchPatternDeclared(state: BridgeExtensionState, requested: string): boolean {
-    if (state.permissions.includes('<all_urls>') || state.hostPermissions.includes('<all_urls>')) {
-      return true
-    }
-    return state.hostPermissions.some((declared) => patternCoversPattern(declared, requested))
-  }
-
-  private getExtensionWorldId(state: BridgeExtensionState): number {
-    if (state.scriptingWorldId !== null) return state.scriptingWorldId
-    const taken = new Set<number>()
-    for (const other of this.extensions.values()) {
-      if (other.scriptingWorldId !== null) taken.add(other.scriptingWorldId)
-    }
-    // 1..998 only: 0 is the page's main world and 999 belongs to Electron's contextIsolation.
-    for (let id = 1; id < 999; id += 1) {
-      if (!taken.has(id)) {
-        state.scriptingWorldId = id
-        return id
-      }
-    }
-    throw new Error('No isolated world ID available for extension scripting')
-  }
-
-  private resolveExtensionTab(
-    state: BridgeExtensionState,
-    tabId: number | undefined,
-  ): { wc: WebContents; tabId: number; isExtensionPage: boolean } {
-    const gameTab = this.adapter.getGameTabInfo()
-    const requested = typeof tabId === 'number' && Number.isFinite(tabId) ? tabId : gameTab.id
-    if (requested === gameTab.id) {
-      const wc = this.adapter.getGameWebContents()
-      if (!wc || wc.isDestroyed()) throw new Error(`No tab with id: ${requested}`)
-      return { wc, tabId: requested, isExtensionPage: false }
-    }
-    for (const entry of this.popupWindows.values()) {
-      if (entry.win.isDestroyed()) continue
-      if (entry.win.webContents.id !== requested) continue
-      if (!this.canAccessPopupEntry(entry, state)) break
-      // Classify by the document actually loaded now: a popup created for this extension's
-      // page may have navigated elsewhere, and then it is an ordinary page (or a foreign
-      // extension's page) that must pass the regular host-permission gate.
-      const liveUrl = entry.win.webContents.getURL()
-      const isExtensionPage = Boolean(
-        state.extOrigin && liveUrl && liveUrl.startsWith(`${state.extOrigin}/`),
-      )
-      return { wc: entry.win.webContents, tabId: requested, isExtensionPage }
-    }
-    throw new Error(`No tab with id: ${requested}`)
-  }
-
-  /** Builds the page-side source for one `chrome.scripting.executeScript` call. */
-  private buildScriptingSource(
-    state: BridgeExtensionState,
-    injection: ScriptingInjectionPayload,
-  ): string {
-    const files = Array.isArray(injection.files)
-      ? injection.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
-      : []
-    const funcSource =
-      typeof injection.funcSource === 'string' && injection.funcSource.trim() ? injection.funcSource : null
-    if (funcSource && files.length > 0) {
-      throw new Error('Cannot specify both "files" and "func"')
-    }
-    if (!funcSource && files.length === 0) {
-      throw new Error('Either "files" or "func" must be specified')
-    }
-
-    const chunks: string[] = []
-    let totalBytes = 0
-    for (const rawFile of files) {
-      const code = this.readExtensionAssetFile(state, rawFile)
-      totalBytes += Buffer.byteLength(code, 'utf8')
-      if (totalBytes > MAX_SCRIPTING_SOURCE_BYTES) {
-        throw new Error('Script source exceeds the size limit')
-      }
-      chunks.push(code)
-    }
-    if (funcSource) {
-      const argsJson = JSON.stringify(Array.isArray(injection.args) ? injection.args : [])
-      chunks.push(
-        [
-          '(async () => {',
-          `  const __hostExtArgs = ${argsJson};`,
-          `  const __hostExtFn = (${funcSource});`,
-          '  return await __hostExtFn.apply(undefined, __hostExtArgs);',
-          '})()',
-        ].join('\n'),
-      )
-    }
-    return chunks.join('\n;\n')
-  }
-
-  /** Reads one extension-relative text asset (script or stylesheet) from the staged directory. */
-  private readExtensionAssetFile(state: BridgeExtensionState, rawFile: string): string {
-    const rel = normalizeExtensionRelPath(rawFile)
-    const baseDir = state.extDir
-    if (!rel || !baseDir) throw new Error(`Invalid script file: ${String(rawFile)}`)
-    const abs = path.resolve(baseDir, rel)
-    const relCheck = path.relative(baseDir, abs)
-    if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
-      throw new Error(`Invalid script file: ${String(rawFile)}`)
-    }
-    try {
-      // A symlink inside the staged extension could point anywhere on disk; resolve the real
-      // path and require it to stay inside the staged directory (or the read-only source dir
-      // the staging junctions point at) before reading it.
-      const realBaseDir = fs.realpathSync(baseDir)
-      const realAbs = fs.realpathSync(abs)
-      const allowedRoots = [realBaseDir]
-      if (state.extSourceDir) {
-        try {
-          allowedRoots.push(fs.realpathSync(path.resolve(state.extSourceDir)))
-        } catch {
-          // A missing source dir cannot authorise anything.
-        }
-      }
-      const contained = allowedRoots.some((root) => isPathInsideRoot(root, realAbs))
-      if (!contained) {
-        throw new Error(`Invalid script file: ${String(rawFile)}`)
-      }
-      const stat = fs.statSync(realAbs)
-      if (!stat.isFile() || stat.size > MAX_SCRIPTING_SOURCE_BYTES) {
-        throw new Error(`Invalid script file: ${String(rawFile)}`)
-      }
-      return fs.readFileSync(realAbs, 'utf8')
-    } catch {
-      throw new Error(`Failed to read extension file: ${rel}`)
-    }
-  }
-
-  /**
-   * Resolves a `chrome.scripting` target and enforces the shared access gate.
-   * Used by both script and stylesheet injection so there is exactly one way in.
-   */
-  private resolveGatedScriptingTarget(
-    state: BridgeExtensionState,
-    target: ScriptingTargetPayload | undefined,
-  ): { wc: WebContents; tabId: number } {
-    if (!state.permissions.includes('scripting')) {
-      throw new Error('The "scripting" permission is required to inject scripts')
-    }
-    const descriptor = target ?? {}
-    const frameIds = Array.isArray(descriptor.frameIds) ? descriptor.frameIds : []
-    if (descriptor.allFrames === true || frameIds.some((id) => id !== 0)) {
-      throw new Error('allFrames/frameIds injection is not supported by this host')
-    }
-    const resolved = this.resolveExtensionTab(state, descriptor.tabId)
-    if (!resolved.isExtensionPage) {
-      const url = resolved.wc.getURL()
-      let parsed: URL | null = null
-      try {
-        parsed = new URL(url)
-      } catch {
-        parsed = null
-      }
-      // Scripting into an arbitrary `chrome-extension://` page (including another extension's)
-      // or any other non-web scheme is never allowed, even with broad host patterns.
-      if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
-        throw new Error(
-          `Cannot access contents of url "${url}". Only http(s) pages can be scripted from this host.`,
-        )
-      }
-      if (!this.hasScriptingAccess(state, resolved.tabId, url)) {
-        throw new Error(
-          `Cannot access contents of url "${url}". Extension manifest must request permission to access this host.`,
-        )
-      }
-    }
-    return { wc: resolved.wc, tabId: resolved.tabId }
-  }
-
-  /**
-   * Generic `chrome.scripting.executeScript` executor. Extensions never get raw access to the game
-   * page: every call is resolved, permission-checked, and run through the host.
-   */
-  private async executeScriptingInjection(
-    state: BridgeExtensionState,
-    injection: ScriptingInjectionPayload,
-  ): Promise<Array<Record<string, unknown>>> {
-    const { wc } = this.resolveGatedScriptingTarget(state, injection.target)
-    const code = this.buildScriptingSource(state, injection)
-    const useMainWorld = injection.world === 'MAIN'
-    let value: unknown
-    try {
-      value = useMainWorld
-        ? await wc.executeJavaScript(code, false)
-        : await wc.executeJavaScriptInIsolatedWorld(this.getExtensionWorldId(state), [{ code }])
-    } catch (err) {
-      throw new Error(err instanceof Error ? err.message : String(err))
-    }
-    if (value === undefined) return [{ frameId: 0 }]
-    try {
-      JSON.stringify(value)
-    } catch {
-      throw new Error('The result of the script execution is not JSON-serializable')
-    }
-    return [{ frameId: 0, result: value }]
-  }
-
-  private readScriptingCssSource(
-    state: BridgeExtensionState,
-    payload: ScriptingCssPayload,
-  ): string {
-    const files = Array.isArray(payload.files)
-      ? payload.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
-      : []
-    const css = typeof payload.css === 'string' ? payload.css : ''
-    if (css && files.length > 0) {
-      throw new Error('Cannot specify both "files" and "css"')
-    }
-    if (!css && files.length === 0) {
-      throw new Error('Either "files" or "css" must be specified')
-    }
-    const parts = files.map((file) => this.readExtensionAssetFile(state, file))
-    if (css) parts.push(css)
-    const joined = parts.join('\n')
-    if (Buffer.byteLength(joined, 'utf8') > MAX_SCRIPTING_SOURCE_BYTES) {
-      throw new Error('CSS source exceeds the size limit')
-    }
-    return joined
-  }
-
-  /** Generic `chrome.scripting.insertCSS`, gated exactly like `executeScript`. */
-  private async executeScriptingInsertCss(
-    state: BridgeExtensionState,
-    payload: ScriptingCssPayload,
-  ): Promise<void> {
-    const { wc, tabId } = this.resolveGatedScriptingTarget(state, payload.target)
-    const css = this.readScriptingCssSource(state, payload)
-    let total = 0
-    for (const entries of state.insertedCssKeys.values()) total += entries.length
-    if (total >= MAX_INSERTED_CSS_PER_EXTENSION) {
-      throw new Error('Too many injected stylesheets for this extension')
-    }
-    const key = await wc.insertCSS(css, {
-      cssOrigin: payload.origin === 'user' ? 'user' : 'author',
-    })
-    const existing = state.insertedCssKeys.get(css) ?? []
-    state.insertedCssKeys.set(css, [...existing, { tabId, key }])
-  }
-
-  /** Generic `chrome.scripting.removeCSS`, matched by CSS text like Chrome does. */
-  private async executeScriptingRemoveCss(
-    state: BridgeExtensionState,
-    payload: ScriptingCssPayload,
-  ): Promise<void> {
-    const { wc, tabId } = this.resolveGatedScriptingTarget(state, payload.target)
-    const css = this.readScriptingCssSource(state, payload)
-    const entries = state.insertedCssKeys.get(css)
-    if (!entries || entries.length === 0) return
-    const remaining = entries.filter((entry) => entry.tabId !== tabId)
-    if (remaining.length > 0) {
-      state.insertedCssKeys.set(css, remaining)
-    } else {
-      state.insertedCssKeys.delete(css)
-    }
-    for (const entry of entries) {
-      if (entry.tabId !== tabId) continue
-      try {
-        await wc.removeInsertedCSS(entry.key)
-      } catch {
-        // The target window may have gone away; nothing left to clean up.
-      }
-    }
-  }
-
-  /**
-   * Best-effort removal of every stylesheet this extension injected into the game tab.
-   * Chrome drops injected CSS when an extension unloads; leaving styles on the game page after the
-   * user disables an extension would be exactly the kind of residue we must not leave behind.
-   */
-  private releaseInsertedCssForGameTab(state: BridgeExtensionState): void {
-    if (state.insertedCssKeys.size === 0) return
-    const gameTabId = this.adapter.getGameTabInfo().id
-    const wc = this.adapter.getGameWebContents()
-    for (const [css, entries] of Array.from(state.insertedCssKeys.entries())) {
-      const remaining = entries.filter((entry) => entry.tabId !== gameTabId)
-      for (const entry of entries) {
-        if (entry.tabId !== gameTabId) continue
-        if (!wc || wc.isDestroyed()) continue
-        void wc.removeInsertedCSS(entry.key).catch(() => {})
-      }
-      if (remaining.length > 0) {
-        state.insertedCssKeys.set(css, remaining)
-      } else {
-        state.insertedCssKeys.delete(css)
-      }
-    }
   }
 
   /** Shrinks (or grows) a popup to the rendered content size, clamped to a sane range. */
@@ -1159,6 +830,26 @@ export class ExtensionHostBridge {
     )
   }
 
+  private syncHeartbeatTimer(): void {
+    if (this.server && this.wsClients.size > 0) {
+      if (!this.heartbeatTimer) {
+        this.heartbeatTimer = setInterval(() => {
+          if (this.wsClients.size === 0) {
+            this.syncHeartbeatTimer()
+            return
+          }
+          this.broadcastEvent({ type: 'ping', ts: Date.now() })
+        }, 20_000)
+        this.heartbeatTimer.unref?.()
+      }
+      return
+    }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer)
+      this.heartbeatTimer = null
+    }
+  }
+
   async start(): Promise<{ port: number; token: string }> {
     if (this.server) {
       return { port: this.port, token: this.getToken() }
@@ -1194,15 +885,15 @@ export class ExtensionHostBridge {
     })
     this.server = server
     this.port = port
-
-    this.heartbeatTimer = setInterval(() => {
-      this.broadcastEvent({ type: 'ping', ts: Date.now() })
-    }, 20_000)
+    this.syncHeartbeatTimer()
 
     return { port: this.port, token: this.getToken() }
   }
 
   async stop(): Promise<void> {
+    const srv = this.server
+    this.server = null
+    this.port = 0
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
@@ -1221,6 +912,7 @@ export class ExtensionHostBridge {
       }
     }
     this.wsClients.clear()
+    this.syncHeartbeatTimer()
     this.pendingTokenStates.clear()
     for (const state of [this.defaultState, ...this.extensions.values()]) {
       for (const waiter of state.swWaiters) {
@@ -1234,10 +926,7 @@ export class ExtensionHostBridge {
     }
     this.closeAllPopups()
 
-    if (this.server) {
-      const srv = this.server
-      this.server = null
-      this.port = 0
+    if (srv) {
       await new Promise<void>((resolve) => {
         srv.closeAllConnections?.()
         srv.close(() => resolve())
@@ -1384,17 +1073,8 @@ export class ExtensionHostBridge {
     state.menuItems.clear()
     state.badgeText = ''
     const wc = this.adapter.getGameWebContents()
-    if (!extensionId) {
-      if (wc) {
-        this.debuggerAttachedExtensions.delete(wc)
-        this.cdpNetworkEnabledWebContents.delete(wc)
-      }
-    } else if (wc) {
-      const attached = this.debuggerAttachedExtensions.get(wc)
-      if (attached && attached.delete(extensionId) && attached.size === 0) {
-        this.debuggerAttachedExtensions.delete(wc)
-        this.cdpNetworkEnabledWebContents.delete(wc)
-      }
+    if (wc) {
+      this.sharedCdp.clearTracking(wc, extensionId)
     }
     this.emitContextMenuItemsChanged(state)
     this.adapter.onBadgeChanged?.('', state.extensionId === '__default__' ? undefined : state.extensionId)
@@ -1453,9 +1133,10 @@ export class ExtensionHostBridge {
 
     const dbg = wc.debugger
     dbg.on('message', (_event, method, params) => {
-      const attached = this.debuggerAttachedExtensions.get(wc)
+      const attached = this.sharedCdp.getAttachedExtensions(wc)
       if (!attached || attached.size === 0) return
       if (method === 'Network.webSocketFrameReceived') {
+        if (this.wsClients.size === 0) return
         const gameTab = this.adapter.getGameTabInfo()
         const payload = {
           type: 'debugger.onEvent',
@@ -1463,26 +1144,24 @@ export class ExtensionHostBridge {
           method,
           params,
         }
+        const frame = encodeWsTextFrame(JSON.stringify(payload))
         for (const extId of attached) {
           if (extId === '__default__') {
-            this.broadcastEvent(payload)
+            this.broadcastEncodedFrame(frame)
             continue
           }
           const state = this.extensions.get(extId)
           if (state) {
-            this.sendToExtensionWorkerOrBroadcast(state, payload)
+            this.sendEncodedFrameToExtensionWorkerOrBroadcast(state, frame)
           }
         }
       }
     })
 
     dbg.on('detach', (_event, reason) => {
-      const attached = this.debuggerAttachedExtensions.get(wc)
-      const prevIds = attached ? Array.from(attached) : []
-      this.debuggerAttachedExtensions.delete(wc)
-      this.cdpNetworkEnabledWebContents.delete(wc)
+      const prevIds = this.sharedCdp.handleExternalDetach(wc)
       const activeWc = this.adapter.getGameWebContents()
-      if (prevIds.length === 0 || (activeWc && activeWc !== wc)) {
+      if (prevIds.length === 0 || this.wsClients.size === 0 || (activeWc && activeWc !== wc)) {
         return
       }
       const gameTab = this.adapter.getGameTabInfo()
@@ -1491,14 +1170,15 @@ export class ExtensionHostBridge {
         source: { tabId: gameTab.id },
         reason,
       }
+      const frame = encodeWsTextFrame(JSON.stringify(payload))
       for (const extId of prevIds) {
         if (extId === '__default__') {
-          this.broadcastEvent(payload)
+          this.broadcastEncodedFrame(frame)
           continue
         }
         const state = this.extensions.get(extId)
         if (state) {
-          this.sendToExtensionWorkerOrBroadcast(state, payload)
+          this.sendEncodedFrameToExtensionWorkerOrBroadcast(state, frame)
         }
       }
     })
@@ -1526,7 +1206,7 @@ export class ExtensionHostBridge {
     // Chrome revokes `activeTab` on cross-document navigation; mirror that so a grant obtained on
     // one page never silently carries over to the next document.
     wc.on('did-navigate', (_e, url) => {
-      this.revokeScriptingActiveTabGrants()
+      this.scriptingGate.revokeAllActiveTabGrants()
       this.lastMainFrameUrl.set(wc, url)
       this.emitWebNavigationEvent('webNavigation.onCommitted', url)
       emitTabUpdated(url)
@@ -1865,7 +1545,7 @@ export class ExtensionHostBridge {
     const state = this.resolveExtensionState({ extensionId })
     const targetExtId = state.extensionId === '__default__' ? undefined : state.extensionId
     if (options?.userGesture === true) {
-      this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
+      this.scriptingGate.grantActiveTabAccess(state, this.adapter.getGameTabInfo().id)
     }
     if (state.actionPopupPath) {
       if (extensionId === undefined) {
@@ -1905,7 +1585,7 @@ export class ExtensionHostBridge {
   ): { id: number; url: string } {
     const state = this.resolveExtensionState({ extensionId })
     if (options?.userGesture === true) {
-      this.grantScriptingActiveTabAccess(state, this.adapter.getGameTabInfo().id)
+      this.scriptingGate.grantActiveTabAccess(state, this.adapter.getGameTabInfo().id)
     }
     const created = this.createOrFocusPopupWindow({ url: pathAndQuery }, state)
     return { id: created.id, url: created.url }
@@ -1943,10 +1623,11 @@ export class ExtensionHostBridge {
   }
 
   private writeFrameToSockets(sockets: Set<Socket>, frame: Buffer): void {
+    let removed = false
     for (const sock of sockets) {
       if (sock.destroyed) {
         sockets.delete(sock)
-        this.wsClients.delete(sock)
+        if (this.wsClients.delete(sock)) removed = true
         this.swClients.delete(sock)
         continue
       }
@@ -1954,17 +1635,19 @@ export class ExtensionHostBridge {
         sock.write(frame)
       } catch {
         sockets.delete(sock)
-        this.wsClients.delete(sock)
+        if (this.wsClients.delete(sock)) removed = true
         this.swClients.delete(sock)
       }
     }
+    if (removed) {
+      this.syncHeartbeatTimer()
+    }
   }
 
-  private sendToExtensionWorkerOrBroadcast(
+  private sendEncodedFrameToExtensionWorkerOrBroadcast(
     state: BridgeExtensionState,
-    eventPayload: Record<string, unknown>,
+    frame: Buffer,
   ): void {
-    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
     if (this.hasActiveSwInSet(state.swClients)) {
       this.writeFrameToSockets(state.swClients, frame)
       return
@@ -1977,23 +1660,40 @@ export class ExtensionHostBridge {
     // event must never leak into another extension's worker (e.g. Tarou) when its own
     // service worker is asleep or reconnecting; dropping it is the safe outcome.
     if (state.extensionId === '__default__') {
-      this.sendToBackgroundWorkerOrBroadcast(eventPayload)
+      this.sendEncodedFrameToBackgroundWorkerOrBroadcast(frame)
     }
   }
 
-  private sendToBackgroundWorkerOrBroadcast(eventPayload: Record<string, unknown>): void {
+  private sendEncodedFrameToBackgroundWorkerOrBroadcast(frame: Buffer): void {
     if (this.hasBackgroundWorkerClient()) {
-      const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
       this.writeFrameToSockets(this.swClients, frame)
       return
     }
-    this.broadcastEvent(eventPayload)
+    this.broadcastEncodedFrame(frame)
+  }
+
+  private broadcastEncodedFrame(frame: Buffer): void {
+    if (this.wsClients.size === 0) return
+    this.writeFrameToSockets(this.wsClients, frame)
+  }
+
+  private sendToExtensionWorkerOrBroadcast(
+    state: BridgeExtensionState,
+    eventPayload: Record<string, unknown>,
+  ): void {
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+    this.sendEncodedFrameToExtensionWorkerOrBroadcast(state, frame)
+  }
+
+  private sendToBackgroundWorkerOrBroadcast(eventPayload: Record<string, unknown>): void {
+    const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
+    this.sendEncodedFrameToBackgroundWorkerOrBroadcast(frame)
   }
 
   broadcastEvent(eventPayload: Record<string, unknown>): void {
     if (this.wsClients.size === 0) return
     const frame = encodeWsTextFrame(JSON.stringify(eventPayload))
-    this.writeFrameToSockets(this.wsClients, frame)
+    this.broadcastEncodedFrame(frame)
   }
 
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -2140,6 +1840,7 @@ export class ExtensionHostBridge {
     this.socketExtensions.set(socket, extState.extensionId)
     this.wsClients.add(socket)
     extState.wsClients.add(socket)
+    this.syncHeartbeatTimer()
     if (role === 'sw') {
       this.swClients.add(socket)
       extState.swClients.add(socket)
@@ -2177,7 +1878,14 @@ export class ExtensionHostBridge {
       this.swClients.delete(socket)
       extState.wsClients.delete(socket)
       extState.swClients.delete(socket)
+      this.syncHeartbeatTimer()
     }
+    socket.on('end', () => {
+      cleanup()
+      if (!socket.destroyed) {
+        socket.destroy()
+      }
+    })
     socket.on('close', cleanup)
     socket.on('error', cleanup)
   }
@@ -2204,55 +1912,6 @@ export class ExtensionHostBridge {
     if (!state.permissions.includes('debugger')) {
       throw new Error('The "debugger" permission is required to use chrome.debugger')
     }
-  }
-
-  /**
-   * The CDP debugger is shared: GREE touch emulation (docs/p0-exceptions.md ⑤) may hold the
-   * same session. Best-effort `Network.disable` is always safe, but `detach()` is only
-   * performed while no other host consumer needs the session.
-   */
-  private canReleaseSharedDebugger(): boolean {
-    try {
-      return this.adapter.canDetachDebugger?.() !== false
-    } catch {
-      return false
-    }
-  }
-
-  private async releaseSharedCdpSession(wc: WebContents): Promise<void> {
-    if (wc.isDestroyed()) return
-    try {
-      if (wc.debugger.isAttached()) {
-        await wc.debugger.sendCommand('Network.disable')
-      }
-    } catch {
-      // Network may already be disabled or the target may be gone.
-    }
-    if (!this.canReleaseSharedDebugger()) return
-    if (wc.isDestroyed() || !wc.debugger.isAttached()) return
-    try {
-      wc.debugger.detach()
-    } catch {
-      // Ignore detach errors during teardown.
-    }
-  }
-
-  private async ensureCdpAttached(wc: WebContents): Promise<void> {
-    if (wc.isDestroyed()) throw new Error('Game webContents destroyed')
-    const dbg = wc.debugger
-    if (!dbg.isAttached()) {
-      this.cdpNetworkEnabledWebContents.delete(wc)
-      dbg.attach('1.3')
-    }
-    if (this.cdpNetworkEnabledWebContents.has(wc)) {
-      return
-    }
-    await dbg.sendCommand('Network.enable', {
-      maxTotalBufferSize: MAX_FRAME_LOG_BYTES,
-      maxResourceBufferSize: MAX_RESOURCE_BUFFER_BYTES,
-      maxPostDataSize: 65536,
-    })
-    this.cdpNetworkEnabledWebContents.add(wc)
   }
 
   private async dispatchRpc(
@@ -2486,7 +2145,7 @@ export class ExtensionHostBridge {
       case 'debugger.getTargets': {
         this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
-        const attached = wc ? this.debuggerAttachedExtensions.get(wc)?.has(extState.extensionId) : false
+        const attached = wc ? this.sharedCdp.isExtensionAttached(wc, extState.extensionId) : false
         return [
           {
             id: String(gameTab.id),
@@ -2503,13 +2162,7 @@ export class ExtensionHostBridge {
         this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
         if (wc) {
-          await this.ensureCdpAttached(wc)
-          let attached = this.debuggerAttachedExtensions.get(wc)
-          if (!attached) {
-            attached = new Set<string>()
-            this.debuggerAttachedExtensions.set(wc, attached)
-          }
-          attached.add(extState.extensionId)
+          await this.sharedCdp.attachExtension(wc, extState.extensionId)
         }
         return undefined
       }
@@ -2518,15 +2171,7 @@ export class ExtensionHostBridge {
         this.assertDebuggerPermission(extState)
         const wc = this.adapter.getGameWebContents()
         if (wc) {
-          const attached = this.debuggerAttachedExtensions.get(wc)
-          if (attached) {
-            attached.delete(extState.extensionId)
-            if (attached.size === 0) {
-              this.debuggerAttachedExtensions.delete(wc)
-              this.cdpNetworkEnabledWebContents.delete(wc)
-              await this.releaseSharedCdpSession(wc)
-            }
-          }
+          await this.sharedCdp.detachExtension(wc, extState.extensionId)
         }
         return undefined
       }
@@ -2538,19 +2183,12 @@ export class ExtensionHostBridge {
         const wc = this.adapter.getGameWebContents()
         if (!wc || wc.isDestroyed()) return {}
         if (cmdMethod === 'Network.enable') {
-          await this.ensureCdpAttached(wc)
-          let attached = this.debuggerAttachedExtensions.get(wc)
-          if (!attached) {
-            attached = new Set<string>()
-            this.debuggerAttachedExtensions.set(wc, attached)
-          }
-          attached.add(extState.extensionId)
+          await this.sharedCdp.attachExtension(wc, extState.extensionId)
           return {}
         }
         if (cmdMethod === 'Network.getResponseBody') {
           // Response bodies are only readable by extensions that actually attached CDP themselves.
-          const attached = this.debuggerAttachedExtensions.get(wc)
-          if (!attached || !attached.has(extState.extensionId) || !wc.debugger.isAttached()) {
+          if (!this.sharedCdp.isExtensionAttached(wc, extState.extensionId) || !wc.debugger.isAttached()) {
             return {}
           }
           return await wc.debugger.sendCommand(cmdMethod, cmdParams)
@@ -3029,7 +2667,7 @@ export class ExtensionHostBridge {
         )
         if (handled) return []
         if (extState.compatProfile.allowGenericScriptingApi !== true) return []
-        return this.executeScriptingInjection(extState, injection)
+        return this.scriptingGate.executeScript(extState, injection)
       }
 
       case 'offscreen.createDocument': {
@@ -3090,7 +2728,9 @@ export class ExtensionHostBridge {
         const matches = Array.isArray(payload.matches)
           ? payload.matches.filter((m): m is string => typeof m === 'string' && m.length > 0)
           : []
-        const denied = matches.find((pattern) => !this.isMatchPatternDeclared(extState, pattern))
+        const denied = matches.find(
+          (pattern) => !this.scriptingGate.isMatchPatternDeclared(extState, pattern),
+        )
         if (denied) {
           throw new Error(
             `Cannot register content script for ${denied}: the extension manifest must request access to this host`,
@@ -3104,7 +2744,7 @@ export class ExtensionHostBridge {
           tabId?: number
           frameId?: number
         }
-        const { wc } = this.resolveExtensionTab(extState, details.tabId)
+        const { wc } = this.scriptingGate.resolveExtensionTab(extState, details.tabId)
         // Only the top frame is tracked. Reporting the main frame for an arbitrary frameId would
         // hand the extension wrong data; Chrome answers null for frames that do not exist.
         if (typeof details.frameId === 'number' && details.frameId !== 0) return null
@@ -3113,7 +2753,7 @@ export class ExtensionHostBridge {
 
       case 'webNavigation.getAllFrames': {
         const details = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as { tabId?: number }
-        const { wc } = this.resolveExtensionTab(extState, details.tabId)
+        const { wc } = this.scriptingGate.resolveExtensionTab(extState, details.tabId)
         // Sub-frames are not tracked: the shell renders a single game document per tab.
         return [buildFrameDetails(wc.getURL())]
       }
@@ -3121,14 +2761,14 @@ export class ExtensionHostBridge {
       case 'scripting.insertCSS': {
         if (extState.compatProfile.allowGenericScriptingApi !== true) return undefined
         const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as ScriptingCssPayload
-        await this.executeScriptingInsertCss(extState, payload)
+        await this.scriptingGate.insertCss(extState, payload)
         return undefined
       }
 
       case 'scripting.removeCSS': {
         if (extState.compatProfile.allowGenericScriptingApi !== true) return undefined
         const payload = (args[0] && typeof args[0] === 'object' ? args[0] : {}) as ScriptingCssPayload
-        await this.executeScriptingRemoveCss(extState, payload)
+        await this.scriptingGate.removeCss(extState, payload)
         return undefined
       }
 
