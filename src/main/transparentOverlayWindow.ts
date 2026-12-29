@@ -403,17 +403,20 @@ export class TransparentOverlayWindow {
       if (this.overlayWindow !== overlay || this.disposed) return
       this.ready = false
       this.rendererGone = true
+      const payload = {
+        category: 'error' as const,
+        event: 'overlay-render-process-gone',
+        data: {
+          overlay: this.diagnosticsLabel,
+          reason: details.reason,
+          exitCode: details.exitCode,
+          recreateCount: this.recreateCount,
+        },
+      }
       if (this.diagnosticsSink?.isEnabled()) {
-        this.diagnosticsSink({
-          category: 'error',
-          event: 'overlay-render-process-gone',
-          data: {
-            overlay: this.diagnosticsLabel,
-            reason: details.reason,
-            exitCode: details.exitCode,
-            recreateCount: this.recreateCount,
-          },
-        })
+        this.diagnosticsSink(payload)
+      } else {
+        this.diagnosticsSink?.recordPassiveCrash?.(payload)
       }
       this.tryRecreateOverlay()
     })

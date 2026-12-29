@@ -31,6 +31,7 @@ import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
 
 const MAX_ENTRIES = 2000
 const MAX_FREEZE_EVENTS = 50
+const MAX_PASSIVE_CRASH_EVENTS = 25
 const MAX_DIAGNOSTICS_STRING = 4000
 const MAX_DIAGNOSTICS_DEPTH = 4
 const DEFAULT_EVENT_LOOP_MONITOR_INTERVAL_MS = 250
@@ -62,6 +63,25 @@ export const CRITICAL_FREEZE_EVENTS: ReadonlySet<string> = new Set([
   'shell-unresponsive',
   'shell-responsive',
   'gpu-info-update',
+])
+
+/**
+ * Narrow set of rare catastrophic crash / unresponsiveness / engine-loss events captured into
+ * a zero-timer, zero-polling passive ring buffer even while debug mode is off.
+ */
+export const PASSIVE_CRASH_EVENTS: ReadonlySet<string> = new Set([
+  'child-process-gone',
+  'render-process-gone',
+  'shell-render-process-gone',
+  'overlay-render-process-gone',
+  'tool-panel-renderer-gone',
+  'webcontents-unresponsive',
+  'engine-bootstrap-failed',
+  'engine-crashed',
+  'engine-spawn-error',
+  'engine-recovery-failed',
+  'main-uncaught-exception',
+  'main-unhandled-rejection',
 ])
 
 const FREEZE_SNAPSHOT_TRIGGER_EVENTS: ReadonlySet<string> = new Set([
@@ -114,6 +134,12 @@ function sanitizeDiagnosticsData(
 export interface DiagnosticsSink {
   (input: DiagnosticsEntryInput): void
   isEnabled(): boolean
+  /**
+   * Optional event-driven crash channel for rare catastrophic events (e.g. `render-process-gone`)
+   * when full debug diagnostics is disabled, preserving zero-work `isEnabled()` semantics on
+   * normal listeners and mock sinks.
+   */
+  recordPassiveCrash?: (input: DiagnosticsEntryInput) => void
 }
 
 export interface DiagnosticsControllerOptions {
@@ -270,6 +296,7 @@ export class DiagnosticsController {
   private readonly startedAt = new Date().toISOString()
   private entries: DiagnosticsEntry[] = []
   private freezeEvents: DiagnosticsEntry[] = []
+  private passiveCrashEvents: DiagnosticsEntry[] = []
   private pendingWindowEntries: DiagnosticsEntry[] = []
   private flushWindowTimer: ReturnType<typeof setTimeout> | null = null
   private eventLoopTimer: ReturnType<typeof setInterval> | null = null
@@ -377,6 +404,7 @@ export class DiagnosticsController {
   getSink(): DiagnosticsSink {
     const sink = ((input: DiagnosticsEntryInput) => this.record(input)) as DiagnosticsSink
     sink.isEnabled = () => this.isEnabled()
+    sink.recordPassiveCrash = (input: DiagnosticsEntryInput) => this.recordPassiveCrash(input)
     return sink
   }
 
@@ -423,8 +451,38 @@ export class DiagnosticsController {
     return collectProcessMetrics(roleMap)
   }
 
+  private appendPassiveCrashEntry(entry: DiagnosticsEntry): void {
+    this.passiveCrashEvents.push(entry)
+    if (this.passiveCrashEvents.length > MAX_PASSIVE_CRASH_EVENTS) {
+      this.passiveCrashEvents = this.passiveCrashEvents.slice(-MAX_PASSIVE_CRASH_EVENTS)
+    }
+  }
+
+  recordPassiveCrash(input: DiagnosticsEntryInput): void {
+    if (this.disposed || !PASSIVE_CRASH_EVENTS.has(input.event)) return
+    if (this.enabled) {
+      this.record(input)
+      return
+    }
+    this.seq += 1
+    const passiveEntry: DiagnosticsEntry = {
+      seq: this.seq,
+      t: new Date().toISOString(),
+      uptimeMs: Math.round(process.uptime() * 1000),
+      category: input.category,
+      event: input.event,
+      ...(input.message ? { message: sanitizeDiagnosticsString(input.message) } : {}),
+      ...(input.data ? { data: sanitizeDiagnosticsData(input.data) as Record<string, unknown> } : {}),
+    }
+    this.appendPassiveCrashEntry(passiveEntry)
+  }
+
   record(input: DiagnosticsEntryInput): void {
-    if (!this.enabled || this.disposed) return
+    if (this.disposed) return
+    if (!this.enabled) {
+      this.recordPassiveCrash(input)
+      return
+    }
     let rawData = input.data
     if (shouldTriggerFreezeProcessSnapshot(input.event, rawData)) {
       const currentNow = this.now()
@@ -460,6 +518,9 @@ export class DiagnosticsController {
         this.freezeEvents = this.freezeEvents.slice(-MAX_FREEZE_EVENTS)
       }
     }
+    if (PASSIVE_CRASH_EVENTS.has(entry.event)) {
+      this.appendPassiveCrashEntry(entry)
+    }
     this.queueEntryForWindow(entry)
   }
 
@@ -470,6 +531,7 @@ export class DiagnosticsController {
       uptimeMs: Math.round(process.uptime() * 1000),
       entries: [...this.entries],
       freezeEvents: [...this.freezeEvents],
+      recentCrashEvents: [...this.passiveCrashEvents],
       environment: this.safeEnvironment(),
       processMetrics: this.collectRoleAnnotatedMetrics(),
     }
@@ -537,6 +599,7 @@ export class DiagnosticsController {
     this.ready = false
     this.entries = []
     this.freezeEvents = []
+    this.passiveCrashEvents = []
     this.lastFreezeSnapshotAt = -Infinity
     if (wasEnabled) {
       this.notifyEnabledChanged(false)

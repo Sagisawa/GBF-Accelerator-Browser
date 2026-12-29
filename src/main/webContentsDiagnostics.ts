@@ -147,16 +147,20 @@ export function attachGameWebContentsDiagnostics(
 
   wc.on('render-process-gone', (_event, details) => {
     unresponsiveSince = null
-    if (!sink.isEnabled()) return
-    sink({
-      category: 'error',
+    const payload = {
+      category: 'error' as const,
       event: 'render-process-gone',
       data: {
         ...sourceField,
         reason: details.reason,
         exitCode: details.exitCode,
       },
-    })
+    }
+    if (sink.isEnabled()) {
+      sink(payload)
+    } else {
+      sink.recordPassiveCrash?.(payload)
+    }
   })
 
   wc.on('preload-error', (_event, preloadPath, error) => {
@@ -173,7 +177,14 @@ export function attachGameWebContentsDiagnostics(
   })
 
   wc.on('unresponsive', () => {
-    if (!sink.isEnabled()) return
+    if (!sink.isEnabled()) {
+      sink.recordPassiveCrash?.({
+        category: 'error',
+        event: 'webcontents-unresponsive',
+        ...(sourceField.source ? { data: { ...sourceField } } : {}),
+      })
+      return
+    }
     if (unresponsiveSince === null) {
       unresponsiveSince = now()
     }

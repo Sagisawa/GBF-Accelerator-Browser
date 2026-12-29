@@ -121,6 +121,11 @@ export interface DiagnosticsSnapshot {
   entries: DiagnosticsEntry[]
   /** Dedicated ring buffer of recent freeze/crash/GPU events preserved against normal log eviction. */
   freezeEvents?: DiagnosticsEntry[]
+  /**
+   * Event-driven, zero-timer passive ring buffer capturing rare catastrophic crash/disconnect
+   * events even while debug mode was off, so post-mortem exports still preserve root-cause context.
+   */
+  recentCrashEvents?: DiagnosticsEntry[]
   environment: DiagnosticsEnvironment
   /** Per-process resource usage sampled at snapshot time; empty when unavailable. */
   processMetrics: DiagnosticsProcessMetric[]
