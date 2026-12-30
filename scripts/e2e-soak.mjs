@@ -3,10 +3,15 @@
  * On-demand headless Electron soak harness (Tier L2, offline loopback only).
  *
  * Simulates high-frequency Guild War reload bursts with real PNG decoding,
- * 2D canvas redraws, secondary WebContentsView mount/unmount churn, shared
+ * 2D canvas redraws, auxiliary WebContentsView mount/unmount churn (full
+ * `CompanionWindowManager` lifecycle is covered by `bench:runtime`), shared
  * game-surface overlay frame updates, and ExtensionHostBridge WS fan-out to
  * surface slow memory leaks (via second-half linear slope), main-process event
  * loop delay spikes, wake-up drift, or resize invariant regressions.
+ *
+ * Strictly enforces `resizeCount === 0` and WS frame completeness; memory slope,
+ * wake-up, and event-loop metrics are emitted as informational `REPORT` output
+ * pending machine-specific thresholds.
  *
  * Usage:
  *   pnpm build && pnpm test:soak
@@ -572,8 +577,10 @@ app.whenReady().then(async () => {
     const eventLoopDelayMaxMs = round1(elDelay.max / 1e6)
 
     const summary = {
+      invariantsPassed: true,
+      perfThresholdsEnforced: false,
       rounds,
-      companionCycles,
+      auxiliaryViewCycles: companionCycles,
       clipToggles,
       overlayFramesSent,
       wsFramesReceived,
@@ -594,7 +601,7 @@ app.whenReady().then(async () => {
       eventLoopDelayMaxMs,
       sampleCount: series.length,
     }
-    console.log(`[e2e:soak] PASS ${JSON.stringify(summary)}`)
+    console.log(`[e2e:soak] REPORT ${JSON.stringify(summary)}`)
 
     const shutdownGuard = setTimeout(() => app.exit(0), 2000)
     shutdownGuard.unref?.()

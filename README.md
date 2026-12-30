@@ -318,7 +318,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 | 渲染层组件与 Store (`tests/unit/renderer/`) | 覆盖 `TopToolbar`、`TopAddressBar`、`TopBookmarkBar`、`CompanionTitlebarApp`、`ToolPanelWorkspace`、`AppInlinePanel`、`BookmarksTab`、`AccountsTab`、`AcceleratorTab`、`ProxyStrategyCard`、`EngineLogsCard`、`UserscriptsCard`、`CustomExtensionsCard`、`ExtensionNotificationsCard`、`UpdateCard`、`WindowBehaviorCard`、`SettingsCenterTab`、`OnboardingOverlay`、`TarouHostPanel`、`shellStore`、`engineActions` 等 | **PASS** |
 | Sandboxed Preload 单文件与产物预算 (`pnpm bundle:budget:check`) | `electron.vite.config.mts` 与 `scripts/perf-baseline.mjs` 强校验 `out/preload/` 全部 **11 个** 入口零共享 `chunks/` 及静态包体积预算 | **PASS** |
 | 无头 Electron E2E 烟雾 (`pnpm test:e2e`) | 真实 Chromium 视口裁切与 `resizeCount === 0`、窄工具栏不重叠、共享浮层探针、自定义扩展 fail-closed、以及原生 `.node` 插件 ABI 冒烟 | **PASS** |
-| 本地运行期基准与长时压测 (`pnpm bench:runtime` / `pnpm test:soak`) | 离线回环冷启动分段、120ms 模拟 RTT + 真实 Go 侧车缓存加速（Miss / Disk / RAM / 壳开销）、多窗/副号休眠内存阶梯与高频重载稳态斜率（发版前按需运行，基线见 [benchmarks/README.md](benchmarks/README.md)） | **On-Demand** |
+| 本地运行期基准与长时压测 (`pnpm bench:runtime` / `pnpm test:soak`) | 离线回环冷启动分段、120ms 模拟 RTT + 真实 Go 侧车缓存加速（Miss / Disk / RAM / 壳开销，含缓存命中有效性断言）、多窗/副号休眠内存阶梯，以及高频重载（含辅助 `WebContentsView` 启停）稳态斜率 `REPORT`（发版前按需运行，基线见 [benchmarks/README.md](benchmarks/README.md)） | **On-Demand** |
 
 ### 验证边界 (Verification Boundaries)
 

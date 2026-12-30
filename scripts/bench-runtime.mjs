@@ -884,6 +884,11 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
         directStaticSamples.push(res.staticAssetsMs)
       }
       const directUpstream = mockUpstream.getStats()
+      assert.equal(
+        directUpstream.staticRequests,
+        workload.staticAssetCount,
+        `Direct mock must fetch all ${workload.staticAssetCount} static assets from upstream, got ${directUpstream.staticRequests}`,
+      )
       win.contentView.removeChildView(directView)
       directView.webContents.close()
 
@@ -1006,6 +1011,8 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
       bareView.setBounds({ x: 0, y: 0, width: 960, height: 700 })
 
       const bareRamSamples = []
+      const beforeBare = await readGoCounters()
+      mockUpstream.resetStats()
       for (let i = 0; i < accelRuns; i += 1) {
         const res = await runSinglePageLoad(
           bareView,
@@ -1015,8 +1022,88 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
         )
         bareRamSamples.push(res.wallMs)
       }
+      const afterBare = await readGoCounters()
+      const bareUpstream = mockUpstream.getStats()
       win.contentView.removeChildView(bareView)
       bareView.webContents.close()
+
+      // Enforce cache-hit validity so a broken proxy or cache miss cannot masquerade as a speedup.
+      const coldMissDelta = afterCold.cacheMisses - beforeCold.cacheMisses
+      const diskHitDelta = afterDisk.diskHits - beforeDisk.diskHits
+      const diskRamHitDelta = afterDisk.ramHits - beforeDisk.ramHits
+      const diskMissDelta = afterDisk.cacheMisses - beforeDisk.cacheMisses
+      const ramHitDelta = afterRam.ramHits - beforeRam.ramHits
+      const ramDiskHitDelta = afterRam.diskHits - beforeRam.diskHits
+      const ramMissDelta = afterRam.cacheMisses - beforeRam.cacheMisses
+      const bareRamHitDelta = afterBare.ramHits - beforeBare.ramHits
+      const bareMissDelta = afterBare.cacheMisses - beforeBare.cacheMisses
+      const expectedRamHits = workload.staticAssetCount * accelRuns
+
+      assert.equal(
+        coldUpstream.staticRequests,
+        workload.staticAssetCount,
+        `Cold miss must fetch all ${workload.staticAssetCount} static assets from upstream, got ${coldUpstream.staticRequests}`,
+      )
+      assert.equal(
+        coldMissDelta,
+        workload.staticAssetCount,
+        `Cold miss must record ${workload.staticAssetCount} Go cache misses, got ${coldMissDelta}`,
+      )
+      assert.equal(
+        diskUpstream.staticRequests,
+        0,
+        `Disk hit must send 0 static requests to upstream, got ${diskUpstream.staticRequests}`,
+      )
+      assert.equal(
+        diskMissDelta,
+        0,
+        `Disk hit must record 0 Go cache misses, got ${diskMissDelta}`,
+      )
+      assert.equal(
+        diskRamHitDelta,
+        0,
+        `Disk hit (after RAM clear) must record 0 Go RAM hits, got ${diskRamHitDelta}`,
+      )
+      assert.equal(
+        diskHitDelta,
+        workload.staticAssetCount,
+        `Disk hit must record ${workload.staticAssetCount} Go disk hits, got ${diskHitDelta}`,
+      )
+      assert.equal(
+        ramUpstream.staticRequests,
+        0,
+        `RAM hit must send 0 static requests to upstream, got ${ramUpstream.staticRequests}`,
+      )
+      assert.equal(
+        ramMissDelta,
+        0,
+        `RAM hit must record 0 Go cache misses, got ${ramMissDelta}`,
+      )
+      assert.equal(
+        ramDiskHitDelta,
+        0,
+        `RAM hit must record 0 Go disk hits, got ${ramDiskHitDelta}`,
+      )
+      assert.equal(
+        ramHitDelta,
+        expectedRamHits,
+        `RAM hit must record ${expectedRamHits} Go RAM hits across ${accelRuns} runs, got ${ramHitDelta}`,
+      )
+      assert.equal(
+        bareUpstream.staticRequests,
+        0,
+        `Bare RAM hit control must send 0 static requests to upstream, got ${bareUpstream.staticRequests}`,
+      )
+      assert.equal(
+        bareMissDelta,
+        0,
+        `Bare RAM hit control must record 0 Go cache misses, got ${bareMissDelta}`,
+      )
+      assert.equal(
+        bareRamHitDelta,
+        expectedRamHits,
+        `Bare RAM hit control must record ${expectedRamHits} Go RAM hits across ${accelRuns} runs, got ${bareRamHitDelta}`,
+      )
 
       const directSummary = summarizeSamples(directSamples)
       const directStaticSummary = summarizeSamples(directStaticSamples)
@@ -1058,16 +1145,16 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
         proxyColdMiss: {
           wallMs: coldRes.wallMs,
           staticAssetsMs: coldRes.staticAssetsMs,
-          goCacheMissDelta: afterCold.cacheMisses - beforeCold.cacheMisses,
+          goCacheMissDelta: coldMissDelta,
           upstreamStaticHits: coldUpstream.staticRequests,
           upstreamDynamicHits: coldUpstream.dynamicRequests,
         },
         proxyDiskHit: {
           wallMs: diskRes.wallMs,
           staticAssetsMs: diskRes.staticAssetsMs,
-          goDiskHitDelta: afterDisk.diskHits - beforeDisk.diskHits,
-          goRamHitDelta: afterDisk.ramHits - beforeDisk.ramHits,
-          goCacheMissDelta: afterDisk.cacheMisses - beforeDisk.cacheMisses,
+          goDiskHitDelta: diskHitDelta,
+          goRamHitDelta: diskRamHitDelta,
+          goCacheMissDelta: diskMissDelta,
           upstreamStaticHits: diskUpstream.staticRequests,
           upstreamDynamicHits: diskUpstream.dynamicRequests,
           speedupVsDirect: diskSpeedupRatio,
@@ -1076,9 +1163,9 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
           ...ramSummary,
           staticAssetsP50Ms: ramStaticSummary.p50,
           samplesMs: ramSamples,
-          goRamHitDelta: afterRam.ramHits - beforeRam.ramHits,
-          goDiskHitDelta: afterRam.diskHits - beforeRam.diskHits,
-          goCacheMissDelta: afterRam.cacheMisses - beforeRam.cacheMisses,
+          goRamHitDelta: ramHitDelta,
+          goDiskHitDelta: ramDiskHitDelta,
+          goCacheMissDelta: ramMissDelta,
           upstreamStaticHits: ramUpstream.staticRequests,
           upstreamDynamicHits: ramUpstream.dynamicRequests,
           speedupVsDirect: ramSpeedupRatio,
@@ -1088,6 +1175,8 @@ if (process.versions.electron && process.env.GBF_BENCH_WORKER === 'accel') {
           bareP50Ms: bareSummary.p50,
           overheadMs: shellOverheadMs,
           bareSamplesMs: bareRamSamples,
+          bareGoRamHitDelta: bareRamHitDelta,
+          bareUpstreamStaticHits: bareUpstream.staticRequests,
         },
         blockedExternalConnects: mockUpstream.getStats().blockedConnects,
       }

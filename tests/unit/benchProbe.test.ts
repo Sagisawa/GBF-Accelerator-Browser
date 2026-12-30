@@ -52,18 +52,42 @@ describe('benchProbe security & isolation guards', () => {
     expect(createBenchProbeSession({ isPackaged: true, env })).toBeNull()
   })
 
-  it('returns null in unpackaged builds when GBF_BENCH_REPORT_PATH is absent', () => {
-    expect(
-      resolveBenchUserDataDir(false, { GBF_BENCH_USER_DATA_DIR: '/tmp/userdata' }),
-    ).toBeNull()
-    expect(createBenchProbeSession({ isPackaged: false, env: {} })).toBeNull()
+  it('fails closed when report path, isolated userData dir, or valid loopback start URL is missing', () => {
+    const tmp = makeTempDir()
+    const reportPath = path.join(tmp, 'report.json')
+    const userDataDir = path.join(tmp, 'userdata')
+    const startUrl = 'http://127.0.0.1:45678/#mypage'
+
+    const incompleteEnvs: Array<Record<string, string | undefined>> = [
+      {},
+      { GBF_BENCH_REPORT_PATH: reportPath },
+      { GBF_BENCH_REPORT_PATH: reportPath, GBF_BENCH_START_URL: startUrl },
+      { GBF_BENCH_REPORT_PATH: reportPath, GBF_BENCH_USER_DATA_DIR: userDataDir },
+      { GBF_BENCH_USER_DATA_DIR: userDataDir, GBF_BENCH_START_URL: startUrl },
+      {
+        GBF_BENCH_REPORT_PATH: reportPath,
+        GBF_BENCH_USER_DATA_DIR: userDataDir,
+        GBF_BENCH_START_URL: 'https://game.granbluefantasy.jp/#mypage',
+      },
+      {
+        GBF_BENCH_REPORT_PATH: reportPath,
+        GBF_BENCH_USER_DATA_DIR: userDataDir,
+        GBF_BENCH_START_URL: 'not-a-url',
+      },
+    ]
+
+    for (const env of incompleteEnvs) {
+      expect(resolveBenchUserDataDir(false, env)).toBeNull()
+      expect(createBenchProbeSession({ isPackaged: false, env })).toBeNull()
+    }
   })
 
-  it('resolves isolated userData path when unpackaged and report path is set', () => {
+  it('resolves isolated userData path only when all three bench isolation vars are valid', () => {
     const tmp = makeTempDir()
     const resolved = resolveBenchUserDataDir(false, {
       GBF_BENCH_REPORT_PATH: path.join(tmp, 'report.json'),
       GBF_BENCH_USER_DATA_DIR: path.join(tmp, 'userdata'),
+      GBF_BENCH_START_URL: 'http://127.0.0.1:45678/#mypage',
     })
     expect(resolved).toBe(path.resolve(tmp, 'userdata'))
   })
@@ -105,6 +129,7 @@ describe('createBenchProbeSession scenarios', () => {
       isPackaged: false,
       env: {
         GBF_BENCH_REPORT_PATH: reportPath,
+        GBF_BENCH_USER_DATA_DIR: path.join(tmp, 'userdata'),
         GBF_BENCH_SCENARIO: 'startup',
         GBF_BENCH_START_URL: 'http://127.0.0.1:45678/#mypage',
         GBF_BENCH_DISABLE_ATTACH: '1',
@@ -175,6 +200,7 @@ describe('createBenchProbeSession scenarios', () => {
       isPackaged: false,
       env: {
         GBF_BENCH_REPORT_PATH: reportPath,
+        GBF_BENCH_USER_DATA_DIR: path.join(tmp, 'userdata'),
         GBF_BENCH_SCENARIO: 'multiwindow',
         GBF_BENCH_START_URL: 'http://127.0.0.1:45678/#mypage',
         GBF_BENCH_SETTLE_MS: '200',

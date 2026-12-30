@@ -96,6 +96,34 @@ export function sanitizeBenchStartUrl(raw: string | undefined): string | null {
   }
 }
 
+interface BenchActivationConfig {
+  reportPath: string
+  userDataDir: string
+  startUrl: string
+}
+
+/**
+ * Shared fail-closed activation contract for both userData redirection and the
+ * main-process probe session. Packaged builds ignore benchmark env vars, and
+ * unpackaged runs must provide all three required values (including a strictly
+ * loopback HTTP(S) start URL) or neither override activates.
+ */
+function resolveBenchActivationConfig(
+  isPackaged: boolean,
+  env: Record<string, string | undefined> = process.env,
+): BenchActivationConfig | null {
+  if (isPackaged) return null
+  const rawReportPath = env.GBF_BENCH_REPORT_PATH?.trim()
+  const rawUserDataDir = env.GBF_BENCH_USER_DATA_DIR?.trim()
+  const startUrl = sanitizeBenchStartUrl(env.GBF_BENCH_START_URL)
+  if (!rawReportPath || !rawUserDataDir || !startUrl) return null
+  return {
+    reportPath: path.resolve(rawReportPath),
+    userDataDir: path.resolve(rawUserDataDir),
+    startUrl,
+  }
+}
+
 /**
  * Resolves an isolated temporary userData path for unpackaged benchmark runs.
  * Packaged builds always ignore benchmark environment variables.
@@ -104,11 +132,7 @@ export function resolveBenchUserDataDir(
   isPackaged: boolean,
   env: Record<string, string | undefined> = process.env,
 ): string | null {
-  if (isPackaged) return null
-  const reportPath = env.GBF_BENCH_REPORT_PATH?.trim()
-  const rawDir = env.GBF_BENCH_USER_DATA_DIR?.trim()
-  if (!reportPath || !rawDir) return null
-  return path.resolve(rawDir)
+  return resolveBenchActivationConfig(isPackaged, env)?.userDataDir ?? null
 }
 
 export function summarizeBenchProcessMetrics(
@@ -174,7 +198,7 @@ export interface BenchRuntimeAdapter {
 export interface BenchProbeSession {
   readonly scenario: BenchScenario
   readonly reportPath: string
-  readonly startUrl: string | null
+  readonly startUrl: string
   readonly disableAttach: boolean
   readonly settleMs: number
   mark(phase: 'appReady' | 'bootstrapStart' | 'sessionReady' | 'bootstrapDone'): void
@@ -196,23 +220,22 @@ function delay(ms: number): Promise<void> {
 
 /**
  * Creates an opt-in main-process benchmark probe when running unpackaged with
- * `GBF_BENCH_REPORT_PATH` explicitly set. Returns `null` in packaged builds and
- * all normal development runs, keeping production startup paths untouched.
+ * `GBF_BENCH_REPORT_PATH`, `GBF_BENCH_USER_DATA_DIR`, and a loopback
+ * `GBF_BENCH_START_URL` all set. Returns `null` (fail closed) in packaged
+ * builds, normal development runs, or incomplete/invalid benchmark configs.
  */
 export function createBenchProbeSession(options: {
   isPackaged: boolean
   env?: Record<string, string | undefined>
   nowMs?: () => number
 }): BenchProbeSession | null {
-  if (options.isPackaged) return null
   const env = options.env ?? process.env
-  const rawReportPath = env.GBF_BENCH_REPORT_PATH?.trim()
-  if (!rawReportPath) return null
+  const activation = resolveBenchActivationConfig(options.isPackaged, env)
+  if (!activation) return null
 
-  const reportPath = path.resolve(rawReportPath)
+  const { reportPath, startUrl } = activation
   const rawScenario = (env.GBF_BENCH_SCENARIO ?? 'startup').trim().toLowerCase()
   const scenario: BenchScenario = rawScenario === 'multiwindow' ? 'multiwindow' : 'startup'
-  const startUrl = sanitizeBenchStartUrl(env.GBF_BENCH_START_URL)
   const disableAttach = env.GBF_BENCH_DISABLE_ATTACH === '1'
   const settleMs = parseSettleMs(env.GBF_BENCH_SETTLE_MS)
   const nowMs = options.nowMs ?? (() => Math.round(process.uptime() * 1000))
@@ -294,8 +317,7 @@ export function createBenchProbeSession(options: {
         }
         stepToolPanel = await sampleStep('withDetachedToolPanel')
 
-        const companionUrl = startUrl ?? 'about:blank'
-        primary.companionWindows.open({ url: companionUrl })
+        primary.companionWindows.open({ url: startUrl })
         stepCompanion = await sampleStep('withCompanionWindow')
       }
 
