@@ -459,7 +459,9 @@ function formatWarning(code: CustomExtensionWarningCode): string {
           :model-value="store.appSettings.customExtensionsToolbarButtonEnabled"
           :disabled="controlsDisabled"
           :aria-label="t('settings.customExtensions.toolbarButton')"
-          @update:model-value="store.setCustomExtensionsToolbarButtonEnabled($event)"
+          @update:model-value="
+            store.patchTopBarSettings({ customExtensionsToolbarButtonEnabled: $event })
+          "
         />
       </div>
     </div>

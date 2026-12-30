@@ -1,13 +1,19 @@
 import fs from 'node:fs'
 import { app, dialog, shell } from 'electron'
 import { isExternalBrowsingUrl, resolveQuickSiteFaviconKey } from '@shared/addressBar'
+import {
+  isAppSettingsGroupName,
+  pickAppSettingsGroupPatch,
+  sanitizeBossKeyPatch,
+  type AppSettingsGroupPatchMap,
+  type AppSettingsGroupPatchPayload,
+} from '@shared/appSettingsSchema'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
   APP_FULL_NAME,
   APP_REPO_SLUG,
   APP_REPO_URL,
   APP_SHORT_NAME,
-  sanitizeTopChromeOrder,
   type AppMeta,
   type GpuStatusQueryOptions,
   type GpuStatusSnapshot,
@@ -19,6 +25,104 @@ import { isSystemSwipeBetweenPagesEnabled } from '../macTrackpadSwipeBack'
 import { applyUserWindowOpacityChange } from '../windowOpacityController'
 
 const unauthorizedAction = () => ({ ok: false, error: 'Unauthorized IPC sender' })
+
+function handleGeneralSettingsPatch(
+  ctx: IpcContext,
+  patch: AppSettingsGroupPatchMap['general'],
+) {
+  const next = ctx.appSettingsManager.patchSettingsGroup('general', patch)
+  if (patch.theme !== undefined || patch.language !== undefined) {
+    for (const runtime of ctx.coordinator.listRuntimes()) {
+      runtime.floatingBallManager.syncOverlay()
+    }
+  }
+  return next
+}
+
+function handleWindowSettingsPatch(
+  ctx: IpcContext,
+  sender: Electron.WebContents,
+  patch: AppSettingsGroupPatchMap['window'],
+) {
+  if (
+    patch.windowOpacity !== undefined ||
+    patch.windowOpacityOnlyWhenUnfocused !== undefined
+  ) {
+    return (
+      applyUserWindowOpacityChange({
+        t: ctx.t,
+        runtime: ctx.resolveShellRuntime(sender),
+        getSettings: () =>
+          typeof ctx.appSettingsManager.getSetting === 'function'
+            ? {
+                windowOpacity: ctx.appSettingsManager.getSetting('windowOpacity'),
+                windowOpacityOnlyWhenUnfocused: ctx.appSettingsManager.getSetting(
+                  'windowOpacityOnlyWhenUnfocused',
+                ),
+              }
+            : ctx.appSettingsManager.getSettings(),
+        mutate: () => ctx.appSettingsManager.patchSettingsGroup('window', patch),
+      }) ?? ctx.appSettingsManager.getSettings()
+    )
+  }
+  return ctx.appSettingsManager.patchSettingsGroup('window', patch)
+}
+
+function handleTopBarSettingsPatch(
+  ctx: IpcContext,
+  sender: Electron.WebContents,
+  patch: AppSettingsGroupPatchMap['topBar'],
+) {
+  const prevTier =
+    patch.topChromeTier !== undefined
+      ? (ctx.appSettingsManager.getSetting?.('topChromeTier') ??
+        ctx.appSettingsManager.getSettings?.()?.topChromeTier)
+      : undefined
+  const next = ctx.appSettingsManager.patchSettingsGroup('topBar', patch)
+  if (
+    patch.topChromeTier !== undefined &&
+    prevTier !== undefined &&
+    next.topChromeTier === prevTier
+  ) {
+    ctx.resolveShellRuntime?.(sender)?.windowManager?.setTopChromeTier?.(next.topChromeTier, {
+      animate: true,
+    })
+  }
+  return next
+}
+
+function handleAppSettingsGroupPatch(
+  ctx: IpcContext,
+  sender: Electron.WebContents,
+  payload: AppSettingsGroupPatchPayload | undefined,
+) {
+  if (!payload || typeof payload !== 'object' || !isAppSettingsGroupName(payload.group)) {
+    return ctx.appSettingsManager.getSettings()
+  }
+  const { group, patch } = payload
+  const safePatch = pickAppSettingsGroupPatch(group, patch)
+  if (Object.keys(safePatch).length === 0) {
+    return ctx.appSettingsManager.getSettings()
+  }
+  switch (group) {
+    case 'general':
+      return handleGeneralSettingsPatch(ctx, safePatch as AppSettingsGroupPatchMap['general'])
+    case 'window':
+      return handleWindowSettingsPatch(
+        ctx,
+        sender,
+        safePatch as AppSettingsGroupPatchMap['window'],
+      )
+    case 'topBar':
+      return handleTopBarSettingsPatch(
+        ctx,
+        sender,
+        safePatch as AppSettingsGroupPatchMap['topBar'],
+      )
+    default:
+      return ctx.appSettingsManager.patchSettingsGroup(group, safePatch as never)
+  }
+}
 
 export function registerSystemIpc(ctx: IpcContext): void {
   handleTypedIpc(
@@ -101,131 +205,25 @@ export function registerSystemIpc(ctx: IpcContext): void {
     { unauthorizedReturn: unauthorizedAction },
   )
   handleTypedIpc(ctx, IPC_CHANNELS.APP_GET_SETTINGS, () => ctx.appSettingsManager.getSettings())
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (_event, completed = true) => {
-    const next = ctx.appSettingsManager.completeOnboarding(completed)
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_PATCH_SETTINGS, (event, payload) =>
+    handleAppSettingsGroupPatch(ctx, event.sender, payload),
+  )
+  // Command channels kept separate from pure data-config patches:
+  // - onboarding drives cross-runtime onboarding overlay lifecycle
+  // - bossKey performs OS global shortcut registration & conflict rollback
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_COMPLETE_ONBOARDING, (_event, completed) => {
+    const next = ctx.appSettingsManager.completeOnboarding(completed !== false)
     for (const runtime of ctx.coordinator.listRuntimes()) {
-      runtime.windowManager.setOnboardingActive(!next.onboardingCompleted)
+      runtime.windowManager.setOnboardingActive?.(!next.onboardingCompleted)
     }
     return next
   })
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_GAME_ENTRY, (_event, entry) =>
-    ctx.appSettingsManager.setGameEntry(entry),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_THEME, (_event, theme) => {
-    const next = ctx.appSettingsManager.setTheme(theme)
-    for (const runtime of ctx.coordinator.listRuntimes()) {
-      runtime.floatingBallManager.syncOverlay()
-    }
-    return next
-  })
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_LANGUAGE, (_event, language) => {
-    const next = ctx.appSettingsManager.setLanguage(language)
-    for (const runtime of ctx.coordinator.listRuntimes()) {
-      runtime.floatingBallManager.syncOverlay()
-    }
-    return next
-  })
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, (_event, scale) =>
-    ctx.appSettingsManager.setPanelFontScale(scale),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, (_event, enabled) =>
-    ctx.appSettingsManager.setKeepRunningInBackground(Boolean(enabled)),
-  )
-  handleTypedIpc(
-    ctx,
-    IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED,
-    (_event, enabled) => ctx.appSettingsManager.setOverlayPersistentWhenUnfocused(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setWindowAutoSnapEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setRaidIdAutoPasteEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setTrackpadSwipeEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION, (_event, direction) =>
-    ctx.appSettingsManager.setTrackpadSwipeBackDirection(direction),
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, rawPatch) =>
+    ctx.appSettingsManager.updateBossKey(sanitizeBossKeyPatch(rawPatch)),
   )
   handleTypedIpc(ctx, IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS, () => ({
     systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(true),
   }))
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, (_event, mode) =>
-    ctx.appSettingsManager.setToolPanelAttachment(mode),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER, (_event, mode) =>
-    ctx.appSettingsManager.setImmersiveToolbarTrigger(mode),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS, (_event, delayMs) =>
-    ctx.appSettingsManager.setImmersiveHoverDelayMs(delayMs),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA, (_event, area) =>
-    ctx.appSettingsManager.setImmersiveHoverArea(area),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, (_event, anchor) =>
-    ctx.appSettingsManager.setImmersiveHoverCenterAnchor(anchor),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, (_event, delayMs) =>
-    ctx.appSettingsManager.setImmersiveToolbarHideDelayMs(delayMs),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, (_event, heightPx) =>
-    ctx.appSettingsManager.setImmersiveDragAreaHeightPx(heightPx),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY, (_event, opacity) =>
-    ctx.appSettingsManager.setImmersiveHandleOpacity(opacity),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_WINDOW_OPACITY, (event, opacity) =>
-    applyUserWindowOpacityChange({
-      t: ctx.t,
-      runtime: ctx.resolveShellRuntime(event.sender),
-      getSettings: () => ctx.appSettingsManager.getSettings(),
-      mutate: () => ctx.appSettingsManager.setWindowOpacity(opacity),
-    }) ?? ctx.appSettingsManager.getSettings(),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, (event, enabled) =>
-    applyUserWindowOpacityChange({
-      t: ctx.t,
-      runtime: ctx.resolveShellRuntime(event.sender),
-      getSettings: () => ctx.appSettingsManager.getSettings(),
-      mutate: () => ctx.appSettingsManager.setWindowOpacityOnlyWhenUnfocused(Boolean(enabled)),
-    }) ?? ctx.appSettingsManager.getSettings(),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setExtensionInGameToastEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(
-    ctx,
-    IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
-    (_event, enabled) =>
-      ctx.appSettingsManager.setExtensionDesktopNotificationEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, (_event, enabled) =>
-    ctx.appSettingsManager.setAddressBarVisible(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE, (_event, engine) =>
-    ctx.appSettingsManager.setAddressBarSearchEngine(engine),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES, (_event, sites) =>
-    ctx.appSettingsManager.setAddressBarQuickSites(sites),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOP_CHROME_TIER, (event, tier) => {
-    const prevTier = ctx.appSettingsManager.getSettings?.()?.topChromeTier
-    const next = ctx.appSettingsManager.setTopChromeTier(tier)
-    if (prevTier !== undefined && next.topChromeTier === prevTier) {
-      ctx.resolveShellRuntime?.(event.sender)?.windowManager?.setTopChromeTier?.(
-        next.topChromeTier,
-        { animate: true },
-      )
-    }
-    return next
-  })
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER, (_event, order) =>
-    ctx.appSettingsManager.setTopChromeOrder(sanitizeTopChromeOrder(order)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TOP_TOOLBAR, (_event, config) =>
-    ctx.appSettingsManager.setTopToolbar(config),
-  )
   /**
    * Returns the currently cached favicon map immediately, then fills any missing entries in
    * the background. `retryUrls` (settings-page edit/save) clears that origin's failure
@@ -261,33 +259,6 @@ export function registerSystemIpc(ctx: IpcContext): void {
     void service.ensureMissingForSites(sites)
     return service.getFaviconDataUrlMap()
   })
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_UPDATE_BOSS_KEY, (_event, patch) =>
-    ctx.appSettingsManager.updateBossKey(patch),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, (_event, enabled) =>
-    ctx.appSettingsManager.setAutoCheckUpdates(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_DEBUG_MODE, (_event, enabled) =>
-    ctx.appSettingsManager.setDebugMode(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_HOME_PAGE, (_event, homePage) =>
-    ctx.appSettingsManager.setHomePage(homePage),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_COMPANION_START_PAGE, (_event, config) =>
-    ctx.appSettingsManager.setCompanionStartPage(config),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setTarouToolbarButtonEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED, (_event, enabled) =>
-    ctx.appSettingsManager.setUserscriptsToolbarButtonEnabled(Boolean(enabled)),
-  )
-  handleTypedIpc(
-    ctx,
-    IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED,
-    (_event, enabled) =>
-      ctx.appSettingsManager.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled)),
-  )
 
   const fallbackUpdateState = () => ({
     phase: 'idle' as const,

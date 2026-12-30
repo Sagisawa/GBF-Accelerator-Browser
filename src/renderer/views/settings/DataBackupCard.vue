@@ -242,7 +242,7 @@ async function handleConfirmClearAllData(): Promise<void> {
           :label="t('settings.debugMode.label')"
           :description="t('settings.debugMode.description')"
           :model-value="store.appSettings.debugMode"
-          @update:model-value="store.setDebugMode($event)"
+          @update:model-value="store.patchGeneralSettings({ debugMode: $event })"
         />
       </div>
     </div>

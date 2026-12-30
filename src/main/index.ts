@@ -1043,10 +1043,14 @@ async function bootstrap(): Promise<void> {
       ipcBridge?.wakeSseBridge()
     },
     onSettingsChanged: (settings) => {
+      const changeMeta = appSettingsManager?.getLastChangeMeta()
       diagnostics.record({
         category: 'app',
         event: 'app-settings-changed',
         data: {
+          ...(changeMeta
+            ? { group: changeMeta.group, changedKeys: [...changeMeta.changedKeys] }
+            : {}),
           language: settings.language,
           gameEntry: settings.gameEntry,
           onboardingCompleted: settings.onboardingCompleted,

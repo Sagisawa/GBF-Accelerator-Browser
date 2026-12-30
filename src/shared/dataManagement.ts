@@ -1,24 +1,11 @@
+import type { ExportableAppSettings } from './appSettingsSchema'
 import type { BookmarkExportPayload } from './bookmarks'
 import type { FloatingBallState } from './floatingBall'
 import type { GestureConfig } from './gestures'
-import type { TopToolbarConfig } from './toolbar'
 import type {
   ActiveRightTab,
-  AddressBarSearchEngine,
-  AppLanguage,
-  AppTheme,
-  BossKeyConfig,
-  CompanionStartPageConfig,
   GameEntryId,
   GreeTouchEmulationMode,
-  HomePageConfig,
-  ImmersiveHoverArea,
-  ImmersiveHoverCenterAnchor,
-  ImmersiveToolbarTriggerMode,
-  QuickSiteItem,
-  ToolPanelAttachmentMode,
-  TopChromeOrder,
-  TopChromeTier,
   WindowDockSide,
 } from './types'
 
@@ -100,43 +87,8 @@ export interface BrowserConfigBundle {
   format: typeof BROWSER_CONFIG_BUNDLE_FORMAT
   version: typeof DATA_BUNDLE_VERSION
   exportedAt: string
-  appSettings: {
-    gameEntry: GameEntryId
-    theme: AppTheme
-    language: AppLanguage
-    panelFontScale?: number
-    keepRunningInBackground?: boolean
-    bossKey: BossKeyConfig
-    autoCheckUpdates?: boolean
-    tarouToolbarButtonEnabled?: boolean
-    userscriptsToolbarButtonEnabled?: boolean
-    customExtensionsToolbarButtonEnabled?: boolean
-    topToolbar?: TopToolbarConfig
-    overlayPersistentWhenUnfocused?: boolean
-    windowAutoSnapEnabled?: boolean
-    raidIdAutoPasteEnabled?: boolean
-    trackpadSwipeEnabled?: boolean
-    trackpadSwipeBackDirection?: 'left' | 'right'
-    toolPanelAttachment?: ToolPanelAttachmentMode
-    immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
-    immersiveHoverDelayMs?: number
-    immersiveHoverArea?: ImmersiveHoverArea
-    immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
-    immersiveToolbarHideDelayMs?: number
-    immersiveDragAreaHeightPx?: number
-    immersiveHandleOpacity?: number
-    windowOpacity?: number
-    windowOpacityOnlyWhenUnfocused?: boolean
-    extensionInGameToastEnabled?: boolean
-    extensionDesktopNotificationEnabled?: boolean
-    addressBarVisible?: boolean
-    addressBarSearchEngine?: AddressBarSearchEngine
-    addressBarQuickSites?: QuickSiteItem[]
-    topChromeTier?: TopChromeTier
-    topChromeOrder?: TopChromeOrder
-    companionStartPage?: CompanionStartPageConfig
-    homePage?: HomePageConfig
-  }
+  appSettings: Partial<ExportableAppSettings> &
+    Pick<ExportableAppSettings, 'gameEntry' | 'theme' | 'language' | 'bossKey'>
   bookmarks: BookmarkExportPayload
   gestures: GestureConfig
   dockModes: BrowserDockModesSnapshot

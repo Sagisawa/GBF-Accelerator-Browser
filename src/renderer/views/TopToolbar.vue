@@ -153,7 +153,7 @@ function toggleDevTools(): void {
 function cycleTopChromeTier(): void {
   const current = sanitizeTopChromeTier(store.layout.topChromeTier ?? store.appSettings.topChromeTier)
   const next = getNextCycledTopChromeTier(current)
-  void store.setTopChromeTier(next)
+  void store.patchTopBarSettings({ topChromeTier: next })
 }
 
 const copiedUrlRecently = ref(false)

@@ -106,7 +106,9 @@ function commitToolbarHideDelay(event: Event): void {
     return
   }
   draftToolbarHideDelayMs.value = next
-  void Promise.resolve(store.setImmersiveToolbarHideDelayMs(next)).finally(() => {
+  void Promise.resolve(
+    store.patchImmersiveSettings({ immersiveToolbarHideDelayMs: next }),
+  ).finally(() => {
     if (draftToolbarHideDelayMs.value === next) {
       draftToolbarHideDelayMs.value = null
     }
@@ -114,7 +116,9 @@ function commitToolbarHideDelay(event: Event): void {
 }
 function resetToolbarHideDelay(): void {
   draftToolbarHideDelayMs.value = null
-  void store.setImmersiveToolbarHideDelayMs(DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)
+  void store.patchImmersiveSettings({
+    immersiveToolbarHideDelayMs: DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
+  })
 }
 const immersiveDragAreaHeightPx = computed(() =>
   clampImmersiveDragAreaHeightPx(store.appSettings.immersiveDragAreaHeightPx),
@@ -125,11 +129,11 @@ const immersiveDragAreaDisplay = computed(() =>
     : `${immersiveDragAreaHeightPx.value}px`,
 )
 function stepImmersiveDragArea(direction: 1 | -1): void {
-  void store.setImmersiveDragAreaHeightPx(
-    clampImmersiveDragAreaHeightPx(
+  void store.patchImmersiveSettings({
+    immersiveDragAreaHeightPx: clampImmersiveDragAreaHeightPx(
       immersiveDragAreaHeightPx.value + direction * IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
     ),
-  )
+  })
 }
 const immersiveHandleOpacity = computed(() =>
   clampImmersiveHandleOpacity(store.appSettings.immersiveHandleOpacity),
@@ -163,7 +167,9 @@ const immersiveTriggerHint = computed(() => {
           :model-value="store.appSettings.immersiveToolbarTrigger"
           :options="immersiveTriggerOptions"
           @update:model-value="
-            store.setImmersiveToolbarTrigger($event as ImmersiveToolbarTriggerMode)
+            store.patchImmersiveSettings({
+              immersiveToolbarTrigger: $event as ImmersiveToolbarTriggerMode,
+            })
           "
         />
       </div>
@@ -188,7 +194,9 @@ const immersiveTriggerHint = computed(() => {
           :model-value="immersiveHandleOpacity"
           class="flex-1 min-w-0"
           @update:model-value="
-            store.setImmersiveHandleOpacity(clampImmersiveHandleOpacity($event))
+            store.patchImmersiveSettings({
+              immersiveHandleOpacity: clampImmersiveHandleOpacity($event),
+            })
           "
         />
         <button
@@ -201,7 +209,11 @@ const immersiveTriggerHint = computed(() => {
               defaultPercent: defaultImmersiveHandleOpacityPercent,
             })
           "
-          @click="store.setImmersiveHandleOpacity(DEFAULT_IMMERSIVE_HANDLE_OPACITY)"
+          @click="
+            store.patchImmersiveSettings({
+              immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
+            })
+          "
         >
           {{ immersiveHandleOpacityPercent }}%
         </button>
@@ -222,7 +234,7 @@ const immersiveTriggerHint = computed(() => {
           :model-value="store.appSettings.immersiveHoverArea"
           :options="immersiveHoverAreaOptions"
           @update:model-value="
-            store.setImmersiveHoverArea($event as ImmersiveHoverArea)
+            store.patchImmersiveSettings({ immersiveHoverArea: $event as ImmersiveHoverArea })
           "
         />
       </div>
@@ -242,7 +254,9 @@ const immersiveTriggerHint = computed(() => {
             :model-value="store.appSettings.immersiveHoverCenterAnchor"
             :options="immersiveHoverCenterAnchorOptions"
             @update:model-value="
-              store.setImmersiveHoverCenterAnchor($event as ImmersiveHoverCenterAnchor)
+              store.patchImmersiveSettings({
+                immersiveHoverCenterAnchor: $event as ImmersiveHoverCenterAnchor,
+              })
             "
           />
         </div>
@@ -262,11 +276,11 @@ const immersiveTriggerHint = computed(() => {
             class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
             :disabled="immersiveHoverDelayMs <= MIN_IMMERSIVE_HOVER_DELAY_MS"
             @click="
-              store.setImmersiveHoverDelayMs(
-                clampImmersiveHoverDelayMs(
+              store.patchImmersiveSettings({
+                immersiveHoverDelayMs: clampImmersiveHoverDelayMs(
                   immersiveHoverDelayMs - IMMERSIVE_HOVER_DELAY_STEP_MS,
                 ),
-              )
+              })
             "
           >
             <Minus class="w-3 h-3" />
@@ -280,7 +294,11 @@ const immersiveTriggerHint = computed(() => {
                 seconds: immersiveHoverDelaySecondsText,
               })
             "
-            @click="store.setImmersiveHoverDelayMs(DEFAULT_IMMERSIVE_HOVER_DELAY_MS)"
+            @click="
+              store.patchImmersiveSettings({
+                immersiveHoverDelayMs: DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+              })
+            "
           >
             {{ immersiveHoverDelayDisplay }}
           </button>
@@ -290,11 +308,11 @@ const immersiveTriggerHint = computed(() => {
             class="w-6 h-6 rounded-lg ui-control flex items-center justify-center cursor-pointer active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed"
             :disabled="immersiveHoverDelayMs >= MAX_IMMERSIVE_HOVER_DELAY_MS"
             @click="
-              store.setImmersiveHoverDelayMs(
-                clampImmersiveHoverDelayMs(
+              store.patchImmersiveSettings({
+                immersiveHoverDelayMs: clampImmersiveHoverDelayMs(
                   immersiveHoverDelayMs + IMMERSIVE_HOVER_DELAY_STEP_MS,
                 ),
-              )
+              })
             "
           >
             <Plus class="w-3 h-3" />
@@ -369,7 +387,11 @@ const immersiveTriggerHint = computed(() => {
                 defaultPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
               })
             "
-            @click="store.setImmersiveDragAreaHeightPx(DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX)"
+            @click="
+              store.patchImmersiveSettings({
+                immersiveDragAreaHeightPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
+              })
+            "
           >
             {{ immersiveDragAreaDisplay }}
           </button>

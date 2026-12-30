@@ -21,14 +21,18 @@ const { t } = useI18n()
         :label="t('settings.notifications.inGameToast')"
         :description="t('settings.notifications.inGameToastHint')"
         :model-value="store.appSettings.extensionInGameToastEnabled"
-        @update:model-value="store.setExtensionInGameToastEnabled($event)"
+        @update:model-value="
+          store.patchNotificationSettings({ extensionInGameToastEnabled: $event })
+        "
       />
 
       <UiSettingRow
         :label="t('settings.notifications.desktopPopup')"
         :description="t('settings.notifications.desktopPopupHint')"
         :model-value="store.appSettings.extensionDesktopNotificationEnabled"
-        @update:model-value="store.setExtensionDesktopNotificationEnabled($event)"
+        @update:model-value="
+          store.patchNotificationSettings({ extensionDesktopNotificationEnabled: $event })
+        "
       />
     </div>
   </UiCard>

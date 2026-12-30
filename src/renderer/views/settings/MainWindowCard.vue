@@ -266,7 +266,9 @@ const resetWindowOpacityShortcut = computed(() =>
               :step="WINDOW_OPACITY_STEP"
               :model-value="windowOpacity"
               class="w-28 sm:w-32"
-              @update:model-value="store.setWindowOpacity(clampWindowOpacity($event))"
+              @update:model-value="
+                store.patchWindowSettings({ windowOpacity: clampWindowOpacity($event) })
+              "
             />
             <button
               type="button"
@@ -278,7 +280,7 @@ const resetWindowOpacityShortcut = computed(() =>
                   shortcut: resetWindowOpacityShortcut,
                 })
               "
-              @click="store.setWindowOpacity(DEFAULT_WINDOW_OPACITY)"
+              @click="store.patchWindowSettings({ windowOpacity: DEFAULT_WINDOW_OPACITY })"
             >
               {{ windowOpacityPercent }}%
             </button>
@@ -297,9 +299,9 @@ const resetWindowOpacityShortcut = computed(() =>
           <div
             class="min-w-0 pr-1 cursor-pointer select-none"
             @click="
-              store.setWindowOpacityOnlyWhenUnfocused(
-                !store.appSettings.windowOpacityOnlyWhenUnfocused,
-              )
+              store.patchWindowSettings({
+                windowOpacityOnlyWhenUnfocused: !store.appSettings.windowOpacityOnlyWhenUnfocused,
+              })
             "
           >
             <div class="text-fs-12 font-medium text-label-primary">
@@ -313,7 +315,9 @@ const resetWindowOpacityShortcut = computed(() =>
             data-testid="window-opacity-unfocused-toggle"
             :model-value="store.appSettings.windowOpacityOnlyWhenUnfocused"
             :aria-label="t('settings.window.windowOpacityOnlyWhenUnfocused')"
-            @update:model-value="store.setWindowOpacityOnlyWhenUnfocused($event)"
+            @update:model-value="
+              store.patchWindowSettings({ windowOpacityOnlyWhenUnfocused: $event })
+            "
           />
         </div>
       </div>
@@ -322,7 +326,7 @@ const resetWindowOpacityShortcut = computed(() =>
         :label="t('settings.window.keepRunningInBackground')"
         :title="t('settings.window.keepRunningInBackgroundHint')"
         :model-value="store.appSettings.keepRunningInBackground"
-        @update:model-value="store.setKeepRunningInBackground($event)"
+        @update:model-value="store.patchGeneralSettings({ keepRunningInBackground: $event })"
       />
 
       <UiSettingRow
@@ -330,7 +334,9 @@ const resetWindowOpacityShortcut = computed(() =>
         :label="t('settings.window.overlayPersistentWhenUnfocused')"
         :title="t('settings.window.overlayPersistentWhenUnfocusedHint')"
         :model-value="store.appSettings.overlayPersistentWhenUnfocused"
-        @update:model-value="store.setOverlayPersistentWhenUnfocused($event)"
+        @update:model-value="
+          store.patchWindowSettings({ overlayPersistentWhenUnfocused: $event })
+        "
       />
     </div>
   </UiCard>

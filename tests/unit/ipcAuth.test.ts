@@ -176,6 +176,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         endMainWindowDrag,
         setTopChromeDragPreview,
         setTopChromeTier: vi.fn(),
+        setOnboardingActive: vi.fn(),
         getEffectiveTopBarHeight: () => 34,
         popupToolbarMenu: vi.fn(),
         setRightWidth: vi.fn(() => ({})),
@@ -344,44 +345,22 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       } as never,
       appSettingsManager: {
         getSettings: () => appSettings,
-        setTheme: vi.fn((theme: string) => ({ ...appSettings, theme })),
-        setLanguage: vi.fn((language: string) => ({ ...appSettings, language })),
-        setPanelFontScale: vi.fn((panelFontScale: number) => ({ ...appSettings, panelFontScale })),
-        setGameEntry: vi.fn((gameEntry: string) => ({ ...appSettings, gameEntry })),
-        setDebugMode: vi.fn((debugMode: boolean) => ({ ...appSettings, debugMode })),
-        setWindowAutoSnapEnabled: vi.fn((windowAutoSnapEnabled: boolean) => ({
-          ...appSettings,
-          windowAutoSnapEnabled,
-        })),
-        setImmersiveHoverCenterAnchor: vi.fn((immersiveHoverCenterAnchor: string) => ({
-          ...appSettings,
-          immersiveHoverCenterAnchor,
-        })),
-        setImmersiveToolbarHideDelayMs: vi.fn((immersiveToolbarHideDelayMs: number) => ({
-          ...appSettings,
-          immersiveToolbarHideDelayMs,
-        })),
-        setTopChromeTier: vi.fn((topChromeTier: number) => ({
-          ...appSettings,
-          topChromeTier,
-        })),
-        setTopChromeOrder: vi.fn((topChromeOrder: string) => ({
-          ...appSettings,
-          topChromeOrder,
-        })),
-        setTopToolbar: vi.fn((topToolbar: unknown) => {
-          appSettings = { ...appSettings, topToolbar }
+        getSetting: (key: string) => (appSettings as Record<string, unknown>)[key],
+        patchSettingsGroup: vi.fn((_group: string, patch: Record<string, unknown>) => {
+          appSettings = { ...appSettings, ...patch }
           return appSettings
         }),
-        setWindowOpacity: vi.fn((windowOpacity: number) => {
-          appSettings = { ...appSettings, windowOpacity }
+        completeOnboarding: vi.fn((completed: boolean) => {
+          appSettings = { ...appSettings, onboardingCompleted: completed }
           return appSettings
         }),
-        setWindowOpacityOnlyWhenUnfocused: vi.fn((windowOpacityOnlyWhenUnfocused: boolean) => {
-          appSettings = { ...appSettings, windowOpacityOnlyWhenUnfocused }
+        updateBossKey: vi.fn((patch: Record<string, unknown>) => {
+          appSettings = {
+            ...appSettings,
+            bossKey: { ...((appSettings as { bossKey?: Record<string, unknown> }).bossKey ?? {}), ...patch },
+          }
           return appSettings
         }),
-        completeOnboarding: vi.fn((completed: boolean) => ({ ...appSettings, onboardingCompleted: completed })),
       } as never,
       profileManager: profileManager as never,
       bookmarkManager: bookmarkManager as never,
@@ -928,17 +907,33 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       setupBridge()
 
     const shellOnlyHandles: Array<[string, () => unknown[]]> = [
-      [IPC_CHANNELS.APP_SET_GAME_ENTRY, () => ['web']],
-      [IPC_CHANNELS.APP_SET_THEME, () => ['dark']],
-      [IPC_CHANNELS.APP_SET_WINDOW_OPACITY, () => [0.6]],
-      [IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, () => [true]],
-      [IPC_CHANNELS.APP_SET_LANGUAGE, () => ['ja']],
-      [IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, () => [1.3]],
-      [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
-      [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, () => [false]],
-      [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, () => ['window']],
-      [IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, () => [1200]],
+      [IPC_CHANNELS.APP_PATCH_SETTINGS, () => [{ group: 'general', patch: { gameEntry: 'web' } }]],
+      [IPC_CHANNELS.APP_PATCH_SETTINGS, () => [{ group: 'general', patch: { theme: 'dark' } }]],
+      [IPC_CHANNELS.APP_PATCH_SETTINGS, () => [{ group: 'window', patch: { windowOpacity: 0.6 } }]],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'window', patch: { windowOpacityOnlyWhenUnfocused: true } }],
+      ],
+      [IPC_CHANNELS.APP_PATCH_SETTINGS, () => [{ group: 'general', patch: { language: 'ja' } }]],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'general', patch: { panelFontScale: 1.3 } }],
+      ],
+      [IPC_CHANNELS.APP_PATCH_SETTINGS, () => [{ group: 'general', patch: { debugMode: true } }]],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'window', patch: { windowAutoSnapEnabled: false } }],
+      ],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'immersive', patch: { immersiveHoverCenterAnchor: 'window' } }],
+      ],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'immersive', patch: { immersiveToolbarHideDelayMs: 1200 } }],
+      ],
       [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],
+      [IPC_CHANNELS.APP_UPDATE_BOSS_KEY, () => [{ enabled: true, accelerator: 'Alt+Q' }]],
       [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
       [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
       [IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, () => [{ enabled: false }]],
@@ -982,27 +977,58 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ),
     ).toThrow('Unauthorized IPC sender')
 
-    // Legitimate shell surfaces still work.
-    expect(ipcHandlers.get(IPC_CHANNELS.APP_SET_GAME_ENTRY)!(shellEvent, 'web')).toMatchObject({
+    // Legitimate shell surfaces still work (including runtime cross-group key isolation).
+    const patchHandler = ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!
+    expect(patchHandler(shellEvent, { group: 'general', patch: { gameEntry: 'web' } })).toMatchObject({
       gameEntry: 'web',
     })
-    expect(ipcHandlers.get(IPC_CHANNELS.APP_SET_THEME)!(shellEvent, 'dark')).toMatchObject({
+    expect(patchHandler(shellEvent, { group: 'general', patch: { theme: 'dark' } })).toMatchObject({
       theme: 'dark',
     })
     expect(
-      ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED)!(shellEvent, false),
+      patchHandler(shellEvent, { group: 'window', patch: { windowAutoSnapEnabled: false } }),
     ).toMatchObject({
       windowAutoSnapEnabled: false,
     })
     expect(
-      ipcHandlers.get(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR)!(shellEvent, 'window'),
+      patchHandler(shellEvent, {
+        group: 'immersive',
+        patch: {
+          immersiveHoverCenterAnchor: 'window',
+          immersiveToolbarHideDelayMs: 1200,
+          // Cross-group & non-patchable command/internal keys must be stripped at the IPC boundary
+          debugMode: true,
+          onboardingCompleted: true,
+          ignoredUpdateVersion: 'v9.9.9',
+        },
+      }),
     ).toMatchObject({
       immersiveHoverCenterAnchor: 'window',
+      immersiveToolbarHideDelayMs: 1200,
+    })
+    // onboardingCompleted and ignoredUpdateVersion are also blocked on the general group
+    expect(
+      patchHandler(shellEvent, {
+        group: 'general',
+        patch: { onboardingCompleted: true, ignoredUpdateVersion: 'v9.9.9' },
+      }),
+    ).not.toHaveProperty('onboardingCompleted')
+    expect(patchHandler(shellEvent, { group: 'general', patch: {} })).not.toHaveProperty('debugMode')
+    expect(patchHandler(shellEvent, { group: 'general', patch: {} })).not.toHaveProperty(
+      'ignoredUpdateVersion',
+    )
+    // Dedicated command channels work for shell senders
+    expect(ipcHandlers.get(IPC_CHANNELS.APP_COMPLETE_ONBOARDING)!(shellEvent, true)).toMatchObject({
+      onboardingCompleted: true,
     })
     expect(
-      ipcHandlers.get(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)!(shellEvent, 1200),
+      ipcHandlers.get(IPC_CHANNELS.APP_UPDATE_BOSS_KEY)!(shellEvent, {
+        enabled: true,
+        accelerator: 'Alt+Q',
+        muteOnHide: 'invalid',
+      }),
     ).toMatchObject({
-      immersiveToolbarHideDelayMs: 1200,
+      bossKey: { enabled: true, accelerator: 'Alt+Q' },
     })
     expect(ipcHandlers.get(IPC_CHANNELS.GESTURE_UPDATE_CONFIG)!(shellEvent, { enabled: true })).toEqual({
       ok: true,
@@ -1130,7 +1156,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.TOOLBAR_POPUP_MORE_MENU, () => [100]],
       [IPC_CHANNELS.TOOLBAR_POPUP_QUICK_SITES_MENU, () => [100]],
       [IPC_CHANNELS.TOOLBAR_POPUP_WINDOW_OPACITY_MENU, () => [100]],
-      [IPC_CHANNELS.APP_SET_TOP_TOOLBAR, () => [{ version: 1, items: [] }]],
+      [
+        IPC_CHANNELS.APP_PATCH_SETTINGS,
+        () => [{ group: 'topBar', patch: { topToolbar: { version: 1, items: [] } } }],
+      ],
       [IPC_CHANNELS.DOCK_SET_TOOL_PANEL_MODE, () => ['right']],
       [IPC_CHANNELS.DOCK_SET_TAROU_POPUP_MODE, () => ['right']],
       [IPC_CHANNELS.DOCK_SET_COMPANION_MODE, () => ['right']],
@@ -1423,8 +1452,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       unknownEvent,
     } = setupBridge()
 
-    const setTierHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER)!
-    const setOrderHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER)!
+    const patchSettingsHandler = ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!
     const shellActivateHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_FROM_SHELL)!
     const reorderTopBarHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_REORDER_TOP_BAR)!
     const openBookmarkManagerHandler = ipcHandlers.get(IPC_CHANNELS.BOOKMARK_OPEN_MANAGER)!
@@ -1432,8 +1460,15 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const overlayActivateListener = ipcOnListeners.get(IPC_CHANNELS.BOOKMARK_ACTIVATE_INDEX)!
 
     for (const badEvent of [gameEvent, gameSurfaceOverlayEvent, unknownEvent]) {
-      expect(() => setTierHandler(badEvent, 2)).toThrow('Unauthorized IPC sender')
-      expect(() => setOrderHandler(badEvent, 'bookmarks-first')).toThrow('Unauthorized IPC sender')
+      expect(() =>
+        patchSettingsHandler(badEvent, { group: 'topBar', patch: { topChromeTier: 2 } }),
+      ).toThrow('Unauthorized IPC sender')
+      expect(() =>
+        patchSettingsHandler(badEvent, {
+          group: 'topBar',
+          patch: { topChromeOrder: 'bookmarks-first' },
+        }),
+      ).toThrow('Unauthorized IPC sender')
       expect(() => shellActivateHandler(badEvent, 0)).toThrow('Unauthorized IPC sender')
       expect(() => reorderTopBarHandler(badEvent, 0, 1)).toThrow('Unauthorized IPC sender')
       expect(() => openBookmarkManagerHandler(badEvent, 'top-bar')).toThrow(
@@ -1444,11 +1479,20 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       )
     }
 
-    expect(setTierHandler(shellEvent, 2)).toMatchObject({ topChromeTier: 2 })
     // Calling with the already-persisted tier (default 0) must still ask windowManager to settle any pending drag preview.
-    expect(setTierHandler(shellEvent, 0)).toMatchObject({ topChromeTier: 0 })
+    expect(
+      patchSettingsHandler(shellEvent, { group: 'topBar', patch: { topChromeTier: 0 } }),
+    ).toMatchObject({ topChromeTier: 0 })
     expect(runtime.windowManager.setTopChromeTier).toHaveBeenCalledWith(0, { animate: true })
-    expect(setOrderHandler(shellEvent, 'bookmarks-first')).toMatchObject({
+    expect(
+      patchSettingsHandler(shellEvent, { group: 'topBar', patch: { topChromeTier: 2 } }),
+    ).toMatchObject({ topChromeTier: 2 })
+    expect(
+      patchSettingsHandler(shellEvent, {
+        group: 'topBar',
+        patch: { topChromeOrder: 'bookmarks-first' },
+      }),
+    ).toMatchObject({
       topChromeOrder: 'bookmarks-first',
     })
     expect(shellActivateHandler(shellEvent, 2)).toEqual({ ok: true })
@@ -1642,16 +1686,23 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       isToolbarToastActive: (id: string) => activeToastId === id,
     })
 
-    const setOpacityHandler = ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_OPACITY)!
-    const setOnlyWhenUnfocusedHandler = ipcHandlers.get(
-      IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED,
-    )!
+    const patchSettingsHandler = ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!
+    const setOpacity = (opacity: number) =>
+      patchSettingsHandler(inlineToolPanelEvent, {
+        group: 'window',
+        patch: { windowOpacity: opacity },
+      })
+    const setOnlyWhenUnfocused = (enabled: boolean) =>
+      patchSettingsHandler(inlineToolPanelEvent, {
+        group: 'window',
+        patch: { windowOpacityOnlyWhenUnfocused: enabled },
+      })
     // 30% is not below 30% -> no reminder
-    setOpacityHandler(inlineToolPanelEvent, 0.3)
+    setOpacity(0.3)
     expect(notifyToolbarToast).not.toHaveBeenCalled()
 
     // 25% crosses below 30% -> shows readable restore shortcut hint
-    setOpacityHandler(inlineToolPanelEvent, 0.25)
+    setOpacity(0.25)
     expect(notifyToolbarToast).toHaveBeenCalledTimes(1)
     expect(notifyToolbarToast).toHaveBeenLastCalledWith(
       {
@@ -1673,15 +1724,15 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     )
 
     // Enabling only-when-unfocused while dimmed dismisses the active hint
-    setOnlyWhenUnfocusedHandler(inlineToolPanelEvent, true)
+    setOnlyWhenUnfocused(true)
     expect(dismissToolbarToast).toHaveBeenCalledWith(LOW_WINDOW_OPACITY_TOAST_ID)
 
     // Disabling only-when-unfocused while still at 25% re-shows the hint
-    setOnlyWhenUnfocusedHandler(inlineToolPanelEvent, false)
+    setOnlyWhenUnfocused(false)
     expect(notifyToolbarToast).toHaveBeenCalledTimes(2)
 
     // Returning to 30% dismisses the active hint
-    setOpacityHandler(inlineToolPanelEvent, 0.3)
+    setOpacity(0.3)
     expect(dismissToolbarToast).toHaveBeenCalledTimes(2)
 
     bridge.dispose()
@@ -1704,7 +1755,10 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     // topToastOverlay must never pass privileged shell sender authorization
     expect(() =>
-      ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_OPACITY)!(topToastOverlayEvent, 1),
+      ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!(topToastOverlayEvent, {
+        group: 'window',
+        patch: { windowOpacity: 1 },
+      }),
     ).toThrow('Unauthorized IPC sender')
 
     const setInteractive = ipcOnListeners.get(IPC_CHANNELS.TOP_TOAST_SET_INTERACTIVE)!
@@ -1771,7 +1825,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     const shellPolicyChannels = allChannels.filter(
       (ch) => IPC_CHANNEL_SENDER_POLICY[ch] === 'shell',
     )
-    expect(shellPolicyChannels.length).toBeGreaterThan(70)
+    expect(shellPolicyChannels.length).toBeGreaterThan(50)
     for (const ch of shellPolicyChannels) {
       expect(
         ipcHandlers.has(ch) || ipcOnListeners.has(ch),
@@ -1781,7 +1835,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
 
     // Representative shell-policy handlers must reject non-shell callers.
     const throwingShellChannels = [
-      IPC_CHANNELS.APP_SET_THEME,
+      IPC_CHANNELS.APP_PATCH_SETTINGS,
+      IPC_CHANNELS.APP_COMPLETE_ONBOARDING,
+      IPC_CHANNELS.APP_UPDATE_BOSS_KEY,
       IPC_CHANNELS.ENGINE_SET_FOLLOW_SYSTEM_PROXY,
       IPC_CHANNELS.BOOKMARK_SET_LIST,
       IPC_CHANNELS.GESTURE_UPDATE_CONFIG,
@@ -1987,12 +2043,17 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       isDestroyed: () => false,
       getContentSize: () => [900, 700] as [number, number],
     }))
-    await ipcHandlers.get(IPC_CHANNELS.APP_SET_TOP_TOOLBAR)!(shellEvent, {
-      version: 1,
-      items: [
-        { id: 'profile', zone: 'right', visibility: 'hidden' },
-        { id: 'reload', zone: 'left', visibility: 'hidden' },
-      ],
+    await ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!(shellEvent, {
+      group: 'topBar',
+      patch: {
+        topToolbar: {
+          version: 1,
+          items: [
+            { id: 'profile', zone: 'right', visibility: 'hidden' },
+            { id: 'reload', zone: 'left', visibility: 'hidden' },
+          ],
+        },
+      },
     })
     // Confirm wide window with hidden profile & reload gets both account submenu and 1-click Reload fallback (without duplicating)
     await popupMore(shellEvent, 120, { overflowIds: ['reload'] })

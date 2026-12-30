@@ -178,12 +178,17 @@ export function syncLowWindowOpacityHintForUserChange(params: {
   return action
 }
 
+export interface WindowOpacitySettingsSlice {
+  windowOpacity?: number
+  windowOpacityOnlyWhenUnfocused?: boolean
+}
+
 export function applyUserWindowOpacityChange<
-  TSettings extends { windowOpacity?: number; windowOpacityOnlyWhenUnfocused?: boolean },
+  TSettings extends WindowOpacitySettingsSlice,
 >(params: {
   t: (key: string, params?: Record<string, string | number>) => string
   runtime: LowWindowOpacityHintTarget | null | undefined
-  getSettings: (() => TSettings | undefined) | undefined
+  getSettings: (() => WindowOpacitySettingsSlice | undefined) | undefined
   mutate: () => TSettings | undefined
   platform?: NodeJS.Platform
 }): TSettings | undefined {

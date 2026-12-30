@@ -518,7 +518,7 @@ async function finishOnboarding(): Promise<void> {
       return
     }
     if (selectedGameEntry.value !== store.appSettings.gameEntry) {
-      await store.setGameEntry(selectedGameEntry.value)
+      await store.patchGeneralSettings({ gameEntry: selectedGameEntry.value })
     }
     await store.completeOnboarding(true)
   } finally {
@@ -540,7 +540,7 @@ async function skipTarouAndEnter(): Promise<void> {
       await store.setTarouEnabled(false)
     }
     if (selectedGameEntry.value !== store.appSettings.gameEntry) {
-      await store.setGameEntry(selectedGameEntry.value)
+      await store.patchGeneralSettings({ gameEntry: selectedGameEntry.value })
     }
     await store.completeOnboarding(true)
   } finally {
@@ -553,7 +553,7 @@ async function skipOnboardingOnly(): Promise<void> {
   finishing.value = true
   try {
     if (selectedGameEntry.value !== store.appSettings.gameEntry) {
-      await store.setGameEntry(selectedGameEntry.value)
+      await store.patchGeneralSettings({ gameEntry: selectedGameEntry.value })
     }
     await store.completeOnboarding(true)
   } finally {

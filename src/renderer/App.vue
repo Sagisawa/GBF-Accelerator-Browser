@@ -152,7 +152,7 @@ const {
   tier: effectiveTopChromeTier,
   order: effectiveTopChromeOrder,
   onCommitTier: (tier) => {
-    void store.setTopChromeTier(tier)
+    void store.patchTopBarSettings({ topChromeTier: tier })
   },
   onPreviewExtraHeight: (extraHeight, options) => {
     if (options) {

@@ -252,7 +252,9 @@ export class ProfileRuntime {
       profileDataDir: this.profileDataDir,
       diagnosticsSink: options.diagnosticsSink,
       onCorruptStorage: this.reportCorruptStorage,
-      isAutoSnapEnabled: () => this.appSettingsManager.getSettings().windowAutoSnapEnabled,
+      isAutoSnapEnabled: () =>
+        this.appSettingsManager.getSetting?.('windowAutoSnapEnabled') ??
+        this.appSettingsManager.getSettings().windowAutoSnapEnabled,
     }
     this.windowDockManager = f?.createWindowDockManager
       ? f.createWindowDockManager(dockManagerOpts)
@@ -452,8 +454,11 @@ export class ProfileRuntime {
       resolvePageFavicon: (pageUrl, favicons, session) =>
         options.quickSiteFaviconService?.resolvePageFavicon(pageUrl, favicons, session) ??
         Promise.resolve(null),
-      getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
+      getKeepRunningInBackground: () =>
+        this.appSettingsManager.getSetting?.('keepRunningInBackground') ??
+        this.appSettingsManager.getSettings().keepRunningInBackground,
       getOverlayPersistentWhenUnfocused: () =>
+        this.appSettingsManager.getSetting?.('overlayPersistentWhenUnfocused') ??
         this.appSettingsManager.getSettings().overlayPersistentWhenUnfocused,
       getTrackpadSwipeConfig: () => this.appSettingsManager.getTrackpadSwipeConfig(),
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
@@ -495,8 +500,12 @@ export class ProfileRuntime {
       onExclusivePopupOpening: () => this.windowManager.closeSidePanelForWindowPanel(),
       playAudioInExtension: (audioUrl: string, volume?: number) => this.windowManager.playAudioInSidePanel(audioUrl, volume),
       getDockManager: () => this.windowDockManager,
-      getLanguage: () => this.appSettingsManager.getSettings().language,
-      getKeepRunningInBackground: () => this.appSettingsManager.getSettings().keepRunningInBackground,
+      getLanguage: () =>
+        this.appSettingsManager.getSetting?.('language') ??
+        this.appSettingsManager.getSettings().language,
+      getKeepRunningInBackground: () =>
+        this.appSettingsManager.getSetting?.('keepRunningInBackground') ??
+        this.appSettingsManager.getSettings().keepRunningInBackground,
       // GREE touch/focus emulation shares the same CDP debugger; never detach it out from under them.
       canDetachDebugger: () =>
         !this.windowManager.isMobileTouchEmulationHoldingCdp() &&

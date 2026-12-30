@@ -137,15 +137,10 @@ describe('useShellStore (happy-dom)', () => {
         list: [...DEFAULT_BOOKMARK_LIST],
       })),
       getAppSettings: vi.fn(async () => ({ ...DEFAULT_APP_SETTINGS, onboardingCompleted: true })),
-      setTheme: vi.fn(async (theme: AppSettings['theme']) => ({
+      patchAppSettings: vi.fn(async (_group: string, patch: Record<string, unknown>) => ({
         ...DEFAULT_APP_SETTINGS,
         onboardingCompleted: true,
-        theme,
-      })),
-      setPanelFontScale: vi.fn(async (panelFontScale: number) => ({
-        ...DEFAULT_APP_SETTINGS,
-        onboardingCompleted: true,
-        panelFontScale,
+        ...patch,
       })),
       listProfiles: vi.fn(async () => []),
       getDockState: vi.fn(async (): Promise<DockState> => ({ ...DEFAULT_DOCK_STATE })),
@@ -573,7 +568,7 @@ describe('useShellStore (happy-dom)', () => {
 
     const firstDeferred = createDeferred<AppSettings>()
     const secondDeferred = createDeferred<AppSettings>()
-    mockApi.setPanelFontScale
+    mockApi.patchAppSettings
       .mockImplementationOnce(() => firstDeferred.promise)
       .mockImplementationOnce(() => secondDeferred.promise)
 

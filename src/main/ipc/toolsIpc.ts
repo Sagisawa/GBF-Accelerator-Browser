@@ -311,7 +311,10 @@ export function registerToolsIpc(ctx: IpcContext): void {
     }
   })
   onTypedIpc(ctx, IPC_CHANNELS.GAME_RAID_ID_INPUT_CLICKED, (event) => {
-    if (!ctx.appSettingsManager.getSettings().raidIdAutoPasteEnabled) return
+    const raidAutoPasteEnabled =
+      ctx.appSettingsManager.getSetting?.('raidIdAutoPasteEnabled') ??
+      ctx.appSettingsManager.getSettings().raidIdAutoPasteEnabled
+    if (!raidAutoPasteEnabled) return
     if (!ctx.isRaidIdGameSender(event.sender)) return
     void ctx.raidIdAutoPaster
       .tryPaste({

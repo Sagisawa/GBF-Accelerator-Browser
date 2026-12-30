@@ -448,11 +448,13 @@ describe('App.vue inline vs detached tool panel mode', () => {
     const store = useShellStore(pinia)
     vi.spyOn(store, 'init').mockResolvedValue()
     vi.spyOn(store, 'dispose').mockImplementation(() => {})
-    const setTierSpy = vi
-      .spyOn(store, 'setTopChromeTier')
-      .mockImplementation(async (tier) => {
-        store.layout.topChromeTier = tier
-        store.appSettings.topChromeTier = tier
+    const patchTopBarSpy = vi
+      .spyOn(store, 'patchTopBarSettings')
+      .mockImplementation(async (patch) => {
+        if (patch.topChromeTier !== undefined) {
+          store.layout.topChromeTier = patch.topChromeTier
+          store.appSettings.topChromeTier = patch.topChromeTier
+        }
         return { ...store.appSettings }
       })
 
@@ -510,7 +512,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       handle.element.dispatchEvent(moveTo24)
       await flushPromises()
       expect(dragPreviewSpy).toHaveBeenLastCalledWith(24)
-      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(patchTopBarSpy).not.toHaveBeenCalled()
       expect(wrapper.get('[data-testid="top-address-bar-slot"]').attributes('style')).toContain(
         'height: 24px',
       )
@@ -532,7 +534,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       Object.defineProperty(upEvt, 'screenY', { value: 160 })
       handle.element.dispatchEvent(upEvt)
       await flushPromises()
-      expect(setTierSpy).toHaveBeenLastCalledWith(2)
+      expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 2 })
 
       // Simulate main-process synchronized animation frames & completion
       for (const cb of motionListeners) cb({ extraHeight: 45, animating: true })
@@ -552,7 +554,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       // Double-click cycles 2 -> 0 -> 1 -> 2
       await handle.trigger('dblclick')
       await flushPromises()
-      expect(setTierSpy).toHaveBeenLastCalledWith(0)
+      expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 0 })
       expect(wrapper.find('[data-testid="top-address-bar"]').exists()).toBe(false)
       expect(wrapper.find('[data-testid="top-bookmark-bar"]').exists()).toBe(false)
 
@@ -576,7 +578,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       Object.defineProperty(bmUp, 'screenY', { value: 124 })
       handle.element.dispatchEvent(bmUp)
       await flushPromises()
-      expect(setTierSpy).toHaveBeenLastCalledWith(1)
+      expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 1 })
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 
       store.layout.topChromeTier = 2
@@ -595,7 +597,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       store.layout.topChromeOrder = 'address-first'
       store.appSettings.topChromeOrder = 'address-first'
       await flushPromises()
-      setTierSpy.mockClear()
+      patchTopBarSpy.mockClear()
       dragPreviewSpy.mockClear()
 
       const fastDown = new PointerEvent('pointerdown', { button: 0, pointerId: 3 })
@@ -613,13 +615,13 @@ describe('App.vue inline vs detached tool panel mode', () => {
       const lostEvt = new PointerEvent('lostpointercapture', { pointerId: 3 })
       handle.element.dispatchEvent(lostEvt)
       await flushPromises()
-      expect(setTierSpy).toHaveBeenCalledWith(2)
+      expect(patchTopBarSpy).toHaveBeenCalledWith({ topChromeTier: 2 })
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 
       // Escape key explicitly cancels an active drag and animates back without committing
       store.layout.topChromeTier = 0
       await flushPromises()
-      setTierSpy.mockClear()
+      patchTopBarSpy.mockClear()
       dragPreviewSpy.mockClear()
       const escDown = new PointerEvent('pointerdown', { button: 0, pointerId: 4 })
       Object.defineProperty(escDown, 'screenY', { value: 100 })
@@ -629,12 +631,12 @@ describe('App.vue inline vs detached tool panel mode', () => {
       handle.element.dispatchEvent(escMove)
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
       await flushPromises()
-      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(patchTopBarSpy).not.toHaveBeenCalled()
       expect(dragPreviewSpy).toHaveBeenLastCalledWith(null, { animateBack: true })
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 
       // Ultra-fast flick (pointerdown -> pointerup without intermediate pointermove) still commits
-      setTierSpy.mockClear()
+      patchTopBarSpy.mockClear()
       const flickDown = new PointerEvent('pointerdown', { button: 0, pointerId: 5 })
       Object.defineProperty(flickDown, 'screenY', { value: 100 })
       handle.element.dispatchEvent(flickDown)
@@ -642,13 +644,13 @@ describe('App.vue inline vs detached tool panel mode', () => {
       Object.defineProperty(flickUp, 'screenY', { value: 200 })
       handle.element.dispatchEvent(flickUp)
       await flushPromises()
-      expect(setTierSpy).toHaveBeenCalledWith(2)
+      expect(patchTopBarSpy).toHaveBeenCalledWith({ topChromeTier: 2 })
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 
       // Window blur cancels an active drag and animates back without committing
       store.layout.topChromeTier = 0
       await flushPromises()
-      setTierSpy.mockClear()
+      patchTopBarSpy.mockClear()
       dragPreviewSpy.mockClear()
       const blurDown = new PointerEvent('pointerdown', { button: 0, pointerId: 6, isPrimary: true })
       Object.defineProperty(blurDown, 'screenY', { value: 100 })
@@ -658,7 +660,7 @@ describe('App.vue inline vs detached tool panel mode', () => {
       handle.element.dispatchEvent(blurMove)
       window.dispatchEvent(new Event('blur'))
       await flushPromises()
-      expect(setTierSpy).not.toHaveBeenCalled()
+      expect(patchTopBarSpy).not.toHaveBeenCalled()
       expect(dragPreviewSpy).toHaveBeenLastCalledWith(null, { animateBack: true })
       for (const cb of motionListeners) cb({ extraHeight: null, animating: false })
 

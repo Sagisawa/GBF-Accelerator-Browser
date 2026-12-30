@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { writeJsonAtomicSync } from './atomicFile'
+import {
+  extractExportableAppSettings,
+  extractImportedAppSettingsPatch,
+} from '@shared/appSettingsSchema'
 import { sanitizeFloatingBallState } from '@shared/floatingBall'
-import { cloneTopToolbarConfig, sanitizeTopToolbarConfig } from '@shared/toolbar'
 import { translate } from '@shared/i18n'
 import {
   ACCOUNTS_CONFIG_BUNDLE_FORMAT,
@@ -31,16 +34,9 @@ import {
   isGreeTouchEmulationInput,
   normalizeGreeTouchEmulationMode,
   sanitizeAddressBarQuickSites,
-  sanitizeCompanionStartPage,
-  sanitizeGameEntry,
-  sanitizeHomePage,
   sanitizeOptionalGameEntry,
-  sanitizeAddressBarSearchEngine,
-  sanitizeTopChromeOrder,
-  sanitizeTopChromeTier,
   type ActiveRightTab,
   type AppLanguage,
-  type AppTheme,
   type DockState,
   type EngineInfo,
   type GreeTouchEmulationMode,
@@ -48,19 +44,7 @@ import {
   type SetProfileDockModeInput,
   type WindowDockSide,
 } from '@shared/types'
-import {
-  sanitizeImmersiveDragAreaHeightPx,
-  sanitizeImmersiveHandleOpacity,
-  sanitizeImmersiveHoverArea,
-  sanitizeImmersiveHoverCenterAnchor,
-  sanitizeImmersiveHoverDelayMs,
-  sanitizeImmersiveToolbarHideDelayMs,
-  sanitizeImmersiveToolbarTrigger,
-  sanitizePanelFontScale,
-  sanitizeToolPanelAttachment,
-  sanitizeWindowOpacity,
-  type AppSettingsManager,
-} from './appSettingsManager'
+import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import { sanitizeFloatingBallStateIconBytes } from './floatingBallImageBytes'
 import { normalizeFloatingBallStateImages } from './floatingBallImageNormalizer'
@@ -689,43 +673,7 @@ export class DataManagementService {
       format: BROWSER_CONFIG_BUNDLE_FORMAT,
       version: DATA_BUNDLE_VERSION,
       exportedAt: new Date().toISOString(),
-      appSettings: {
-        gameEntry: settings.gameEntry,
-        theme: settings.theme,
-        language: settings.language,
-        panelFontScale: settings.panelFontScale,
-        keepRunningInBackground: settings.keepRunningInBackground,
-        bossKey: { ...settings.bossKey },
-        autoCheckUpdates: settings.autoCheckUpdates,
-        tarouToolbarButtonEnabled: settings.tarouToolbarButtonEnabled,
-        userscriptsToolbarButtonEnabled: settings.userscriptsToolbarButtonEnabled,
-        customExtensionsToolbarButtonEnabled: settings.customExtensionsToolbarButtonEnabled,
-        topToolbar: cloneTopToolbarConfig(settings.topToolbar),
-        overlayPersistentWhenUnfocused: settings.overlayPersistentWhenUnfocused,
-        windowAutoSnapEnabled: settings.windowAutoSnapEnabled,
-        raidIdAutoPasteEnabled: settings.raidIdAutoPasteEnabled,
-        trackpadSwipeEnabled: settings.trackpadSwipeEnabled,
-        trackpadSwipeBackDirection: settings.trackpadSwipeBackDirection,
-        toolPanelAttachment: settings.toolPanelAttachment,
-        immersiveToolbarTrigger: settings.immersiveToolbarTrigger,
-        immersiveHoverDelayMs: settings.immersiveHoverDelayMs,
-        immersiveHoverArea: settings.immersiveHoverArea,
-        immersiveHoverCenterAnchor: settings.immersiveHoverCenterAnchor,
-        immersiveToolbarHideDelayMs: settings.immersiveToolbarHideDelayMs,
-        immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
-        immersiveHandleOpacity: settings.immersiveHandleOpacity,
-        windowOpacity: settings.windowOpacity,
-        windowOpacityOnlyWhenUnfocused: settings.windowOpacityOnlyWhenUnfocused,
-        extensionInGameToastEnabled: settings.extensionInGameToastEnabled,
-        extensionDesktopNotificationEnabled: settings.extensionDesktopNotificationEnabled,
-        addressBarVisible: settings.addressBarVisible,
-        addressBarSearchEngine: settings.addressBarSearchEngine,
-        addressBarQuickSites: settings.addressBarQuickSites.map((item) => ({ ...item })),
-        topChromeTier: settings.topChromeTier,
-        topChromeOrder: settings.topChromeOrder,
-        companionStartPage: { ...settings.companionStartPage },
-        homePage: { ...settings.homePage },
-      },
+      appSettings: extractExportableAppSettings(settings),
       bookmarks: this.deps.bookmarkManager.exportPayload(),
       gestures: this.deps.gestureManager.getConfig(),
       dockModes: this.readEffectiveDockModes(),
@@ -795,165 +743,18 @@ export class DataManagementService {
 
     try {
       if (isPlainObject(parsed.appSettings)) {
-      const s = parsed.appSettings
-      const theme: AppTheme | undefined =
-        s.theme === 'light' || s.theme === 'dark' ? s.theme : undefined
-      const language: AppLanguage | undefined =
-        s.language === 'zh' || s.language === 'ja' || s.language === 'en'
-          ? s.language
-          : undefined
-      const bossKey = isPlainObject(s.bossKey) ? s.bossKey : undefined
-      this.deps.appSettingsManager.applyImportedSettings({
-        onboardingCompleted: true,
-        ...(s.gameEntry !== undefined ? { gameEntry: sanitizeGameEntry(s.gameEntry) } : {}),
-        ...(theme ? { theme } : {}),
-        ...(language ? { language } : {}),
-        ...(s.panelFontScale !== undefined
-          ? { panelFontScale: sanitizePanelFontScale(s.panelFontScale) }
-          : {}),
-        ...(typeof s.keepRunningInBackground === 'boolean'
-          ? { keepRunningInBackground: s.keepRunningInBackground }
-          : {}),
-        ...(typeof s.autoCheckUpdates === 'boolean'
-          ? { autoCheckUpdates: s.autoCheckUpdates }
-          : {}),
-        ...(typeof s.tarouToolbarButtonEnabled === 'boolean'
-          ? { tarouToolbarButtonEnabled: s.tarouToolbarButtonEnabled }
-          : {}),
-        ...(typeof s.userscriptsToolbarButtonEnabled === 'boolean'
-          ? { userscriptsToolbarButtonEnabled: s.userscriptsToolbarButtonEnabled }
-          : {}),
-        ...(typeof s.customExtensionsToolbarButtonEnabled === 'boolean'
-          ? { customExtensionsToolbarButtonEnabled: s.customExtensionsToolbarButtonEnabled }
-          : {}),
-        ...(s.topToolbar !== undefined
-          ? {
-              topToolbar: sanitizeTopToolbarConfig(s.topToolbar, {
-                tarouToolbarButtonEnabled:
-                  typeof s.tarouToolbarButtonEnabled === 'boolean'
-                    ? s.tarouToolbarButtonEnabled
-                    : undefined,
-                userscriptsToolbarButtonEnabled:
-                  typeof s.userscriptsToolbarButtonEnabled === 'boolean'
-                    ? s.userscriptsToolbarButtonEnabled
-                    : undefined,
-                customExtensionsToolbarButtonEnabled:
-                  typeof s.customExtensionsToolbarButtonEnabled === 'boolean'
-                    ? s.customExtensionsToolbarButtonEnabled
-                    : undefined,
-              }),
-            }
-          : {}),
-        ...(typeof s.overlayPersistentWhenUnfocused === 'boolean'
-          ? { overlayPersistentWhenUnfocused: s.overlayPersistentWhenUnfocused }
-          : {}),
-        ...(typeof s.windowAutoSnapEnabled === 'boolean'
-          ? { windowAutoSnapEnabled: s.windowAutoSnapEnabled }
-          : {}),
-        ...(typeof s.raidIdAutoPasteEnabled === 'boolean'
-          ? { raidIdAutoPasteEnabled: s.raidIdAutoPasteEnabled }
-          : {}),
-        ...(typeof s.trackpadSwipeEnabled === 'boolean'
-          ? { trackpadSwipeEnabled: s.trackpadSwipeEnabled }
-          : {}),
-        ...(s.trackpadSwipeBackDirection === 'left' || s.trackpadSwipeBackDirection === 'right'
-          ? { trackpadSwipeBackDirection: s.trackpadSwipeBackDirection }
-          : {}),
-        ...(s.toolPanelAttachment !== undefined
-          ? { toolPanelAttachment: sanitizeToolPanelAttachment(s.toolPanelAttachment) }
-          : {}),
-        ...(s.immersiveToolbarTrigger !== undefined
-          ? { immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(s.immersiveToolbarTrigger) }
-          : {}),
-        ...(s.immersiveHoverDelayMs !== undefined
-          ? { immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(s.immersiveHoverDelayMs) }
-          : {}),
-        ...(s.immersiveHoverArea !== undefined
-          ? { immersiveHoverArea: sanitizeImmersiveHoverArea(s.immersiveHoverArea) }
-          : {}),
-        ...(s.immersiveHoverCenterAnchor !== undefined
-          ? {
-              immersiveHoverCenterAnchor: sanitizeImmersiveHoverCenterAnchor(
-                s.immersiveHoverCenterAnchor,
-              ),
-            }
-          : {}),
-        ...(s.immersiveToolbarHideDelayMs !== undefined
-          ? {
-              immersiveToolbarHideDelayMs: sanitizeImmersiveToolbarHideDelayMs(
-                s.immersiveToolbarHideDelayMs,
-              ),
-            }
-          : {}),
-        ...(s.immersiveDragAreaHeightPx !== undefined
-          ? {
-              immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(
-                s.immersiveDragAreaHeightPx,
-              ),
-            }
-          : {}),
-        ...(s.immersiveHandleOpacity !== undefined
-          ? {
-              immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(s.immersiveHandleOpacity),
-            }
-          : {}),
-        ...(s.windowOpacity !== undefined
-          ? {
-              windowOpacity: sanitizeWindowOpacity(s.windowOpacity),
-            }
-          : {}),
-        ...(typeof s.windowOpacityOnlyWhenUnfocused === 'boolean'
-          ? {
-              windowOpacityOnlyWhenUnfocused: s.windowOpacityOnlyWhenUnfocused,
-            }
-          : {}),
-        ...(typeof s.extensionInGameToastEnabled === 'boolean'
-          ? { extensionInGameToastEnabled: s.extensionInGameToastEnabled }
-          : {}),
-        ...(typeof s.extensionDesktopNotificationEnabled === 'boolean'
-          ? { extensionDesktopNotificationEnabled: s.extensionDesktopNotificationEnabled }
-          : {}),
-        ...(typeof s.addressBarVisible === 'boolean'
-          ? { addressBarVisible: s.addressBarVisible }
-          : {}),
-        ...(s.addressBarSearchEngine !== undefined
-          ? { addressBarSearchEngine: sanitizeAddressBarSearchEngine(s.addressBarSearchEngine) }
-          : {}),
-        ...(Array.isArray(s.addressBarQuickSites)
-          ? {
-              addressBarQuickSites:
-                typeof this.deps.bookmarkManager.migrateLegacyQuickSites === 'function'
-                  ? []
-                  : sanitizeAddressBarQuickSites(s.addressBarQuickSites),
-            }
-          : {}),
-        ...(s.topChromeTier !== undefined
-          ? { topChromeTier: sanitizeTopChromeTier(s.topChromeTier) }
-          : {}),
-        ...(s.topChromeOrder !== undefined
-          ? { topChromeOrder: sanitizeTopChromeOrder(s.topChromeOrder) }
-          : {}),
-        ...(s.companionStartPage !== undefined
-          ? {
-              companionStartPage: sanitizeCompanionStartPage(s.companionStartPage),
-            }
-          : {}),
-        ...(s.homePage !== undefined ? { homePage: sanitizeHomePage(s.homePage) } : {}),
-        ...(bossKey
-          ? {
-              bossKey: {
-                ...(typeof bossKey.enabled === 'boolean' ? { enabled: bossKey.enabled } : {}),
-                ...(typeof bossKey.accelerator === 'string'
-                  ? { accelerator: bossKey.accelerator }
-                  : {}),
-                ...(typeof bossKey.muteOnHide === 'boolean'
-                  ? { muteOnHide: bossKey.muteOnHide }
-                  : {}),
-              },
-            }
-          : {}),
-      })
-    }
+        const importedPatch = extractImportedAppSettingsPatch(parsed.appSettings)
+        if (
+          importedPatch.addressBarQuickSites !== undefined &&
+          typeof this.deps.bookmarkManager.migrateLegacyQuickSites === 'function'
+        ) {
+          importedPatch.addressBarQuickSites = []
+        }
+        this.deps.appSettingsManager.applyImportedSettings({
+          ...importedPatch,
+          onboardingCompleted: true,
+        })
+      }
 
     if (isPlainObject(parsed.bookmarks)) {
       const bookmarkRes = this.deps.bookmarkManager.importFromJsonText(

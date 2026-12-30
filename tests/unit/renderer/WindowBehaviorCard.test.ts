@@ -121,34 +121,10 @@ describe('WindowBehaviorCard.vue', () => {
       platform: 'win32',
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
-    const setTriggerSpy = vi
-      .spyOn(store, 'setImmersiveToolbarTrigger')
-      .mockImplementation(async (mode) => {
-        store.appSettings.immersiveToolbarTrigger = mode
-        return { ...store.appSettings }
-      })
-    const setAreaSpy = vi
-      .spyOn(store, 'setImmersiveHoverArea')
-      .mockImplementation(async (area) => {
-        store.appSettings.immersiveHoverArea = area
-        return { ...store.appSettings }
-      })
-    const setDelaySpy = vi
-      .spyOn(store, 'setImmersiveHoverDelayMs')
-      .mockImplementation(async (delayMs) => {
-        store.appSettings.immersiveHoverDelayMs = delayMs
-        return { ...store.appSettings }
-      })
-    const setCenterAnchorSpy = vi
-      .spyOn(store, 'setImmersiveHoverCenterAnchor')
-      .mockImplementation(async (anchor) => {
-        store.appSettings.immersiveHoverCenterAnchor = anchor
-        return { ...store.appSettings }
-      })
-    const setHideDelaySpy = vi
-      .spyOn(store, 'setImmersiveToolbarHideDelayMs')
-      .mockImplementation(async (delayMs) => {
-        store.appSettings.immersiveToolbarHideDelayMs = delayMs
+    const patchImmersiveSpy = vi
+      .spyOn(store, 'patchImmersiveSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -174,7 +150,7 @@ describe('WindowBehaviorCard.vue', () => {
     const hoverBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '顶部悬停')
     expect(hoverBtn).toBeDefined()
     await hoverBtn!.trigger('click')
-    expect(setTriggerSpy).toHaveBeenCalledWith('hover')
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveToolbarTrigger: 'hover' })
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).toContain(translate('zh', 'settings.window.immersiveTriggerHintHover'))
     expect(wrapper.text()).toContain('悬停触发范围')
@@ -195,9 +171,10 @@ describe('WindowBehaviorCard.vue', () => {
       .find((btn) => btn.text().trim() === '整窗（含面板）')
     expect(windowAnchorBtn).toBeDefined()
     await windowAnchorBtn!.trigger('click')
-    expect(setCenterAnchorSpy).toHaveBeenCalledWith('window')
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHoverCenterAnchor: 'window' })
 
     // Auto-hide delay slider previews on input without IPC spam and commits once on change
+    patchImmersiveSpy.mockClear()
     const hideDelayRange = wrapper.get('[data-testid="immersive-toolbar-hide-delay-range"]')
     expect(hideDelayRange.attributes('aria-label')).toBe('移出收起延迟')
     const hideDelayInputEl = hideDelayRange.element as HTMLInputElement
@@ -205,54 +182,54 @@ describe('WindowBehaviorCard.vue', () => {
     await hideDelayRange.trigger('input')
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0.9s')
-    expect(setHideDelaySpy).not.toHaveBeenCalled()
+    expect(patchImmersiveSpy).not.toHaveBeenCalled()
 
     hideDelayInputEl.value = '1500'
     await hideDelayRange.trigger('input')
     await hideDelayRange.trigger('change')
-    expect(setHideDelaySpy).toHaveBeenCalledTimes(1)
-    expect(setHideDelaySpy).toHaveBeenLastCalledWith(1500)
+    expect(patchImmersiveSpy).toHaveBeenCalledTimes(1)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveToolbarHideDelayMs: 1500 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('1.5s')
 
     await hideDelayRange.setValue('0')
-    expect(setHideDelaySpy).toHaveBeenLastCalledWith(0)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveToolbarHideDelayMs: 0 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0s')
 
     await wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').trigger('click')
-    expect(setHideDelaySpy).toHaveBeenLastCalledWith(200)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveToolbarHideDelayMs: 200 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0.2s')
 
     const fullAreaBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '整条顶边')
     expect(fullAreaBtn).toBeDefined()
     await fullAreaBtn!.trigger('click')
-    expect(setAreaSpy).toHaveBeenCalledWith('full')
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHoverArea: 'full' })
     await wrapper.vm.$nextTick()
     // Center anchor sub-option hides when full top edge is selected
     expect(wrapper.find('[data-testid="immersive-hover-center-anchor-row"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="immersive-hover-delay-inc"]').trigger('click')
-    expect(setDelaySpy).toHaveBeenLastCalledWith(300)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHoverDelayMs: 300 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-hover-delay-reset"]').text()).toBe('0.3s')
 
     await wrapper.get('[data-testid="immersive-hover-delay-reset"]').trigger('click')
-    expect(setDelaySpy).toHaveBeenLastCalledWith(200)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHoverDelayMs: 200 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-hover-delay-reset"]').text()).toBe('0.2s')
 
     await wrapper.get('[data-testid="immersive-hover-delay-dec"]').trigger('click')
     await wrapper.get('[data-testid="immersive-hover-delay-dec"]').trigger('click')
-    expect(setDelaySpy).toHaveBeenLastCalledWith(0)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHoverDelayMs: 0 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-hover-delay-reset"]').text()).toBe('0s (立即)')
 
     const shortcutBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '仅快捷键')
     expect(shortcutBtn).toBeDefined()
     await shortcutBtn!.trigger('click')
-    expect(setTriggerSpy).toHaveBeenCalledWith('shortcut')
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveToolbarTrigger: 'shortcut' })
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).not.toContain('悬停触发范围')
     expect(wrapper.find('[data-testid="immersive-toolbar-hide-delay-row"]').exists()).toBe(false)
@@ -276,10 +253,10 @@ describe('WindowBehaviorCard.vue', () => {
       platform: 'win32',
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
-    const setDragHeightSpy = vi
-      .spyOn(store, 'setImmersiveDragAreaHeightPx')
-      .mockImplementation(async (heightPx) => {
-        store.appSettings.immersiveDragAreaHeightPx = heightPx
+    const patchImmersiveSpy = vi
+      .spyOn(store, 'patchImmersiveSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -291,19 +268,19 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.get('[data-testid="immersive-drag-area-reset"]').text()).toBe('12px')
 
     await wrapper.get('[data-testid="immersive-drag-area-inc"]').trigger('click')
-    expect(setDragHeightSpy).toHaveBeenLastCalledWith(16)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveDragAreaHeightPx: 16 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-drag-area-reset"]').text()).toBe('16px')
 
     await wrapper.get('[data-testid="immersive-drag-area-reset"]').trigger('click')
-    expect(setDragHeightSpy).toHaveBeenLastCalledWith(12)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveDragAreaHeightPx: 12 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-drag-area-reset"]').text()).toBe('12px')
 
     for (let i = 0; i < 3; i += 1) {
       await wrapper.get('[data-testid="immersive-drag-area-dec"]').trigger('click')
     }
-    expect(setDragHeightSpy).toHaveBeenLastCalledWith(0)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveDragAreaHeightPx: 0 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-drag-area-reset"]').text()).toBe('关闭')
   })
@@ -321,10 +298,10 @@ describe('WindowBehaviorCard.vue', () => {
       platform: 'win32',
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
-    const setOpacitySpy = vi
-      .spyOn(store, 'setImmersiveHandleOpacity')
-      .mockImplementation(async (opacity) => {
-        store.appSettings.immersiveHandleOpacity = opacity
+    const patchImmersiveSpy = vi
+      .spyOn(store, 'patchImmersiveSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -335,17 +312,17 @@ describe('WindowBehaviorCard.vue', () => {
 
     const range = wrapper.get('[data-testid="immersive-handle-opacity-range"]')
     await range.setValue('0')
-    expect(setOpacitySpy).toHaveBeenLastCalledWith(0)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHandleOpacity: 0 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-handle-opacity-reset"]').text()).toBe('0%')
 
     await range.setValue('0.35')
-    expect(setOpacitySpy).toHaveBeenLastCalledWith(0.35)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHandleOpacity: 0.35 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-handle-opacity-reset"]').text()).toBe('35%')
 
     await wrapper.get('[data-testid="immersive-handle-opacity-reset"]').trigger('click')
-    expect(setOpacitySpy).toHaveBeenLastCalledWith(0.5)
+    expect(patchImmersiveSpy).toHaveBeenLastCalledWith({ immersiveHandleOpacity: 0.5 })
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="immersive-handle-opacity-reset"]').text()).toBe('50%')
   })
@@ -368,10 +345,12 @@ describe('WindowBehaviorCard.vue', () => {
       currentUrl: 'https://game.granbluefantasy.jp/#quest/assist',
     })
 
-    const setCompanionSpy = vi
-      .spyOn(store, 'setCompanionStartPage')
-      .mockImplementation(async (cfg) => {
-        store.appSettings.companionStartPage = { ...cfg }
+    const patchNavSpy = vi
+      .spyOn(store, 'patchNavigationSettings')
+      .mockImplementation(async (patch) => {
+        if (patch.companionStartPage) {
+          store.appSettings.companionStartPage = { ...patch.companionStartPage }
+        }
         return { ...store.appSettings }
       })
 
@@ -385,12 +364,16 @@ describe('WindowBehaviorCard.vue', () => {
     const mypageBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === 'Mypage')
     expect(mypageBtn).toBeDefined()
     await mypageBtn!.trigger('click')
-    expect(setCompanionSpy).toHaveBeenLastCalledWith({ mode: 'mypage', customUrl: '' })
+    expect(patchNavSpy).toHaveBeenLastCalledWith({
+      companionStartPage: { mode: 'mypage', customUrl: '' },
+    })
 
     const customBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '自定义')
     expect(customBtn).toBeDefined()
     await customBtn!.trigger('click')
-    expect(setCompanionSpy).toHaveBeenLastCalledWith({ mode: 'custom', customUrl: '' })
+    expect(patchNavSpy).toHaveBeenLastCalledWith({
+      companionStartPage: { mode: 'custom', customUrl: '' },
+    })
     await wrapper.vm.$nextTick()
 
     const urlInput = wrapper.get('[data-testid="companion-start-custom-url"]')
@@ -403,26 +386,30 @@ describe('WindowBehaviorCard.vue', () => {
     await urlInput.setValue('javascript:alert(1)')
     expect(wrapper.text()).toContain(translate('zh', 'settings.window.companionStartInvalidUrl'))
     expect(saveBtn.attributes('disabled')).toBeDefined()
-    const callsBeforeInvalidBlur = setCompanionSpy.mock.calls.length
+    const callsBeforeInvalidBlur = patchNavSpy.mock.calls.length
     await urlInput.trigger('blur')
-    expect(setCompanionSpy.mock.calls.length).toBe(callsBeforeInvalidBlur)
+    expect(patchNavSpy.mock.calls.length).toBe(callsBeforeInvalidBlur)
 
     await urlInput.setValue('https://gbf.wiki/Main_Page')
     expect(saveBtn.attributes('disabled')).toBeUndefined()
     expect(saveBtn.text()).toBe(translate('zh', 'settings.window.companionStartSave'))
     await saveBtn.trigger('click')
-    expect(setCompanionSpy).toHaveBeenLastCalledWith({
-      mode: 'custom',
-      customUrl: 'https://gbf.wiki/Main_Page',
+    expect(patchNavSpy).toHaveBeenLastCalledWith({
+      companionStartPage: {
+        mode: 'custom',
+        customUrl: 'https://gbf.wiki/Main_Page',
+      },
     })
     await wrapper.vm.$nextTick()
     expect(saveBtn.text()).toBe(translate('zh', 'settings.window.companionStartSaved'))
     expect(saveBtn.attributes('disabled')).toBeDefined()
 
     await fillBtn.trigger('click')
-    expect(setCompanionSpy).toHaveBeenLastCalledWith({
-      mode: 'custom',
-      customUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+    expect(patchNavSpy).toHaveBeenLastCalledWith({
+      companionStartPage: {
+        mode: 'custom',
+        customUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+      },
     })
 
     // Switching away and back resets an unsaved invalid draft to the persisted customUrl
@@ -451,16 +438,10 @@ describe('WindowBehaviorCard.vue', () => {
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
 
-    const setVisibleSpy = vi
-      .spyOn(store, 'setAddressBarVisible')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.addressBarVisible = enabled
-        return { ...store.appSettings }
-      })
-    const setSearchSpy = vi
-      .spyOn(store, 'setAddressBarSearchEngine')
-      .mockImplementation(async (engine) => {
-        store.appSettings.addressBarSearchEngine = engine
+    const patchTopBarSpy = vi
+      .spyOn(store, 'patchTopBarSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -473,12 +454,12 @@ describe('WindowBehaviorCard.vue', () => {
 
     const toggle = row.get('button[role="switch"]')
     await toggle.trigger('click')
-    expect(setVisibleSpy).toHaveBeenCalledWith(true)
+    expect(patchTopBarSpy).toHaveBeenCalledWith({ addressBarVisible: true })
 
     const bingBtn = row.findAll('button').find((btn) => btn.text().trim() === 'Bing')
     expect(bingBtn).toBeDefined()
     await bingBtn!.trigger('click')
-    expect(setSearchSpy).toHaveBeenCalledWith('bing')
+    expect(patchTopBarSpy).toHaveBeenCalledWith({ addressBarSearchEngine: 'bing' })
     // Duplicate quick-sites management UI has been consolidated into BookmarksTab
     expect(wrapper.find('[data-testid="quick-sites-toggle"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="quick-sites-panel"]').exists()).toBe(false)
@@ -498,16 +479,10 @@ describe('WindowBehaviorCard.vue', () => {
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
 
-    const setTierSpy = vi
-      .spyOn(store, 'setTopChromeTier')
-      .mockImplementation(async (tier) => {
-        store.appSettings.topChromeTier = tier
-        return { ...store.appSettings }
-      })
-    const setOrderSpy = vi
-      .spyOn(store, 'setTopChromeOrder')
-      .mockImplementation(async (order) => {
-        store.appSettings.topChromeOrder = order
+    const patchTopBarSpy = vi
+      .spyOn(store, 'patchTopBarSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -524,11 +499,13 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="top-chrome-order-row"]').exists()).toBe(false)
 
-    // Clicking Bookmarks directly enables bookmarks-only (order -> bookmarks-first, tier -> 1)
+    // Clicking Bookmarks directly enables bookmarks-only in ONE atomic patch (order -> bookmarks-first, tier -> 1)
     await bookmarksBtn.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setOrderSpy).toHaveBeenLastCalledWith('bookmarks-first')
-    expect(setTierSpy).toHaveBeenLastCalledWith(1)
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith({
+      topChromeOrder: 'bookmarks-first',
+      topChromeTier: 1,
+    })
     expect(addressBtn.attributes('aria-pressed')).toBe('false')
     expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
     // Bookmarks-only still has no dedicated address row -> inline toolbar address toggle stays visible
@@ -538,7 +515,7 @@ describe('WindowBehaviorCard.vue', () => {
     // Clicking Address opens both rows (tier -> 2): hides inline toggle, reveals row order control
     await addressBtn.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setTierSpy).toHaveBeenLastCalledWith(2)
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 2 })
     expect(addressBtn.attributes('aria-pressed')).toBe('true')
     expect(bookmarksBtn.attributes('aria-pressed')).toBe('true')
     expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(false)
@@ -551,12 +528,12 @@ describe('WindowBehaviorCard.vue', () => {
     expect(addressTopBtn).toBeDefined()
     await addressTopBtn!.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setOrderSpy).toHaveBeenLastCalledWith('address-first')
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeOrder: 'address-first' })
 
     // Unchecking Bookmarks while both are shown collapses cleanly to address-only (tier -> 1)
     await bookmarksBtn.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setTierSpy).toHaveBeenLastCalledWith(1)
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 1 })
     expect(addressBtn.attributes('aria-pressed')).toBe('true')
     expect(bookmarksBtn.attributes('aria-pressed')).toBe('false')
     expect(wrapper.find('[data-testid="top-chrome-order-row"]').exists()).toBe(false)
@@ -565,17 +542,17 @@ describe('WindowBehaviorCard.vue', () => {
     // Unchecking Address collapses back to single row (tier -> 0) and restores inline toggle
     await addressBtn.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setTierSpy).toHaveBeenLastCalledWith(0)
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith({ topChromeTier: 0 })
     expect(wrapper.find('[data-testid="inline-address-bar-row"]').exists()).toBe(true)
 
     // Rapid consecutive clicks on Bookmarks then Address serialize cleanly instead of racing to tier 1
-    let releaseFirstOrder!: () => void
-    const firstOrderGate = new Promise<void>((resolve) => {
-      releaseFirstOrder = resolve
+    let releaseFirstPatch!: () => void
+    const firstPatchGate = new Promise<void>((resolve) => {
+      releaseFirstPatch = resolve
     })
-    setOrderSpy.mockImplementationOnce(async (order) => {
-      await firstOrderGate
-      store.appSettings.topChromeOrder = order
+    patchTopBarSpy.mockImplementationOnce(async (patch) => {
+      await firstPatchGate
+      Object.assign(store.appSettings, patch)
       return { ...store.appSettings }
     })
     store.appSettings.topChromeOrder = 'address-first'
@@ -583,7 +560,7 @@ describe('WindowBehaviorCard.vue', () => {
 
     void bookmarksBtn.trigger('click')
     void addressBtn.trigger('click')
-    releaseFirstOrder()
+    releaseFirstPatch()
     await new Promise((resolve) => setTimeout(resolve, 0))
     await wrapper.vm.$nextTick()
     expect(store.appSettings.topChromeOrder).toBe('bookmarks-first')
@@ -605,10 +582,10 @@ describe('WindowBehaviorCard.vue', () => {
       platform: 'win32',
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
-    const setAutoSnapSpy = vi
-      .spyOn(store, 'setWindowAutoSnapEnabled')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.windowAutoSnapEnabled = enabled
+    const patchWindowSpy = vi
+      .spyOn(store, 'patchWindowSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -625,7 +602,7 @@ describe('WindowBehaviorCard.vue', () => {
 
     await toggle.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setAutoSnapSpy).toHaveBeenCalledWith(false)
+    expect(patchWindowSpy).toHaveBeenCalledWith({ windowAutoSnapEnabled: false })
     expect(toggle.attributes('aria-checked')).toBe('false')
   })
 
@@ -643,16 +620,10 @@ describe('WindowBehaviorCard.vue', () => {
     })
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
 
-    const setOpacitySpy = vi
-      .spyOn(store, 'setWindowOpacity')
-      .mockImplementation(async (opacity) => {
-        store.appSettings.windowOpacity = opacity
-        return { ...store.appSettings }
-      })
-    const setOnlyUnfocusedSpy = vi
-      .spyOn(store, 'setWindowOpacityOnlyWhenUnfocused')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.windowOpacityOnlyWhenUnfocused = enabled
+    const patchWindowSpy = vi
+      .spyOn(store, 'patchWindowSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -670,17 +641,17 @@ describe('WindowBehaviorCard.vue', () => {
     expect(slider.attributes('max')).toBe('1')
     await slider.setValue('0.05')
     await wrapper.vm.$nextTick()
-    expect(setOpacitySpy).toHaveBeenCalledWith(0.05)
+    expect(patchWindowSpy).toHaveBeenCalledWith({ windowOpacity: 0.05 })
     expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('5%')
 
     const unfocusedToggle = wrapper.get('[data-testid="window-opacity-unfocused-toggle"]')
     await unfocusedToggle.trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setOnlyUnfocusedSpy).toHaveBeenCalledWith(true)
+    expect(patchWindowSpy).toHaveBeenCalledWith({ windowOpacityOnlyWhenUnfocused: true })
 
     await wrapper.get('[data-testid="window-opacity-reset"]').trigger('click')
     await wrapper.vm.$nextTick()
-    expect(setOpacitySpy).toHaveBeenCalledWith(1)
+    expect(patchWindowSpy).toHaveBeenCalledWith({ windowOpacity: 1 })
     expect(wrapper.get('[data-testid="window-opacity-reset"]').text()).toBe('100%')
   })
 
@@ -725,10 +696,10 @@ describe('WindowBehaviorCard.vue', () => {
     expect(interactionCard.text()).toContain(translate('zh', 'settings.interaction.title'))
 
     // Default 100% opacity keeps the unfocused-only sub-panel hidden until dimmed or enabled
-    const setOnlyUnfocusedSpy = vi
-      .spyOn(store, 'setWindowOpacityOnlyWhenUnfocused')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.windowOpacityOnlyWhenUnfocused = enabled
+    const patchWindowSpy = vi
+      .spyOn(store, 'patchWindowSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
     expect(windowCard.find('[data-testid="window-opacity-unfocused-panel"]').exists()).toBe(false)
@@ -739,9 +710,9 @@ describe('WindowBehaviorCard.vue', () => {
       unfocusedPanel.get('[data-testid="window-opacity-unfocused-toggle"]').attributes('aria-label'),
     ).toBe(translate('zh', 'settings.window.windowOpacityOnlyWhenUnfocused'))
     await unfocusedPanel.get('.cursor-pointer').trigger('click')
-    expect(setOnlyUnfocusedSpy).toHaveBeenLastCalledWith(true)
+    expect(patchWindowSpy).toHaveBeenLastCalledWith({ windowOpacityOnlyWhenUnfocused: true })
     await unfocusedPanel.get('.cursor-pointer').trigger('click')
-    expect(setOnlyUnfocusedSpy).toHaveBeenLastCalledWith(false)
+    expect(patchWindowSpy).toHaveBeenLastCalledWith({ windowOpacityOnlyWhenUnfocused: false })
 
     // Restoring 100% while unfocused-only is still off hides the sub-panel again
     store.appSettings.windowOpacity = 1

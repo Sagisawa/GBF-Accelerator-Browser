@@ -122,10 +122,10 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
         store.appSettings = { ...store.appSettings, theme }
         return store.appSettings
       })
-    const setGameEntrySpy = vi
-      .spyOn(store, 'setGameEntry')
-      .mockImplementation(async (entry) => {
-        store.appSettings = { ...store.appSettings, gameEntry: entry }
+    const patchGeneralSpy = vi
+      .spyOn(store, 'patchGeneralSettings')
+      .mockImplementation(async (patch) => {
+        store.appSettings = { ...store.appSettings, ...patch }
         return store.appSettings
       })
     const completeOnboardingSpy = vi
@@ -142,7 +142,7 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
       wrapper,
       store,
       setThemeSpy,
-      setGameEntrySpy,
+      patchGeneralSpy,
       completeOnboardingSpy,
       applyConfigPatchSpy,
     }
@@ -238,7 +238,7 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
   })
 
   it('supports switching theme and game entry on Step 1 and completing via Quick Finish', async () => {
-    const { wrapper, setThemeSpy, setGameEntrySpy, completeOnboardingSpy } = mountWizard({
+    const { wrapper, setThemeSpy, patchGeneralSpy, completeOnboardingSpy } = mountWizard({
       goConfig: { direct_mode: false, upstream_proxy: 'auto' },
     })
 
@@ -252,7 +252,7 @@ describe('OnboardingOverlay.vue 3-step wizard navigation', () => {
     await wrapper.get('[data-testid="onboarding-entry-steam"]').trigger('click')
     await wrapper.get('[data-testid="onboarding-quick-finish-btn"]').trigger('click')
 
-    expect(setGameEntrySpy).toHaveBeenCalledWith('steam')
+    expect(patchGeneralSpy).toHaveBeenCalledWith({ gameEntry: 'steam' })
     expect(completeOnboardingSpy).toHaveBeenCalledWith(true)
   })
 

@@ -1,3 +1,4 @@
+import type { AppSettingsGroupPatchPayload, BossKeySettingsPatch } from './appSettingsSchema'
 import type {
   BookmarkConfig,
   BookmarkImportResult,
@@ -47,18 +48,13 @@ import type { IpcChannel, IpcSenderPolicy } from './ipcChannelPolicy'
 import { IPC_CHANNEL_SENDER_POLICY } from './ipcChannelPolicy'
 import type {
   ActiveRightTab,
-  AddressBarSearchEngine,
-  AppLanguage,
   AppMeta,
   AppSettings,
-  AppTheme,
-  BossKeyConfig,
   CacheDirAccessStatus,
   CacheDirMigrationInput,
   CacheDirMigrationPreview,
   CacheDirMigrationProgress,
   CacheDirMigrationResult,
-  CompanionStartPageConfig,
   CompanionTitlebarActionPayload,
   CompanionTitlebarMaxButtonState,
   CompanionTitlebarState,
@@ -70,16 +66,11 @@ import type {
   EngineInfo,
   EngineReconnectResult,
   ExperimentalSectionId,
-  GameEntryId,
   GpuStatusQueryOptions,
   GpuStatusSnapshot,
   GreeTouchEmulationMode,
-  HomePageConfig,
   ImmersiveHandleDragSource,
   ImmersiveHandleOverlayState,
-  ImmersiveHoverArea,
-  ImmersiveHoverCenterAnchor,
-  ImmersiveToolbarTriggerMode,
   LayoutState,
   LogEntry,
   ManagedProxyState,
@@ -87,27 +78,21 @@ import type {
   ProfileActionResult,
   ProfileInfo,
   QuickSiteFaviconMap,
-  QuickSiteItem,
   RenameProfileInput,
   ReorderProfilesInput,
   SetProfileDockModeInput,
   SetProfileGameEntryInput,
   TarouHostStatus,
   TarouViewTarget,
-  ToolPanelAttachmentMode,
   ToolbarMoreMenuOptions,
   TopChromeMotionPayload,
-  TopChromeOrder,
-  TopChromeTier,
   TopToastOverlayState,
-  TrackpadSwipeBackDirection,
   UpdateDialogAction,
   UpdateDialogActionPayload,
   UpdateDialogSnapshot,
   UpdateStatusState,
   WindowDockSide,
 } from './types'
-import type { TopToolbarConfig } from './toolbar'
 import type {
   ImportUserscriptResult,
   UserscriptActionResult,
@@ -239,107 +224,22 @@ export interface IpcInvokeContract {
   }
   [IPC_CHANNELS.APP_OPEN_REPO]: { args: []; result: { ok: boolean; error?: string } }
   [IPC_CHANNELS.APP_GET_SETTINGS]: { args: []; result: AppSettings }
-  [IPC_CHANNELS.APP_COMPLETE_ONBOARDING]: { args: [completed?: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_GAME_ENTRY]: { args: [entry: GameEntryId]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_THEME]: { args: [theme: AppTheme]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_LANGUAGE]: { args: [language: AppLanguage]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE]: { args: [scale: number]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND]: {
-    args: [enabled: boolean]
+  [IPC_CHANNELS.APP_PATCH_SETTINGS]: {
+    args: [payload: AppSettingsGroupPatchPayload]
+    result: AppSettings
+  }
+  [IPC_CHANNELS.APP_COMPLETE_ONBOARDING]: {
+    args: [completed?: boolean]
     result: AppSettings
   }
   [IPC_CHANNELS.APP_UPDATE_BOSS_KEY]: {
-    args: [patch: Partial<BossKeyConfig>]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES]: { args: [enabled: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_DEBUG_MODE]: { args: [enabled: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_HOME_PAGE]: { args: [homePage: HomePageConfig]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_COMPANION_START_PAGE]: {
-    args: [config: CompanionStartPageConfig]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED]: { args: [enabled: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED]: { args: [enabled: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION]: {
-    args: [direction: TrackpadSwipeBackDirection]
+    args: [patch: BossKeySettingsPatch]
     result: AppSettings
   }
   [IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS]: {
     args: []
     result: { systemSwipeBetweenPages: boolean }
   }
-  [IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT]: {
-    args: [mode: ToolPanelAttachmentMode]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER]: {
-    args: [mode: ImmersiveToolbarTriggerMode]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS]: { args: [delayMs: number]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA]: {
-    args: [area: ImmersiveHoverArea]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR]: {
-    args: [anchor: ImmersiveHoverCenterAnchor]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS]: {
-    args: [delayMs: number]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX]: {
-    args: [heightPx: number]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY]: { args: [opacity: number]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_WINDOW_OPACITY]: { args: [opacity: number]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED]: {
-    args: [enabled: boolean]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE]: { args: [enabled: boolean]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE]: {
-    args: [engine: AddressBarSearchEngine]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES]: {
-    args: [sites: QuickSiteItem[]]
-    result: AppSettings
-  }
-  [IPC_CHANNELS.APP_SET_TOP_CHROME_TIER]: { args: [tier: TopChromeTier]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER]: { args: [order: TopChromeOrder]; result: AppSettings }
-  [IPC_CHANNELS.APP_SET_TOP_TOOLBAR]: { args: [config: TopToolbarConfig]; result: AppSettings }
   [IPC_CHANNELS.QUICK_SITE_FAVICONS_GET]: {
     args: [payload?: { retryUrls?: unknown }]
     result: QuickSiteFaviconMap

@@ -139,7 +139,7 @@ onBeforeUnmount(() => {
         :label="t('settings.update.autoCheckLabel')"
         :description="t('settings.update.autoCheckHint')"
         :model-value="store.appSettings.autoCheckUpdates"
-        @update:model-value="store.setAutoCheckUpdates($event)"
+        @update:model-value="store.patchGeneralSettings({ autoCheckUpdates: $event })"
       />
 
       <div

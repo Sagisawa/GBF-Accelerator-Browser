@@ -3,34 +3,23 @@ import path from 'node:path'
 import { globalShortcut } from 'electron'
 import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar'
 import {
-  applyLegacyToolbarFlagsToConfig,
-  areTopToolbarConfigsEqual,
-  cloneTopToolbarConfig,
-  createDefaultTopToolbarConfig,
-  extractLegacyToolbarFlags,
-  sanitizeTopToolbarConfig,
-  type TopToolbarConfig,
-} from '@shared/toolbar'
+  applyAppSettingsFieldPatch,
+  areQuickSiteListsEqual,
+  cloneAppSettings,
+  createDefaultAppSettings,
+  pickAppSettingsGroupPatch,
+  sanitizeAppSettings,
+  sanitizeBossKeyConfig,
+  serializePersistedAppSettings,
+  type AppSettingsGroupName,
+  type AppSettingsGroupPatchMap,
+  type AppSettingsPatch,
+  type PersistedAppSettings,
+} from '@shared/appSettingsSchema'
+import { translate } from '@shared/i18n'
+import type { TopToolbarConfig } from '@shared/toolbar'
 import {
-  clampImmersiveDragAreaHeightPx,
-  clampImmersiveHandleOpacity,
-  clampPanelFontScale,
-  clampWindowOpacity,
-  clampImmersiveHoverDelayMs,
-  clampImmersiveToolbarHideDelayMs,
-  DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
-  DEFAULT_COMPANION_START_PAGE,
-  DEFAULT_HOME_PAGE,
-  DEFAULT_TOP_CHROME_ORDER,
-  DEFAULT_TOP_CHROME_TIER,
-  sanitizeAddressBarQuickSites,
-  sanitizeCompanionStartPage,
-  sanitizeGameEntry,
-  sanitizeHomePage,
-  sanitizeAddressBarSearchEngine,
-  sanitizeTopChromeOrder,
-  sanitizeTopChromeTier,
   type AddressBarSearchEngine,
   type AppLanguage,
   type AppSettings,
@@ -48,13 +37,48 @@ import {
   type TopChromeTier,
   type TrackpadSwipeBackDirection,
 } from '@shared/types'
-import { normalizeAppLanguage, translate } from '@shared/i18n'
 import {
   AtomicJsonWriter,
   isPlainJsonObject,
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
+
+export {
+  defaultTrackpadSwipeEnabled,
+  sanitizeAppLanguage,
+  sanitizeAppSettings,
+  sanitizeAppTheme,
+  sanitizeBossKeyConfig,
+  sanitizeBossKeyPatch,
+  sanitizeIgnoredUpdateVersion,
+  sanitizeImmersiveDragAreaHeightPx,
+  sanitizeImmersiveHandleOpacity,
+  sanitizeImmersiveHoverArea,
+  sanitizeImmersiveHoverCenterAnchor,
+  sanitizeImmersiveHoverDelayMs,
+  sanitizeImmersiveToolbarHideDelayMs,
+  sanitizeImmersiveToolbarTrigger,
+  sanitizePanelFontScale,
+  sanitizeToolPanelAttachment,
+  sanitizeTrackpadSwipeBackDirection,
+  sanitizeTrackpadSwipeEnabled,
+  sanitizeWindowOpacity,
+} from '@shared/appSettingsSchema'
+
+export type AppSettingsChangeGroup =
+  | AppSettingsGroupName
+  | 'bossKey'
+  | 'onboarding'
+  | 'import'
+  | 'reset'
+  | 'internal'
+
+export interface AppSettingsChangeMeta {
+  group: AppSettingsChangeGroup
+  /** Changed setting key names only (never contains values, URLs, or accelerators). */
+  changedKeys: readonly string[]
+}
 
 export interface GlobalShortcutAdapter {
   register(accelerator: string, callback: () => void): boolean
@@ -68,258 +92,13 @@ const DEFAULT_SHORTCUT_ADAPTER: GlobalShortcutAdapter = {
   unregisterAll: () => globalShortcut.unregisterAll(),
 }
 
-interface PersistedAppSettings {
-  onboardingCompleted: boolean
-  gameEntry?: GameEntryId
-  theme?: AppTheme
-  language?: AppLanguage
-  panelFontScale?: number
-  keepRunningInBackground?: boolean
-  bossKey: BossKeyConfig
-  autoCheckUpdates?: boolean
-  ignoredUpdateVersion?: string | null
-  debugMode?: boolean
-  homePage?: HomePageConfig
-  companionStartPage?: CompanionStartPageConfig
-  tarouToolbarButtonEnabled?: boolean
-  userscriptsToolbarButtonEnabled?: boolean
-  customExtensionsToolbarButtonEnabled?: boolean
-  overlayPersistentWhenUnfocused?: boolean
-  windowAutoSnapEnabled?: boolean
-  raidIdAutoPasteEnabled?: boolean
-  trackpadSwipeEnabled?: boolean
-  trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
-  toolPanelAttachment?: ToolPanelAttachmentMode
-  immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
-  immersiveHoverDelayMs?: number
-  immersiveHoverArea?: ImmersiveHoverArea
-  immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
-  immersiveToolbarHideDelayMs?: number
-  immersiveDragAreaHeightPx?: number
-  immersiveHandleOpacity?: number
-  windowOpacity?: number
-  windowOpacityOnlyWhenUnfocused?: boolean
-  extensionInGameToastEnabled?: boolean
-  extensionDesktopNotificationEnabled?: boolean
-  addressBarVisible?: boolean
-  addressBarSearchEngine?: AddressBarSearchEngine
-  addressBarQuickSites?: QuickSiteItem[]
-  topChromeTier?: TopChromeTier
-  topChromeOrder?: TopChromeOrder
-  topToolbar?: TopToolbarConfig
-}
-
-export function sanitizeToolPanelAttachment(raw: unknown): ToolPanelAttachmentMode {
-  return raw === 'inline' ? 'inline' : 'detached'
-}
-
-/**
- * macOS ships the gesture enabled: it is the platform the feature exists for, and a
- * default-off toggle means nobody discovers it. Other platforms have no NSEvent monitor,
- * so they stay off and the UI is not even rendered.
- */
-export function defaultTrackpadSwipeEnabled(): boolean {
-  return process.platform === 'darwin'
-}
-
-/**
- * macOS-only feature: the native scroll-swipe monitor is never registered on other
- * platforms and the settings card is not rendered there, so a profile imported from a
- * Mac must not be able to leave `trackpadSwipeEnabled: true` behind elsewhere — it would
- * surface in diagnostics as "enabled" while no monitor exists, and the UI offers no way
- * to turn it off.
- */
-export function sanitizeTrackpadSwipeEnabled(raw: unknown): boolean {
-  if (process.platform !== 'darwin') return false
-  return typeof raw === 'boolean' ? raw : defaultTrackpadSwipeEnabled()
-}
-
-export function sanitizeTrackpadSwipeBackDirection(raw: unknown): TrackpadSwipeBackDirection {
-  return raw === 'right' ? 'right' : 'left'
-}
-
-export function sanitizeImmersiveToolbarTrigger(raw: unknown): ImmersiveToolbarTriggerMode {
-  return raw === 'hover' || raw === 'shortcut' ? raw : 'handle'
-}
-
-export function sanitizeImmersiveHoverArea(raw: unknown): ImmersiveHoverArea {
-  return raw === 'full' ? 'full' : 'center'
-}
-
-export function sanitizeImmersiveHoverCenterAnchor(raw: unknown): ImmersiveHoverCenterAnchor {
-  return raw === 'window' ? 'window' : 'main'
-}
-
-export function sanitizeImmersiveHoverDelayMs(raw: unknown): number {
-  return clampImmersiveHoverDelayMs(raw)
-}
-
-export function sanitizeImmersiveToolbarHideDelayMs(raw: unknown): number {
-  return clampImmersiveToolbarHideDelayMs(raw)
-}
-
-export function sanitizeImmersiveDragAreaHeightPx(raw: unknown): number {
-  return clampImmersiveDragAreaHeightPx(raw)
-}
-
-export function sanitizeImmersiveHandleOpacity(raw: unknown): number {
-  return clampImmersiveHandleOpacity(raw)
-}
-
-export function sanitizeWindowOpacity(raw: unknown): number {
-  return clampWindowOpacity(raw)
-}
-
-export function sanitizeAppTheme(raw: unknown): AppTheme {
-  return raw === 'dark' ? 'dark' : 'light'
-}
-
-export function sanitizeAppLanguage(raw: unknown): AppLanguage {
-  return normalizeAppLanguage(raw)
-}
-
-export function sanitizePanelFontScale(raw: unknown): number {
-  return clampPanelFontScale(raw)
-}
-
-export function sanitizeIgnoredUpdateVersion(raw: unknown): string | null {
-  if (typeof raw !== 'string') return null
-  const trimmed = raw.trim()
-  if (!trimmed || trimmed.length > 64) return null
-  return trimmed
-}
-
-export function sanitizeBossKeyConfig(raw: unknown): BossKeyConfig {
-  if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_BOSS_KEY_CONFIG }
-  }
-  const obj = raw as Record<string, unknown>
-  const rawAccel = typeof obj.accelerator === 'string' ? obj.accelerator.trim() : ''
-  const accelerator =
-    rawAccel.length > 0 && rawAccel.length <= 64 ? rawAccel : DEFAULT_BOSS_KEY_CONFIG.accelerator
-  return {
-    enabled: typeof obj.enabled === 'boolean' ? obj.enabled : DEFAULT_BOSS_KEY_CONFIG.enabled,
-    accelerator,
-    muteOnHide:
-      typeof obj.muteOnHide === 'boolean' ? obj.muteOnHide : DEFAULT_BOSS_KEY_CONFIG.muteOnHide,
-  }
-}
-
-export function sanitizeAppSettings(raw: unknown): AppSettings {
-  if (!raw || typeof raw !== 'object') {
-    return {
-      ...DEFAULT_APP_SETTINGS,
-      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
-      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
-      homePage: { ...DEFAULT_HOME_PAGE },
-      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
-      addressBarQuickSites: [],
-      topChromeTier: DEFAULT_TOP_CHROME_TIER,
-      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
-      topToolbar: createDefaultTopToolbarConfig(),
-    }
-  }
-  const obj = raw as Record<string, unknown>
-  const legacyTarouToolbar =
-    typeof obj.tarouToolbarButtonEnabled === 'boolean'
-      ? obj.tarouToolbarButtonEnabled
-      : DEFAULT_APP_SETTINGS.tarouToolbarButtonEnabled
-  const legacyUserscriptsToolbar =
-    typeof obj.userscriptsToolbarButtonEnabled === 'boolean'
-      ? obj.userscriptsToolbarButtonEnabled
-      : DEFAULT_APP_SETTINGS.userscriptsToolbarButtonEnabled
-  const legacyCustomExtToolbar =
-    typeof obj.customExtensionsToolbarButtonEnabled === 'boolean'
-      ? obj.customExtensionsToolbarButtonEnabled
-      : DEFAULT_APP_SETTINGS.customExtensionsToolbarButtonEnabled
-  const topToolbar = sanitizeTopToolbarConfig(obj.topToolbar, {
-    tarouToolbarButtonEnabled: legacyTarouToolbar,
-    userscriptsToolbarButtonEnabled: legacyUserscriptsToolbar,
-    customExtensionsToolbarButtonEnabled: legacyCustomExtToolbar,
-  })
-  const syncedLegacyFlags = extractLegacyToolbarFlags(topToolbar)
-  return {
-    onboardingCompleted:
-      typeof obj.onboardingCompleted === 'boolean'
-        ? obj.onboardingCompleted
-        : DEFAULT_APP_SETTINGS.onboardingCompleted,
-    gameEntry: sanitizeGameEntry(obj.gameEntry),
-    theme: sanitizeAppTheme(obj.theme),
-    language: sanitizeAppLanguage(obj.language),
-    panelFontScale: sanitizePanelFontScale(obj.panelFontScale),
-    keepRunningInBackground:
-      typeof obj.keepRunningInBackground === 'boolean'
-        ? obj.keepRunningInBackground
-        : DEFAULT_APP_SETTINGS.keepRunningInBackground,
-    bossKey: sanitizeBossKeyConfig(obj.bossKey),
-    bossKeyRegistered: false,
-    bossKeyError: null,
-    autoCheckUpdates:
-      typeof obj.autoCheckUpdates === 'boolean'
-        ? obj.autoCheckUpdates
-        : DEFAULT_APP_SETTINGS.autoCheckUpdates,
-    ignoredUpdateVersion: sanitizeIgnoredUpdateVersion(obj.ignoredUpdateVersion),
-    debugMode: typeof obj.debugMode === 'boolean' ? obj.debugMode : DEFAULT_APP_SETTINGS.debugMode,
-    homePage: sanitizeHomePage(obj.homePage),
-    companionStartPage: sanitizeCompanionStartPage(obj.companionStartPage),
-    tarouToolbarButtonEnabled: syncedLegacyFlags.tarouToolbarButtonEnabled,
-    userscriptsToolbarButtonEnabled: syncedLegacyFlags.userscriptsToolbarButtonEnabled,
-    customExtensionsToolbarButtonEnabled: syncedLegacyFlags.customExtensionsToolbarButtonEnabled,
-    overlayPersistentWhenUnfocused:
-      typeof obj.overlayPersistentWhenUnfocused === 'boolean'
-        ? obj.overlayPersistentWhenUnfocused
-        : DEFAULT_APP_SETTINGS.overlayPersistentWhenUnfocused,
-    windowAutoSnapEnabled:
-      typeof obj.windowAutoSnapEnabled === 'boolean'
-        ? obj.windowAutoSnapEnabled
-        : DEFAULT_APP_SETTINGS.windowAutoSnapEnabled,
-    raidIdAutoPasteEnabled:
-      typeof obj.raidIdAutoPasteEnabled === 'boolean'
-        ? obj.raidIdAutoPasteEnabled
-        : DEFAULT_APP_SETTINGS.raidIdAutoPasteEnabled,
-    trackpadSwipeEnabled: sanitizeTrackpadSwipeEnabled(obj.trackpadSwipeEnabled),
-    trackpadSwipeBackDirection: sanitizeTrackpadSwipeBackDirection(
-      obj.trackpadSwipeBackDirection,
-    ),
-    toolPanelAttachment: sanitizeToolPanelAttachment(obj.toolPanelAttachment),
-    immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(obj.immersiveToolbarTrigger),
-    immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(obj.immersiveHoverDelayMs),
-    immersiveHoverArea: sanitizeImmersiveHoverArea(obj.immersiveHoverArea),
-    immersiveHoverCenterAnchor: sanitizeImmersiveHoverCenterAnchor(obj.immersiveHoverCenterAnchor),
-    immersiveToolbarHideDelayMs: sanitizeImmersiveToolbarHideDelayMs(obj.immersiveToolbarHideDelayMs),
-    immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(obj.immersiveDragAreaHeightPx),
-    immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(obj.immersiveHandleOpacity),
-    windowOpacity: sanitizeWindowOpacity(obj.windowOpacity),
-    windowOpacityOnlyWhenUnfocused:
-      typeof obj.windowOpacityOnlyWhenUnfocused === 'boolean'
-        ? obj.windowOpacityOnlyWhenUnfocused
-        : DEFAULT_APP_SETTINGS.windowOpacityOnlyWhenUnfocused,
-    extensionInGameToastEnabled:
-      typeof obj.extensionInGameToastEnabled === 'boolean'
-        ? obj.extensionInGameToastEnabled
-        : DEFAULT_APP_SETTINGS.extensionInGameToastEnabled,
-    extensionDesktopNotificationEnabled:
-      typeof obj.extensionDesktopNotificationEnabled === 'boolean'
-        ? obj.extensionDesktopNotificationEnabled
-        : DEFAULT_APP_SETTINGS.extensionDesktopNotificationEnabled,
-    addressBarVisible:
-      typeof obj.addressBarVisible === 'boolean'
-        ? obj.addressBarVisible
-        : DEFAULT_APP_SETTINGS.addressBarVisible,
-    addressBarSearchEngine: sanitizeAddressBarSearchEngine(obj.addressBarSearchEngine),
-    addressBarQuickSites: sanitizeAddressBarQuickSites(obj.addressBarQuickSites),
-    topChromeTier: sanitizeTopChromeTier(obj.topChromeTier),
-    topChromeOrder: sanitizeTopChromeOrder(obj.topChromeOrder),
-    topToolbar,
-  }
-}
-
 export class AppSettingsManager {
   private readonly userDataDir: string
   private readonly settingsPath: string
   private readonly writer: AtomicJsonWriter<PersistedAppSettings>
   private readonly shortcutAdapter: GlobalShortcutAdapter
   private settings: AppSettings
+  private lastChangeMeta: AppSettingsChangeMeta | null = null
   private registeredAccelerator: string | null = null
   private bossKeyHidden = false
   private onBossKeyTriggered?: () => void
@@ -365,23 +144,8 @@ export class AppSettingsManager {
     const hasLegacyLayout = fs.existsSync(path.join(this.userDataDir, 'layout.json'))
     const hasLegacyTarou = fs.existsSync(path.join(this.userDataDir, 'tarou-host.json'))
     const migrated: AppSettings = {
-      ...DEFAULT_APP_SETTINGS,
+      ...createDefaultAppSettings(),
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
-      // Fresh installs never pass through sanitize, so apply the platform default here too.
-      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
-      gameEntry: DEFAULT_APP_SETTINGS.gameEntry,
-      theme: DEFAULT_APP_SETTINGS.theme,
-      language: DEFAULT_APP_SETTINGS.language,
-      panelFontScale: DEFAULT_APP_SETTINGS.panelFontScale,
-      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
-      bossKeyRegistered: false,
-      bossKeyError: null,
-      homePage: { ...DEFAULT_HOME_PAGE },
-      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
-      addressBarQuickSites: [],
-      topChromeTier: DEFAULT_TOP_CHROME_TIER,
-      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
-      topToolbar: createDefaultTopToolbarConfig(),
     }
     if (migrated.onboardingCompleted) {
       this.persist(migrated)
@@ -390,99 +154,34 @@ export class AppSettingsManager {
   }
 
   private persist(target: AppSettings = this.settings, force = false): void {
-    this.writer.schedule(() => ({
-      onboardingCompleted: target.onboardingCompleted,
-      gameEntry: target.gameEntry,
-      theme: target.theme,
-      language: target.language,
-      panelFontScale: target.panelFontScale,
-      keepRunningInBackground: target.keepRunningInBackground,
-      bossKey: { ...target.bossKey },
-      autoCheckUpdates: target.autoCheckUpdates,
-      ignoredUpdateVersion: target.ignoredUpdateVersion,
-      debugMode: target.debugMode,
-      homePage: { ...target.homePage },
-      companionStartPage: { ...target.companionStartPage },
-      tarouToolbarButtonEnabled: target.tarouToolbarButtonEnabled,
-      userscriptsToolbarButtonEnabled: target.userscriptsToolbarButtonEnabled,
-      customExtensionsToolbarButtonEnabled: target.customExtensionsToolbarButtonEnabled,
-      overlayPersistentWhenUnfocused: target.overlayPersistentWhenUnfocused,
-      windowAutoSnapEnabled: target.windowAutoSnapEnabled,
-      raidIdAutoPasteEnabled: target.raidIdAutoPasteEnabled,
-      trackpadSwipeEnabled: target.trackpadSwipeEnabled,
-      trackpadSwipeBackDirection: target.trackpadSwipeBackDirection,
-      toolPanelAttachment: target.toolPanelAttachment,
-      immersiveToolbarTrigger: target.immersiveToolbarTrigger,
-      immersiveHoverDelayMs: target.immersiveHoverDelayMs,
-      immersiveHoverArea: target.immersiveHoverArea,
-      immersiveHoverCenterAnchor: target.immersiveHoverCenterAnchor,
-      immersiveToolbarHideDelayMs: target.immersiveToolbarHideDelayMs,
-      immersiveDragAreaHeightPx: target.immersiveDragAreaHeightPx,
-      immersiveHandleOpacity: target.immersiveHandleOpacity,
-      windowOpacity: target.windowOpacity,
-      windowOpacityOnlyWhenUnfocused: target.windowOpacityOnlyWhenUnfocused,
-      extensionInGameToastEnabled: target.extensionInGameToastEnabled,
-      extensionDesktopNotificationEnabled: target.extensionDesktopNotificationEnabled,
-      addressBarVisible: target.addressBarVisible,
-      addressBarSearchEngine: target.addressBarSearchEngine,
-      addressBarQuickSites: target.addressBarQuickSites.map((item) => ({ ...item })),
-      topChromeTier: target.topChromeTier,
-      topChromeOrder: target.topChromeOrder,
-      topToolbar: cloneTopToolbarConfig(target.topToolbar),
-    }), force ? { force: true } : undefined)
+    this.writer.schedule(
+      () => serializePersistedAppSettings(target),
+      force ? { force: true } : undefined,
+    )
   }
 
   flush(): void {
     this.writer.flush()
   }
 
-  private cloneSettings(): AppSettings {
-    return {
-      onboardingCompleted: this.settings.onboardingCompleted,
-      gameEntry: this.settings.gameEntry,
-      theme: this.settings.theme,
-      language: this.settings.language,
-      panelFontScale: this.settings.panelFontScale,
-      keepRunningInBackground: this.settings.keepRunningInBackground,
-      bossKey: { ...this.settings.bossKey },
-      bossKeyRegistered: this.settings.bossKeyRegistered,
-      bossKeyError: this.settings.bossKeyError,
-      autoCheckUpdates: this.settings.autoCheckUpdates,
-      ignoredUpdateVersion: this.settings.ignoredUpdateVersion,
-      debugMode: this.settings.debugMode,
-      homePage: { ...this.settings.homePage },
-      companionStartPage: { ...this.settings.companionStartPage },
-      tarouToolbarButtonEnabled: this.settings.tarouToolbarButtonEnabled,
-      userscriptsToolbarButtonEnabled: this.settings.userscriptsToolbarButtonEnabled,
-      customExtensionsToolbarButtonEnabled: this.settings.customExtensionsToolbarButtonEnabled,
-      overlayPersistentWhenUnfocused: this.settings.overlayPersistentWhenUnfocused,
-      windowAutoSnapEnabled: this.settings.windowAutoSnapEnabled,
-      raidIdAutoPasteEnabled: this.settings.raidIdAutoPasteEnabled,
-      trackpadSwipeEnabled: this.settings.trackpadSwipeEnabled,
-      trackpadSwipeBackDirection: this.settings.trackpadSwipeBackDirection,
-      toolPanelAttachment: this.settings.toolPanelAttachment,
-      immersiveToolbarTrigger: this.settings.immersiveToolbarTrigger,
-      immersiveHoverDelayMs: this.settings.immersiveHoverDelayMs,
-      immersiveHoverArea: this.settings.immersiveHoverArea,
-      immersiveHoverCenterAnchor: this.settings.immersiveHoverCenterAnchor,
-      immersiveToolbarHideDelayMs: this.settings.immersiveToolbarHideDelayMs,
-      immersiveDragAreaHeightPx: this.settings.immersiveDragAreaHeightPx,
-      immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
-      windowOpacity: this.settings.windowOpacity,
-      windowOpacityOnlyWhenUnfocused: this.settings.windowOpacityOnlyWhenUnfocused,
-      extensionInGameToastEnabled: this.settings.extensionInGameToastEnabled,
-      extensionDesktopNotificationEnabled: this.settings.extensionDesktopNotificationEnabled,
-      addressBarVisible: this.settings.addressBarVisible,
-      addressBarSearchEngine: this.settings.addressBarSearchEngine,
-      addressBarQuickSites: this.settings.addressBarQuickSites.map((item) => ({ ...item })),
-      topChromeTier: this.settings.topChromeTier,
-      topChromeOrder: this.settings.topChromeOrder,
-      topToolbar: cloneTopToolbarConfig(this.settings.topToolbar),
-    }
+  private emitChanged(meta?: AppSettingsChangeMeta): void {
+    this.lastChangeMeta = meta
+      ? { group: meta.group, changedKeys: [...meta.changedKeys] }
+      : null
+    this.onSettingsChanged?.(this.getSettings())
   }
 
-  private emitChanged(): void {
-    this.onSettingsChanged?.(this.getSettings())
+  /**
+   * Returns metadata (group & key names only, never values) for the most recent
+   * emitted settings change so diagnostics can log provenance without changing the
+   * 1-argument `onSettingsChanged(settings)` listener contract.
+   */
+  getLastChangeMeta(): AppSettingsChangeMeta | null {
+    if (!this.lastChangeMeta) return null
+    return {
+      group: this.lastChangeMeta.group,
+      changedKeys: [...this.lastChangeMeta.changedKeys],
+    }
   }
 
   setOnBossKeyTriggered(cb: () => void): void {
@@ -494,7 +193,15 @@ export class AppSettingsManager {
   }
 
   getSettings(): AppSettings {
-    return this.cloneSettings()
+    return cloneAppSettings(this.settings)
+  }
+
+  /**
+   * Zero-clone narrow read for single-key lookups on hot paths (e.g. window drag/snap
+   * or background-throttling checks). Do not mutate returned objects.
+   */
+  getSetting<K extends keyof AppSettings>(key: K): Readonly<AppSettings[K]> {
+    return this.settings[key]
   }
 
   isBossKeyHidden(): boolean {
@@ -505,345 +212,278 @@ export class AppSettingsManager {
     this.bossKeyHidden = Boolean(hidden)
   }
 
-  completeOnboarding(completed = true): AppSettings {
-    const next = Boolean(completed)
-    if (this.settings.onboardingCompleted === next) {
-      return this.getSettings()
+  /**
+   * Narrow read for the per-gesture hot path: no full settings clone.
+   */
+  getTrackpadSwipeConfig(): { enabled: boolean; backDirection: TrackpadSwipeBackDirection } {
+    return {
+      enabled: this.settings.trackpadSwipeEnabled,
+      backDirection: this.settings.trackpadSwipeBackDirection,
     }
-    this.settings = {
-      ...this.settings,
-      onboardingCompleted: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
   }
 
-  setTheme(theme: AppTheme): AppSettings {
-    const next = sanitizeAppTheme(theme)
-    if (this.settings.theme === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      theme: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setLanguage(language: AppLanguage): AppSettings {
-    const next = sanitizeAppLanguage(language)
-    if (this.settings.language === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      language: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setPanelFontScale(scale: number): AppSettings {
-    const next = sanitizePanelFontScale(scale)
-    if (this.settings.panelFontScale === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      panelFontScale: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setGameEntry(entry: GameEntryId): AppSettings {
-    const next = sanitizeGameEntry(entry)
-    if (this.settings.gameEntry === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      gameEntry: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setAutoCheckUpdates(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.autoCheckUpdates === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      autoCheckUpdates: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setDebugMode(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.debugMode === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      debugMode: next,
-    }
-    this.persist()
-    this.emitChanged()
-    this.onDebugModeChanged?.(next)
-    return this.getSettings()
-  }
-
-  setHomePage(homePage: HomePageConfig): AppSettings {
-    const next = sanitizeHomePage(homePage)
-    if (
-      this.settings.homePage.mode === next.mode &&
-      this.settings.homePage.customUrl === next.customUrl
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      homePage: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setCompanionStartPage(companionStartPage: CompanionStartPageConfig): AppSettings {
-    const next = sanitizeCompanionStartPage(companionStartPage)
-    if (
-      this.settings.companionStartPage.mode === next.mode &&
-      this.settings.companionStartPage.customUrl === next.customUrl
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      companionStartPage: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setTarouToolbarButtonEnabled(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
-      tarouToolbarButtonEnabled: next,
-    })
-    if (
-      this.settings.tarouToolbarButtonEnabled === next &&
-      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      tarouToolbarButtonEnabled: next,
-      topToolbar: nextToolbar,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setUserscriptsToolbarButtonEnabled(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
-      userscriptsToolbarButtonEnabled: next,
-    })
-    if (
-      this.settings.userscriptsToolbarButtonEnabled === next &&
-      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      userscriptsToolbarButtonEnabled: next,
-      topToolbar: nextToolbar,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setCustomExtensionsToolbarButtonEnabled(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    const nextToolbar = applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
-      customExtensionsToolbarButtonEnabled: next,
-    })
-    if (
-      this.settings.customExtensionsToolbarButtonEnabled === next &&
-      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar)
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      customExtensionsToolbarButtonEnabled: next,
-      topToolbar: nextToolbar,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setTopToolbar(config: TopToolbarConfig): AppSettings {
-    const nextToolbar = sanitizeTopToolbarConfig(config)
-    const syncedFlags = extractLegacyToolbarFlags(nextToolbar)
-    if (
-      areTopToolbarConfigsEqual(this.settings.topToolbar, nextToolbar) &&
-      this.settings.tarouToolbarButtonEnabled === syncedFlags.tarouToolbarButtonEnabled &&
-      this.settings.userscriptsToolbarButtonEnabled ===
-        syncedFlags.userscriptsToolbarButtonEnabled &&
-      this.settings.customExtensionsToolbarButtonEnabled ===
-        syncedFlags.customExtensionsToolbarButtonEnabled
-    ) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      topToolbar: nextToolbar,
-      tarouToolbarButtonEnabled: syncedFlags.tarouToolbarButtonEnabled,
-      userscriptsToolbarButtonEnabled: syncedFlags.userscriptsToolbarButtonEnabled,
-      customExtensionsToolbarButtonEnabled: syncedFlags.customExtensionsToolbarButtonEnabled,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setOverlayPersistentWhenUnfocused(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.overlayPersistentWhenUnfocused === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      overlayPersistentWhenUnfocused: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  private setBooleanFlag(
-    key:
-      | 'windowAutoSnapEnabled'
-      | 'extensionInGameToastEnabled'
-      | 'extensionDesktopNotificationEnabled'
-      | 'addressBarVisible',
-    enabled: boolean,
+  /**
+   * Applies an atomic multi-field patch via the declarative schema registry.
+   * Skips disk writes and change notifications when all sanitized values are unchanged
+   * unless `options.forcePersist` is true (e.g. explicit user import recovering a frozen file).
+   */
+  patchSettings(
+    patch: AppSettingsPatch,
+    options?: { forcePersist?: boolean; changeGroup?: AppSettingsChangeGroup },
   ): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings[key] === next) {
-      return this.getSettings()
+    const { bossKey: bossKeyPatch, ...fieldPatch } = patch
+    const { next, changedKeys } = applyAppSettingsFieldPatch(this.settings, fieldPatch)
+    const debugChanged = changedKeys.has('debugMode')
+    const changeGroup: AppSettingsChangeGroup = options?.changeGroup ?? 'internal'
+    if (changedKeys.size > 0) {
+      this.settings = next
     }
-    this.settings = {
-      ...this.settings,
-      [key]: next,
+
+    if (bossKeyPatch !== undefined) {
+      const mergedBossKey = sanitizeBossKeyConfig({
+        ...this.settings.bossKey,
+        ...bossKeyPatch,
+      })
+      const baseKeys = Array.from(changedKeys)
+      const result = this.applyBossKeyConfig(mergedBossKey, true, {
+        forcePersist: Boolean(options?.forcePersist),
+        persistOnRollback: changedKeys.size > 0 || Boolean(options?.forcePersist),
+        changeGroup,
+        extraChangedKeys: baseKeys,
+      })
+      if (debugChanged) {
+        this.onDebugModeChanged?.(this.settings.debugMode)
+      }
+      return result
     }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
 
-  setWindowAutoSnapEnabled(enabled: boolean): AppSettings {
-    return this.setBooleanFlag('windowAutoSnapEnabled', enabled)
-  }
-
-  setExtensionInGameToastEnabled(enabled: boolean): AppSettings {
-    return this.setBooleanFlag('extensionInGameToastEnabled', enabled)
-  }
-
-  setExtensionDesktopNotificationEnabled(enabled: boolean): AppSettings {
-    return this.setBooleanFlag('extensionDesktopNotificationEnabled', enabled)
-  }
-
-  setAddressBarVisible(enabled: boolean): AppSettings {
-    return this.setBooleanFlag('addressBarVisible', enabled)
-  }
-
-  setTopChromeTier(tier: TopChromeTier): AppSettings {
-    const next = sanitizeTopChromeTier(tier)
-    if (this.settings.topChromeTier === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      topChromeTier: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setTopChromeOrder(order: TopChromeOrder): AppSettings {
-    const next = sanitizeTopChromeOrder(order)
-    if (this.settings.topChromeOrder === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      topChromeOrder: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setAddressBarSearchEngine(engine: AddressBarSearchEngine): AppSettings {
-    const next = sanitizeAddressBarSearchEngine(engine)
-    if (this.settings.addressBarSearchEngine === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      addressBarSearchEngine: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  private areQuickSiteListsEqual(
-    a: ReadonlyArray<QuickSiteItem>,
-    b: ReadonlyArray<QuickSiteItem>,
-  ): boolean {
-    if (a.length !== b.length) return false
-    for (let i = 0; i < a.length; i += 1) {
-      if (a[i]!.id !== b[i]!.id || a[i]!.title !== b[i]!.title || a[i]!.url !== b[i]!.url) {
-        return false
+    if (changedKeys.size > 0 || options?.forcePersist) {
+      this.persist(this.settings, Boolean(options?.forcePersist))
+      this.emitChanged({ group: changeGroup, changedKeys: Array.from(changedKeys) })
+      if (debugChanged) {
+        this.onDebugModeChanged?.(this.settings.debugMode)
       }
     }
-    return true
+    return this.getSettings()
   }
 
-  setAddressBarQuickSites(sites: QuickSiteItem[]): AppSettings {
-    const next = sanitizeAddressBarQuickSites(sites)
-    if (this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, next)) {
+  /**
+   * Applies a group-scoped pure-config settings patch with runtime allow-list filtering so
+   * cross-group, unknown, or non-patchable command/internal keys are rejected at the boundary.
+   */
+  patchSettingsGroup<G extends AppSettingsGroupName>(
+    group: G,
+    rawPatch: AppSettingsGroupPatchMap[G],
+  ): AppSettings {
+    const filtered = pickAppSettingsGroupPatch(group, rawPatch)
+    if (Object.keys(filtered).length === 0) {
       return this.getSettings()
     }
-    this.settings = {
-      ...this.settings,
-      addressBarQuickSites: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
+    return this.patchSettings(filtered as AppSettingsPatch, { changeGroup: group })
+  }
+
+  completeOnboarding(completed = true): AppSettings {
+    return this.patchSettings(
+      { onboardingCompleted: Boolean(completed) },
+      { changeGroup: 'onboarding' },
+    )
+  }
+
+  setIgnoredUpdateVersion(version: string | null): AppSettings {
+    return this.patchSettings({ ignoredUpdateVersion: version }, { changeGroup: 'internal' })
+  }
+
+  // ---------------------------------------------------------------------------
+  // Legacy single-field setters retained as 1-line delegates for backward
+  // compatibility with existing main-process callers and unit tests.
+  // New code should call `patchSettingsGroup(group, patch)` directly.
+  // ---------------------------------------------------------------------------
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { theme })`. */
+  setTheme(theme: AppTheme): AppSettings {
+    return this.patchSettingsGroup('general', { theme })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { language })`. */
+  setLanguage(language: AppLanguage): AppSettings {
+    return this.patchSettingsGroup('general', { language })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { panelFontScale })`. */
+  setPanelFontScale(scale: number): AppSettings {
+    return this.patchSettingsGroup('general', { panelFontScale: scale })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { gameEntry })`. */
+  setGameEntry(entry: GameEntryId): AppSettings {
+    return this.patchSettingsGroup('general', { gameEntry: entry })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { keepRunningInBackground })`. */
+  setKeepRunningInBackground(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('general', { keepRunningInBackground: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { autoCheckUpdates })`. */
+  setAutoCheckUpdates(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('general', { autoCheckUpdates: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('general', { debugMode })`. */
+  setDebugMode(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('general', { debugMode: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('navigation', { homePage })`. */
+  setHomePage(homePage: HomePageConfig): AppSettings {
+    return this.patchSettingsGroup('navigation', { homePage })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('navigation', { companionStartPage })`. */
+  setCompanionStartPage(companionStartPage: CompanionStartPageConfig): AppSettings {
+    return this.patchSettingsGroup('navigation', { companionStartPage })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('window', { overlayPersistentWhenUnfocused })`. */
+  setOverlayPersistentWhenUnfocused(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('window', {
+      overlayPersistentWhenUnfocused: Boolean(enabled),
+    })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('window', { windowAutoSnapEnabled })`. */
+  setWindowAutoSnapEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('window', { windowAutoSnapEnabled: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('window', { windowOpacity })`. */
+  setWindowOpacity(opacity: number): AppSettings {
+    return this.patchSettingsGroup('window', { windowOpacity: opacity })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('window', { windowOpacityOnlyWhenUnfocused })`. */
+  setWindowOpacityOnlyWhenUnfocused(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('window', {
+      windowOpacityOnlyWhenUnfocused: Boolean(enabled),
+    })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('window', { toolPanelAttachment })`. */
+  setToolPanelAttachment(mode: ToolPanelAttachmentMode): AppSettings {
+    return this.patchSettingsGroup('window', { toolPanelAttachment: mode })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('input', { raidIdAutoPasteEnabled })`. */
+  setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('input', { raidIdAutoPasteEnabled: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('input', { trackpadSwipeEnabled })`. */
+  setTrackpadSwipeEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('input', { trackpadSwipeEnabled: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('input', { trackpadSwipeBackDirection })`. */
+  setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): AppSettings {
+    return this.patchSettingsGroup('input', { trackpadSwipeBackDirection: direction })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveToolbarTrigger })`. */
+  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveToolbarTrigger: mode })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveHoverDelayMs })`. */
+  setImmersiveHoverDelayMs(delayMs: number): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveHoverDelayMs: delayMs })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveHoverArea })`. */
+  setImmersiveHoverArea(area: ImmersiveHoverArea): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveHoverArea: area })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveHoverCenterAnchor })`. */
+  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveHoverCenterAnchor: anchor })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveToolbarHideDelayMs })`. */
+  setImmersiveToolbarHideDelayMs(delayMs: number): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveToolbarHideDelayMs: delayMs })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveDragAreaHeightPx })`. */
+  setImmersiveDragAreaHeightPx(heightPx: number): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveDragAreaHeightPx: heightPx })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('immersive', { immersiveHandleOpacity })`. */
+  setImmersiveHandleOpacity(opacity: number): AppSettings {
+    return this.patchSettingsGroup('immersive', { immersiveHandleOpacity: opacity })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { tarouToolbarButtonEnabled })`. */
+  setTarouToolbarButtonEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('topBar', { tarouToolbarButtonEnabled: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { userscriptsToolbarButtonEnabled })`. */
+  setUserscriptsToolbarButtonEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('topBar', {
+      userscriptsToolbarButtonEnabled: Boolean(enabled),
+    })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { customExtensionsToolbarButtonEnabled })`. */
+  setCustomExtensionsToolbarButtonEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('topBar', {
+      customExtensionsToolbarButtonEnabled: Boolean(enabled),
+    })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { topToolbar })`. */
+  setTopToolbar(config: TopToolbarConfig): AppSettings {
+    return this.patchSettingsGroup('topBar', { topToolbar: config })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { addressBarVisible })`. */
+  setAddressBarVisible(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('topBar', { addressBarVisible: Boolean(enabled) })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { addressBarSearchEngine })`. */
+  setAddressBarSearchEngine(engine: AddressBarSearchEngine): AppSettings {
+    return this.patchSettingsGroup('topBar', { addressBarSearchEngine: engine })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { addressBarQuickSites })`. */
+  setAddressBarQuickSites(sites: QuickSiteItem[]): AppSettings {
+    return this.patchSettingsGroup('topBar', { addressBarQuickSites: sites })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { topChromeTier })`. */
+  setTopChromeTier(tier: TopChromeTier): AppSettings {
+    return this.patchSettingsGroup('topBar', { topChromeTier: tier })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('topBar', { topChromeOrder })`. */
+  setTopChromeOrder(order: TopChromeOrder): AppSettings {
+    return this.patchSettingsGroup('topBar', { topChromeOrder: order })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('notifications', { extensionInGameToastEnabled })`. */
+  setExtensionInGameToastEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('notifications', {
+      extensionInGameToastEnabled: Boolean(enabled),
+    })
+  }
+
+  /** @deprecated Prefer `patchSettingsGroup('notifications', { extensionDesktopNotificationEnabled })`. */
+  setExtensionDesktopNotificationEnabled(enabled: boolean): AppSettings {
+    return this.patchSettingsGroup('notifications', {
+      extensionDesktopNotificationEnabled: Boolean(enabled),
+    })
   }
 
   toggleAddressBarQuickSite(input: { url: string; title?: string }): {
@@ -851,13 +491,13 @@ export class AppSettingsManager {
     added: boolean
   } {
     const result = toggleQuickSiteInList(this.settings.addressBarQuickSites, input)
-    if (!this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, result.sites)) {
+    if (!areQuickSiteListsEqual(this.settings.addressBarQuickSites, result.sites)) {
       this.settings = {
         ...this.settings,
         addressBarQuickSites: result.sites,
       }
       this.persist()
-      this.emitChanged()
+      this.emitChanged({ group: 'topBar', changedKeys: ['addressBarQuickSites'] })
     }
     return {
       settings: this.getSettings(),
@@ -867,7 +507,7 @@ export class AppSettingsManager {
 
   applyAddressBarQuickSitePresets(): AppSettings {
     const next = mergeQuickSitePresets(this.settings.addressBarQuickSites)
-    if (this.areQuickSiteListsEqual(this.settings.addressBarQuickSites, next)) {
+    if (areQuickSiteListsEqual(this.settings.addressBarQuickSites, next)) {
       return this.getSettings()
     }
     this.settings = {
@@ -875,444 +515,29 @@ export class AppSettingsManager {
       addressBarQuickSites: next,
     }
     this.persist()
-    this.emitChanged()
+    this.emitChanged({ group: 'topBar', changedKeys: ['addressBarQuickSites'] })
     return this.getSettings()
   }
 
-  setRaidIdAutoPasteEnabled(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.raidIdAutoPasteEnabled === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      raidIdAutoPasteEnabled: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  /** Narrow read for the per-gesture hot path: no full settings clone. */
-  getTrackpadSwipeConfig(): { enabled: boolean; backDirection: TrackpadSwipeBackDirection } {
-    return {
-      enabled: this.settings.trackpadSwipeEnabled,
-      backDirection: this.settings.trackpadSwipeBackDirection,
-    }
-  }
-
-  setTrackpadSwipeEnabled(enabled: boolean): AppSettings {
-    // Off-platform the value is pinned to false: no monitor is ever registered there,
-    // so an enable would be a stored lie the settings UI cannot even show.
-    const next = sanitizeTrackpadSwipeEnabled(Boolean(enabled))
-    if (this.settings.trackpadSwipeEnabled === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      trackpadSwipeEnabled: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): AppSettings {
-    const next = sanitizeTrackpadSwipeBackDirection(direction)
-    if (this.settings.trackpadSwipeBackDirection === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      trackpadSwipeBackDirection: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setToolPanelAttachment(mode: ToolPanelAttachmentMode): AppSettings {
-    const next = sanitizeToolPanelAttachment(mode)
-    if (this.settings.toolPanelAttachment === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      toolPanelAttachment: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): AppSettings {
-    const next = sanitizeImmersiveToolbarTrigger(mode)
-    if (this.settings.immersiveToolbarTrigger === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveToolbarTrigger: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveHoverDelayMs(delayMs: number): AppSettings {
-    const next = sanitizeImmersiveHoverDelayMs(delayMs)
-    if (this.settings.immersiveHoverDelayMs === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveHoverDelayMs: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveHoverArea(area: ImmersiveHoverArea): AppSettings {
-    const next = sanitizeImmersiveHoverArea(area)
-    if (this.settings.immersiveHoverArea === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveHoverArea: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): AppSettings {
-    const next = sanitizeImmersiveHoverCenterAnchor(anchor)
-    if (this.settings.immersiveHoverCenterAnchor === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveHoverCenterAnchor: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveToolbarHideDelayMs(delayMs: number): AppSettings {
-    const next = sanitizeImmersiveToolbarHideDelayMs(delayMs)
-    if (this.settings.immersiveToolbarHideDelayMs === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveToolbarHideDelayMs: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveDragAreaHeightPx(heightPx: number): AppSettings {
-    const next = sanitizeImmersiveDragAreaHeightPx(heightPx)
-    if (this.settings.immersiveDragAreaHeightPx === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveDragAreaHeightPx: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setImmersiveHandleOpacity(opacity: number): AppSettings {
-    const next = sanitizeImmersiveHandleOpacity(opacity)
-    if (this.settings.immersiveHandleOpacity === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      immersiveHandleOpacity: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setWindowOpacity(opacity: number): AppSettings {
-    const next = sanitizeWindowOpacity(opacity)
-    if (this.settings.windowOpacity === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      windowOpacity: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setWindowOpacityOnlyWhenUnfocused(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.windowOpacityOnlyWhenUnfocused === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      windowOpacityOnlyWhenUnfocused: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setKeepRunningInBackground(enabled: boolean): AppSettings {
-    const next = Boolean(enabled)
-    if (this.settings.keepRunningInBackground === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      keepRunningInBackground: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  setIgnoredUpdateVersion(version: string | null): AppSettings {
-    const next = sanitizeIgnoredUpdateVersion(version)
-    if (this.settings.ignoredUpdateVersion === next) {
-      return this.getSettings()
-    }
-    this.settings = {
-      ...this.settings,
-      ignoredUpdateVersion: next,
-    }
-    this.persist()
-    this.emitChanged()
-    return this.getSettings()
-  }
-
-  applyImportedSettings(input: {
-    onboardingCompleted?: boolean
-    gameEntry?: GameEntryId
-    theme?: AppTheme
-    language?: AppLanguage
-    panelFontScale?: number
-    keepRunningInBackground?: boolean
-    bossKey?: Partial<BossKeyConfig>
-    autoCheckUpdates?: boolean
-    tarouToolbarButtonEnabled?: boolean
-    userscriptsToolbarButtonEnabled?: boolean
-    customExtensionsToolbarButtonEnabled?: boolean
-    overlayPersistentWhenUnfocused?: boolean
-    windowAutoSnapEnabled?: boolean
-    raidIdAutoPasteEnabled?: boolean
-    trackpadSwipeEnabled?: boolean
-    trackpadSwipeBackDirection?: TrackpadSwipeBackDirection
-    toolPanelAttachment?: ToolPanelAttachmentMode
-    immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
-    immersiveHoverDelayMs?: number
-    immersiveHoverArea?: ImmersiveHoverArea
-    immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
-    immersiveToolbarHideDelayMs?: number
-    immersiveDragAreaHeightPx?: number
-    immersiveHandleOpacity?: number
-    windowOpacity?: number
-    windowOpacityOnlyWhenUnfocused?: boolean
-    extensionInGameToastEnabled?: boolean
-    extensionDesktopNotificationEnabled?: boolean
-    addressBarVisible?: boolean
-    addressBarSearchEngine?: AddressBarSearchEngine
-    addressBarQuickSites?: QuickSiteItem[]
-    topChromeTier?: TopChromeTier
-    topChromeOrder?: TopChromeOrder
-    topToolbar?: TopToolbarConfig
-    companionStartPage?: CompanionStartPageConfig
-    homePage?: HomePageConfig
-  }): AppSettings {
-    const nextOnboarding =
-      typeof input.onboardingCompleted === 'boolean'
-        ? input.onboardingCompleted
-        : this.settings.onboardingCompleted
-    const nextTopToolbar =
-      input.topToolbar !== undefined
-        ? sanitizeTopToolbarConfig(input.topToolbar)
-        : applyLegacyToolbarFlagsToConfig(this.settings.topToolbar, {
-            tarouToolbarButtonEnabled:
-              typeof input.tarouToolbarButtonEnabled === 'boolean'
-                ? input.tarouToolbarButtonEnabled
-                : undefined,
-            userscriptsToolbarButtonEnabled:
-              typeof input.userscriptsToolbarButtonEnabled === 'boolean'
-                ? input.userscriptsToolbarButtonEnabled
-                : undefined,
-            customExtensionsToolbarButtonEnabled:
-              typeof input.customExtensionsToolbarButtonEnabled === 'boolean'
-                ? input.customExtensionsToolbarButtonEnabled
-                : undefined,
-          })
-    const syncedLegacyFlags = extractLegacyToolbarFlags(nextTopToolbar)
-    this.settings = {
-      ...this.settings,
-      onboardingCompleted: nextOnboarding,
-      gameEntry: input.gameEntry !== undefined ? sanitizeGameEntry(input.gameEntry) : this.settings.gameEntry,
-      theme: input.theme !== undefined ? sanitizeAppTheme(input.theme) : this.settings.theme,
-      language:
-        input.language !== undefined ? sanitizeAppLanguage(input.language) : this.settings.language,
-      panelFontScale:
-        input.panelFontScale !== undefined
-          ? sanitizePanelFontScale(input.panelFontScale)
-          : this.settings.panelFontScale,
-      keepRunningInBackground:
-        typeof input.keepRunningInBackground === 'boolean'
-          ? input.keepRunningInBackground
-          : this.settings.keepRunningInBackground,
-      autoCheckUpdates:
-        typeof input.autoCheckUpdates === 'boolean'
-          ? input.autoCheckUpdates
-          : this.settings.autoCheckUpdates,
-      tarouToolbarButtonEnabled: syncedLegacyFlags.tarouToolbarButtonEnabled,
-      userscriptsToolbarButtonEnabled: syncedLegacyFlags.userscriptsToolbarButtonEnabled,
-      customExtensionsToolbarButtonEnabled: syncedLegacyFlags.customExtensionsToolbarButtonEnabled,
-      overlayPersistentWhenUnfocused:
-        typeof input.overlayPersistentWhenUnfocused === 'boolean'
-          ? input.overlayPersistentWhenUnfocused
-          : this.settings.overlayPersistentWhenUnfocused,
-      windowAutoSnapEnabled:
-        typeof input.windowAutoSnapEnabled === 'boolean'
-          ? input.windowAutoSnapEnabled
-          : this.settings.windowAutoSnapEnabled,
-      raidIdAutoPasteEnabled:
-        typeof input.raidIdAutoPasteEnabled === 'boolean'
-          ? input.raidIdAutoPasteEnabled
-          : this.settings.raidIdAutoPasteEnabled,
-      trackpadSwipeEnabled: sanitizeTrackpadSwipeEnabled(
-        typeof input.trackpadSwipeEnabled === 'boolean'
-          ? input.trackpadSwipeEnabled
-          : this.settings.trackpadSwipeEnabled,
-      ),
-      trackpadSwipeBackDirection:
-        input.trackpadSwipeBackDirection !== undefined
-          ? sanitizeTrackpadSwipeBackDirection(input.trackpadSwipeBackDirection)
-          : this.settings.trackpadSwipeBackDirection,
-      toolPanelAttachment:
-        input.toolPanelAttachment !== undefined
-          ? sanitizeToolPanelAttachment(input.toolPanelAttachment)
-          : this.settings.toolPanelAttachment,
-      immersiveToolbarTrigger:
-        input.immersiveToolbarTrigger !== undefined
-          ? sanitizeImmersiveToolbarTrigger(input.immersiveToolbarTrigger)
-          : this.settings.immersiveToolbarTrigger,
-      immersiveHoverDelayMs:
-        input.immersiveHoverDelayMs !== undefined
-          ? sanitizeImmersiveHoverDelayMs(input.immersiveHoverDelayMs)
-          : this.settings.immersiveHoverDelayMs,
-      immersiveHoverArea:
-        input.immersiveHoverArea !== undefined
-          ? sanitizeImmersiveHoverArea(input.immersiveHoverArea)
-          : this.settings.immersiveHoverArea,
-      immersiveHoverCenterAnchor:
-        input.immersiveHoverCenterAnchor !== undefined
-          ? sanitizeImmersiveHoverCenterAnchor(input.immersiveHoverCenterAnchor)
-          : this.settings.immersiveHoverCenterAnchor,
-      immersiveToolbarHideDelayMs:
-        input.immersiveToolbarHideDelayMs !== undefined
-          ? sanitizeImmersiveToolbarHideDelayMs(input.immersiveToolbarHideDelayMs)
-          : this.settings.immersiveToolbarHideDelayMs,
-      immersiveDragAreaHeightPx:
-        input.immersiveDragAreaHeightPx !== undefined
-          ? sanitizeImmersiveDragAreaHeightPx(input.immersiveDragAreaHeightPx)
-          : this.settings.immersiveDragAreaHeightPx,
-      immersiveHandleOpacity:
-        input.immersiveHandleOpacity !== undefined
-          ? sanitizeImmersiveHandleOpacity(input.immersiveHandleOpacity)
-          : this.settings.immersiveHandleOpacity,
-      windowOpacity:
-        input.windowOpacity !== undefined
-          ? sanitizeWindowOpacity(input.windowOpacity)
-          : this.settings.windowOpacity,
-      windowOpacityOnlyWhenUnfocused:
-        typeof input.windowOpacityOnlyWhenUnfocused === 'boolean'
-          ? input.windowOpacityOnlyWhenUnfocused
-          : this.settings.windowOpacityOnlyWhenUnfocused,
-      extensionInGameToastEnabled:
-        typeof input.extensionInGameToastEnabled === 'boolean'
-          ? input.extensionInGameToastEnabled
-          : this.settings.extensionInGameToastEnabled,
-      extensionDesktopNotificationEnabled:
-        typeof input.extensionDesktopNotificationEnabled === 'boolean'
-          ? input.extensionDesktopNotificationEnabled
-          : this.settings.extensionDesktopNotificationEnabled,
-      addressBarVisible:
-        typeof input.addressBarVisible === 'boolean'
-          ? input.addressBarVisible
-          : this.settings.addressBarVisible,
-      addressBarSearchEngine:
-        input.addressBarSearchEngine !== undefined
-          ? sanitizeAddressBarSearchEngine(input.addressBarSearchEngine)
-          : this.settings.addressBarSearchEngine,
-      addressBarQuickSites:
-        input.addressBarQuickSites !== undefined
-          ? sanitizeAddressBarQuickSites(input.addressBarQuickSites)
-          : this.settings.addressBarQuickSites,
-      topChromeTier:
-        input.topChromeTier !== undefined
-          ? sanitizeTopChromeTier(input.topChromeTier)
-          : this.settings.topChromeTier,
-      topChromeOrder:
-        input.topChromeOrder !== undefined
-          ? sanitizeTopChromeOrder(input.topChromeOrder)
-          : this.settings.topChromeOrder,
-      topToolbar: nextTopToolbar,
-      companionStartPage:
-        input.companionStartPage !== undefined
-          ? sanitizeCompanionStartPage(input.companionStartPage)
-          : this.settings.companionStartPage,
-      homePage:
-        input.homePage !== undefined
-          ? sanitizeHomePage(input.homePage)
-          : this.settings.homePage,
-    }
-    if (input.bossKey !== undefined) {
-      const mergedBossKey = sanitizeBossKeyConfig({
-        ...this.settings.bossKey,
-        ...input.bossKey,
-      })
-      return this.applyBossKeyConfig(mergedBossKey, true, true)
-    }
-    // Explicit user import must recover a quarantine-frozen settings file.
-    this.persist(this.settings, true)
-    this.emitChanged()
-    return this.getSettings()
+  applyImportedSettings(input: AppSettingsPatch): AppSettings {
+    // Explicit user import must recover a quarantine-frozen settings file even when values match.
+    return this.patchSettings(input, { forcePersist: true, changeGroup: 'import' })
   }
 
   resetToDefaults(options?: { keepOnboardingCompleted?: boolean }): AppSettings {
-    const onboardingCompleted = options?.keepOnboardingCompleted ? this.settings.onboardingCompleted : false
+    const onboardingCompleted = options?.keepOnboardingCompleted
+      ? this.settings.onboardingCompleted
+      : false
     this.settings = {
-      ...DEFAULT_APP_SETTINGS,
+      ...createDefaultAppSettings(),
       onboardingCompleted,
-      // "Restore defaults" must land on the same value a fresh install would get;
-      // DEFAULT_APP_SETTINGS is the cross-platform baseline (false) and would otherwise
-      // silently disable the macOS gesture.
-      trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(),
-      bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
-      bossKeyRegistered: false,
-      bossKeyError: null,
-      homePage: { ...DEFAULT_HOME_PAGE },
-      companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
-      addressBarQuickSites: [],
-      topChromeTier: DEFAULT_TOP_CHROME_TIER,
-      topChromeOrder: DEFAULT_TOP_CHROME_ORDER,
-      topToolbar: createDefaultTopToolbarConfig(),
     }
-    return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, true)
+    return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, {
+      forcePersist: true,
+      persistOnRollback: true,
+      changeGroup: 'reset',
+      extraChangedKeys: ['*'],
+    })
   }
 
   /**
@@ -1328,7 +553,7 @@ export class AppSettingsManager {
       }
       return this.getSettings()
     }
-    return this.applyBossKeyConfig(this.settings.bossKey, false)
+    return this.applyBossKeyConfig(this.settings.bossKey, false, { changeGroup: 'bossKey' })
   }
 
   updateBossKey(patch: Partial<BossKeyConfig>): AppSettings {
@@ -1348,7 +573,7 @@ export class AppSettingsManager {
         bossKeyRegistered: Boolean(this.registeredAccelerator),
         bossKeyError: translate(this.settings.language, 'settings.bossKey.errorEmptyOrTooLong'),
       }
-      this.emitChanged()
+      this.emitChanged({ group: 'bossKey', changedKeys: ['bossKeyError'] })
       return this.getSettings()
     }
 
@@ -1358,7 +583,7 @@ export class AppSettingsManager {
       muteOnHide: nextMuteOnHide,
     }
 
-    return this.applyBossKeyConfig(nextConfig, true)
+    return this.applyBossKeyConfig(nextConfig, true, { changeGroup: 'bossKey' })
   }
 
   private unregisterCurrentBossKey(): void {
@@ -1397,11 +622,26 @@ export class AppSettingsManager {
     }
   }
 
-  private applyBossKeyConfig(nextConfig: BossKeyConfig, persistOnSuccess: boolean, forcePersist = false): AppSettings {
+  private applyBossKeyConfig(
+    nextConfig: BossKeyConfig,
+    persistOnSuccess: boolean,
+    options?: {
+      forcePersist?: boolean
+      persistOnRollback?: boolean
+      changeGroup?: AppSettingsChangeGroup
+      extraChangedKeys?: readonly string[]
+    },
+  ): AppSettings {
+    const forcePersist = Boolean(options?.forcePersist)
+    const changeGroup: AppSettingsChangeGroup = options?.changeGroup ?? 'bossKey'
+    const extraChangedKeys = options?.extraChangedKeys ?? []
     const prevConfig: BossKeyConfig = { ...this.settings.bossKey }
     const prevRegisteredAccel = this.registeredAccelerator
 
     this.unregisterCurrentBossKey()
+
+    const withKey = (key: string): string[] =>
+      extraChangedKeys.includes('*') ? ['*'] : [...extraChangedKeys, key]
 
     if (!nextConfig.enabled) {
       this.settings = {
@@ -1413,7 +653,7 @@ export class AppSettingsManager {
       if (persistOnSuccess) {
         this.persist(this.settings, forcePersist)
       }
-      this.emitChanged()
+      this.emitChanged({ group: changeGroup, changedKeys: withKey('bossKey') })
       return this.getSettings()
     }
 
@@ -1429,7 +669,7 @@ export class AppSettingsManager {
       if (persistOnSuccess) {
         this.persist(this.settings, forcePersist)
       }
-      this.emitChanged()
+      this.emitChanged({ group: changeGroup, changedKeys: withKey('bossKey') })
       return this.getSettings()
     }
 
@@ -1449,7 +689,10 @@ export class AppSettingsManager {
       bossKeyRegistered: rolledBackRegistered,
       bossKeyError: reg.error,
     }
-    this.emitChanged()
+    if (options?.persistOnRollback) {
+      this.persist(this.settings, forcePersist)
+    }
+    this.emitChanged({ group: changeGroup, changedKeys: withKey('bossKeyError') })
     return this.getSettings()
   }
 

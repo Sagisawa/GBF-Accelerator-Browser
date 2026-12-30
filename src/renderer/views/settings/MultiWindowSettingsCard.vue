@@ -94,18 +94,22 @@ function commitCompanionCustomUrl(): void {
   const trimmed = companionCustomUrlDraft.value.trim()
   if (!trimmed) {
     companionCustomUrlDraft.value = ''
-    void store.setCompanionStartPage({
-      mode: store.appSettings.companionStartPage.mode,
-      customUrl: '',
+    void store.patchNavigationSettings({
+      companionStartPage: {
+        mode: store.appSettings.companionStartPage.mode,
+        customUrl: '',
+      },
     })
     return
   }
   const cleaned = sanitizeCompanionStartPageUrl(trimmed)
   if (!cleaned) return
   companionCustomUrlDraft.value = cleaned
-  void store.setCompanionStartPage({
-    mode: store.appSettings.companionStartPage.mode,
-    customUrl: cleaned,
+  void store.patchNavigationSettings({
+    companionStartPage: {
+      mode: store.appSettings.companionStartPage.mode,
+      customUrl: cleaned,
+    },
   })
 }
 
@@ -113,9 +117,11 @@ function useCurrentUrlForCompanion(): void {
   const current = currentCompanionCandidate.value
   if (!current) return
   companionCustomUrlDraft.value = current
-  void store.setCompanionStartPage({
-    mode: store.appSettings.companionStartPage.mode,
-    customUrl: current,
+  void store.patchNavigationSettings({
+    companionStartPage: {
+      mode: store.appSettings.companionStartPage.mode,
+      customUrl: current,
+    },
   })
 }
 </script>
@@ -137,7 +143,7 @@ function useCurrentUrlForCompanion(): void {
         :label="t('settings.window.windowAutoSnapEnabled')"
         :description="t('settings.window.windowAutoSnapEnabledHint')"
         :model-value="store.appSettings.windowAutoSnapEnabled"
-        @update:model-value="store.setWindowAutoSnapEnabled($event)"
+        @update:model-value="store.patchWindowSettings({ windowAutoSnapEnabled: $event })"
       />
 
       <div class="pt-2.5 pb-0.5 flex flex-col gap-2.5">
@@ -169,9 +175,11 @@ function useCurrentUrlForCompanion(): void {
               :model-value="store.appSettings.companionStartPage.mode"
               :options="companionStartOptions"
               @update:model-value="
-                store.setCompanionStartPage({
-                  mode: $event as CompanionStartPageMode,
-                  customUrl: store.appSettings.companionStartPage.customUrl,
+                store.patchNavigationSettings({
+                  companionStartPage: {
+                    mode: $event as CompanionStartPageMode,
+                    customUrl: store.appSettings.companionStartPage.customUrl,
+                  },
                 })
               "
             />

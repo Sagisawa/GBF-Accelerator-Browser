@@ -149,18 +149,18 @@ function toggleTopChromeRow(row: TopChromeRowKind): Promise<void> {
       currentOrder,
       row,
     )
-    if (nextOrder !== currentOrder) {
-      await store.setTopChromeOrder(nextOrder)
-    }
-    if (nextTier !== currentTier) {
-      await store.setTopChromeTier(nextTier)
+    if (nextOrder !== currentOrder || nextTier !== currentTier) {
+      await store.patchTopBarSettings({
+        ...(nextOrder !== currentOrder ? { topChromeOrder: nextOrder } : {}),
+        ...(nextTier !== currentTier ? { topChromeTier: nextTier } : {}),
+      })
     }
   })
 }
 
 function updateTopChromeOrder(order: TopChromeOrder): Promise<void> {
   return enqueueTopChromeUpdate(async () => {
-    await store.setTopChromeOrder(order)
+    await store.patchTopBarSettings({ topChromeOrder: order })
   })
 }
 </script>
@@ -252,7 +252,11 @@ function updateTopChromeOrder(order: TopChromeOrder): Promise<void> {
             >
               <div
                 class="min-w-0 pr-1 cursor-pointer select-none"
-                @click="store.setAddressBarVisible(!store.appSettings.addressBarVisible)"
+                @click="
+                  store.patchTopBarSettings({
+                    addressBarVisible: !store.appSettings.addressBarVisible,
+                  })
+                "
               >
                 <div class="text-label-secondary font-medium leading-snug">
                   {{ t('settings.window.addressBarVisibleLabel') }}
@@ -264,7 +268,7 @@ function updateTopChromeOrder(order: TopChromeOrder): Promise<void> {
               <UiToggleSwitch
                 :model-value="store.appSettings.addressBarVisible"
                 :aria-label="t('settings.window.addressBarVisibleLabel')"
-                @update:model-value="store.setAddressBarVisible($event)"
+                @update:model-value="store.patchTopBarSettings({ addressBarVisible: $event })"
               />
             </div>
 
@@ -281,7 +285,9 @@ function updateTopChromeOrder(order: TopChromeOrder): Promise<void> {
                 :model-value="store.appSettings.addressBarSearchEngine"
                 :options="addressBarSearchOptions"
                 @update:model-value="
-                  store.setAddressBarSearchEngine($event as AddressBarSearchEngine)
+                  store.patchTopBarSettings({
+                    addressBarSearchEngine: $event as AddressBarSearchEngine,
+                  })
                 "
               />
             </div>

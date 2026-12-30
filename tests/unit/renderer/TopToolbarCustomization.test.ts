@@ -458,14 +458,10 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
       topToolbar: createDefaultTopToolbarConfig(),
     })
 
-    const setTopToolbarSpy = vi.spyOn(store, 'setTopToolbar').mockImplementation(async (next) => {
-      store.appSettings.topToolbar = next
-      return store.appSettings
-    })
-    const setAddressBarVisibleSpy = vi
-      .spyOn(store, 'setAddressBarVisible')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.addressBarVisible = enabled
+    const patchTopBarSpy = vi
+      .spyOn(store, 'patchTopBarSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return store.appSettings
       })
 
@@ -492,7 +488,7 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
 
     // Toggle synced Row-1 inline address bar on: 640px shows centered inline bar, 320px shows centered globe trigger
     await wrapper.get('[data-testid="top-toolbar-inline-address-toggle"]').trigger('click')
-    expect(setAddressBarVisibleSpy).toHaveBeenCalledWith(true)
+    expect(patchTopBarSpy).toHaveBeenCalledWith({ addressBarVisible: true })
     expect(wrapper.find('[data-testid="top-toolbar-preview-inline-address"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="top-toolbar-preview-drag-zone-right"]').exists()).toBe(true)
 
@@ -542,12 +538,17 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
     await wrapper.get('[data-testid="top-toolbar-host-jump-userscripts"]').trigger('click')
     expect(wrapper.emitted('navigate-host')).toEqual([['userscripts']])
 
-    // Reset Default restores both topToolbar and addressBarVisible back to default (false)
-    expect(setTopToolbarSpy).toHaveBeenCalled()
+    // Reset Default restores both topToolbar and addressBarVisible back to default (false) in one patch
+    expect(patchTopBarSpy).toHaveBeenCalled()
     await wrapper.get('[data-testid="top-toolbar-preset-default"]').trigger('click')
     expect(getToolbarItemVisibility(store.appSettings.topToolbar, 'mute')).toBe('when-active')
     expect(getToolbarItemVisibility(store.appSettings.topToolbar, 'reload')).toBe('always')
-    expect(setAddressBarVisibleSpy).toHaveBeenLastCalledWith(false)
+    expect(patchTopBarSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        topToolbar: expect.any(Object),
+        addressBarVisible: false,
+      }),
+    )
     expect(store.appSettings.addressBarVisible).toBe(false)
 
     // Pressing Escape emits close
@@ -594,8 +595,10 @@ describe('TopToolbar, CompanionTitlebarApp & TopToolbarCurationSection UI integr
       ...DEFAULT_APP_SETTINGS,
       topToolbar: createDefaultTopToolbarConfig(),
     })
-    vi.spyOn(store, 'setTopToolbar').mockImplementation(async (next) => {
-      store.appSettings.topToolbar = next
+    vi.spyOn(store, 'patchTopBarSettings').mockImplementation(async (patch) => {
+      if (patch.topToolbar) {
+        store.appSettings.topToolbar = patch.topToolbar
+      }
       return store.appSettings
     })
 

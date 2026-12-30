@@ -331,7 +331,7 @@ const previewOverflowItems = computed(() => {
 const previewOverflowNames = computed(() => previewOverflowItems.value.join('、'))
 
 function commitConfig(next: typeof config.value): void {
-  void store.setTopToolbar(next)
+  void store.patchTopBarSettings({ topToolbar: next })
 }
 
 function setItemVisibility(id: ToolbarItemId, visibility: ToolbarVisibilityMode): void {
@@ -349,14 +349,16 @@ function swapItemZone(item: ToolbarItemConfig): void {
 }
 
 function resetToDefault(): void {
-  commitConfig(createDefaultTopToolbarConfig())
-  if (store.appSettings.addressBarVisible !== DEFAULT_APP_SETTINGS.addressBarVisible) {
-    void store.setAddressBarVisible(DEFAULT_APP_SETTINGS.addressBarVisible)
-  }
+  void store.patchTopBarSettings({
+    topToolbar: createDefaultTopToolbarConfig(),
+    ...(store.appSettings.addressBarVisible !== DEFAULT_APP_SETTINGS.addressBarVisible
+      ? { addressBarVisible: DEFAULT_APP_SETTINGS.addressBarVisible }
+      : {}),
+  })
 }
 
 function toggleInlineAddressBar(enabled: boolean): void {
-  void store.setAddressBarVisible(enabled)
+  void store.patchTopBarSettings({ addressBarVisible: enabled })
 }
 
 function onRowKeyDown(item: ToolbarItemConfig, pos: number, event: KeyboardEvent): void {

@@ -1,20 +1,20 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type {
+  AppSettingsGroupName,
+  AppSettingsGroupPatchMap,
+  BossKeySettingsPatch,
+} from '@shared/appSettingsSchema'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkPopupMenuPayload } from '@shared/ipcContract'
 import type {
   ActiveRightTab,
-  AddressBarSearchEngine,
-  AppLanguage,
   AppMeta,
   AppSettings,
-  AppTheme,
-  BossKeyConfig,
   CacheDirAccessStatus,
   CacheDirMigrationInput,
   CacheDirMigrationPreview,
   CacheDirMigrationProgress,
   CacheDirMigrationResult,
-  CompanionStartPageConfig,
   CreateProfileInput,
   DockState,
   DownloadItemInfo,
@@ -23,14 +23,9 @@ import type {
   EngineInfo,
   EngineReconnectResult,
   ExperimentalSectionId,
-  GameEntryId,
   GpuStatusQueryOptions,
   GpuStatusSnapshot,
   GreeTouchEmulationMode,
-  HomePageConfig,
-  ImmersiveHoverArea,
-  ImmersiveHoverCenterAnchor,
-  ImmersiveToolbarTriggerMode,
   LayoutState,
   LogEntry,
   ManagedProxyState,
@@ -38,7 +33,6 @@ import type {
   ProfileActionResult,
   ProfileInfo,
   QuickSiteFaviconMap,
-  QuickSiteItem,
   RenameProfileInput,
   ReorderProfilesInput,
   SetProfileDockModeInput,
@@ -46,16 +40,11 @@ import type {
   TarouHostStatus,
   TarouMenuActionId,
   TarouViewTarget,
-  ToolPanelAttachmentMode,
   ToolbarMoreMenuOptions,
   TopChromeMotionPayload,
-  TopChromeOrder,
-  TopChromeTier,
-  TrackpadSwipeBackDirection,
   UpdateStatusState,
   WindowDockSide,
 } from '@shared/types'
-import type { TopToolbarConfig } from '@shared/toolbar'
 import type { GestureConfig } from '@shared/gestures'
 import type {
   BookmarkConfig,
@@ -150,44 +139,13 @@ export interface GbfShellApi {
   getGpuStatus(options?: GpuStatusQueryOptions): Promise<GpuStatusSnapshot>
   openAppRepo(): Promise<{ ok: boolean; error?: string }>
   getAppSettings(): Promise<AppSettings>
+  patchAppSettings<G extends AppSettingsGroupName>(
+    group: G,
+    patch: AppSettingsGroupPatchMap[G],
+  ): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
-  setGameEntry(entry: GameEntryId): Promise<AppSettings>
-  setTheme(theme: AppTheme): Promise<AppSettings>
-  setLanguage(language: AppLanguage): Promise<AppSettings>
-  setPanelFontScale(scale: number): Promise<AppSettings>
-  setKeepRunningInBackground(enabled: boolean): Promise<AppSettings>
-  setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings>
-  setWindowAutoSnapEnabled(enabled: boolean): Promise<AppSettings>
-  setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings>
-  setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings>
-  setTrackpadSwipeBackDirection(direction: TrackpadSwipeBackDirection): Promise<AppSettings>
+  updateBossKey(patch: BossKeySettingsPatch): Promise<AppSettings>
   getTrackpadSwipeSystemStatus(): Promise<{ systemSwipeBetweenPages: boolean }>
-  setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings>
-  setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): Promise<AppSettings>
-  setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings>
-  setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings>
-  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): Promise<AppSettings>
-  setImmersiveToolbarHideDelayMs(delayMs: number): Promise<AppSettings>
-  setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings>
-  setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
-  setWindowOpacity(opacity: number): Promise<AppSettings>
-  setWindowOpacityOnlyWhenUnfocused(enabled: boolean): Promise<AppSettings>
-  setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings>
-  setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings>
-  setAddressBarVisible(enabled: boolean): Promise<AppSettings>
-  setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings>
-  setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings>
-  setTopChromeTier(tier: TopChromeTier): Promise<AppSettings>
-  setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings>
-  setTopToolbar(config: TopToolbarConfig): Promise<AppSettings>
-  updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings>
-  setAutoCheckUpdates(enabled: boolean): Promise<AppSettings>
-  setDebugMode(enabled: boolean): Promise<AppSettings>
-  setHomePage(homePage: HomePageConfig): Promise<AppSettings>
-  setCompanionStartPage(config: CompanionStartPageConfig): Promise<AppSettings>
-  setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
-  setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
-  setCustomExtensionsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings>
   onAppSettingsChanged(cb: (settings: AppSettings) => void): () => void
   getQuickSiteFavicons(options?: { retryUrls?: string[] }): Promise<QuickSiteFaviconMap>
   onQuickSiteFaviconsChanged(cb: (favicons: QuickSiteFaviconMap) => void): () => void
@@ -443,80 +401,13 @@ const api: GbfShellApi = {
     ),
   openAppRepo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_REPO),
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
+  patchAppSettings: (group, patch) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_PATCH_SETTINGS, { group, patch }),
   completeOnboarding: (completed = true) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, completed),
-  setGameEntry: (entry) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_GAME_ENTRY, entry),
-  setTheme: (theme) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_THEME, theme),
-  setLanguage: (language) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_LANGUAGE, language),
-  setPanelFontScale: (scale) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, scale),
-  setKeepRunningInBackground: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_KEEP_RUNNING_IN_BACKGROUND, Boolean(enabled)),
-  setOverlayPersistentWhenUnfocused: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_OVERLAY_PERSISTENT_WHEN_UNFOCUSED, Boolean(enabled)),
-  setWindowAutoSnapEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, Boolean(enabled)),
-  setRaidIdAutoPasteEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_RAID_ID_AUTO_PASTE_ENABLED, Boolean(enabled)),
-  setTrackpadSwipeEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_ENABLED, Boolean(enabled)),
-  setTrackpadSwipeBackDirection: (direction) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TRACKPAD_SWIPE_BACK_DIRECTION, direction),
+    ipcRenderer.invoke(IPC_CHANNELS.APP_COMPLETE_ONBOARDING, Boolean(completed)),
+  updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
   getTrackpadSwipeSystemStatus: () =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS),
-  setToolPanelAttachment: (mode) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOOL_PANEL_ATTACHMENT, mode),
-  setImmersiveToolbarTrigger: (mode) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_TRIGGER, mode),
-  setImmersiveHoverDelayMs: (delayMs) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS, delayMs),
-  setImmersiveHoverArea: (area) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA, area),
-  setImmersiveHoverCenterAnchor: (anchor) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, anchor),
-  setImmersiveToolbarHideDelayMs: (delayMs) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, delayMs),
-  setImmersiveDragAreaHeightPx: (heightPx) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, heightPx),
-  setImmersiveHandleOpacity: (opacity) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HANDLE_OPACITY, opacity),
-  setWindowOpacity: (opacity) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_OPACITY, opacity),
-  setWindowOpacityOnlyWhenUnfocused: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_WINDOW_OPACITY_ONLY_WHEN_UNFOCUSED, Boolean(enabled)),
-  setExtensionInGameToastEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_EXTENSION_IN_GAME_TOAST_ENABLED, Boolean(enabled)),
-  setExtensionDesktopNotificationEnabled: (enabled) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.APP_SET_EXTENSION_DESKTOP_NOTIFICATION_ENABLED,
-      Boolean(enabled),
-    ),
-  setAddressBarVisible: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_VISIBLE, Boolean(enabled)),
-  setAddressBarSearchEngine: (engine) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_SEARCH_ENGINE, engine),
-  setAddressBarQuickSites: (sites) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_ADDRESS_BAR_QUICK_SITES, sites),
-  setTopChromeTier: (tier) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_TIER, tier),
-  setTopChromeOrder: (order) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_CHROME_ORDER, order),
-  setTopToolbar: (config) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TOP_TOOLBAR, config),
-  updateBossKey: (patch) => ipcRenderer.invoke(IPC_CHANNELS.APP_UPDATE_BOSS_KEY, patch),
-  setAutoCheckUpdates: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_AUTO_CHECK_UPDATES, Boolean(enabled)),
-  setDebugMode: (enabled) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_DEBUG_MODE, Boolean(enabled)),
-  setHomePage: (homePage) => ipcRenderer.invoke(IPC_CHANNELS.APP_SET_HOME_PAGE, homePage),
-  setCompanionStartPage: (config) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_COMPANION_START_PAGE, config),
-  setTarouToolbarButtonEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_TAROU_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
-  setUserscriptsToolbarButtonEnabled: (enabled) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_USERSCRIPTS_TOOLBAR_BUTTON_ENABLED, Boolean(enabled)),
-  setCustomExtensionsToolbarButtonEnabled: (enabled) =>
-    ipcRenderer.invoke(
-      IPC_CHANNELS.APP_SET_CUSTOM_EXTENSIONS_TOOLBAR_BUTTON_ENABLED,
-      Boolean(enabled),
-    ),
   onAppSettingsChanged: (cb) => subscribe(IPC_CHANNELS.APP_SETTINGS_CHANGED, cb),
 
   getQuickSiteFavicons: (options) =>

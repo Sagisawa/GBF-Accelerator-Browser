@@ -25,16 +25,10 @@ describe('ExtensionNotificationsCard.vue', () => {
     const store = useShellStore(pinia)
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
 
-    const setInGameSpy = vi
-      .spyOn(store, 'setExtensionInGameToastEnabled')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.extensionInGameToastEnabled = enabled
-        return { ...store.appSettings }
-      })
-    const setDesktopSpy = vi
-      .spyOn(store, 'setExtensionDesktopNotificationEnabled')
-      .mockImplementation(async (enabled) => {
-        store.appSettings.extensionDesktopNotificationEnabled = enabled
+    const patchNotificationSpy = vi
+      .spyOn(store, 'patchNotificationSettings')
+      .mockImplementation(async (patch) => {
+        Object.assign(store.appSettings, patch)
         return { ...store.appSettings }
       })
 
@@ -53,12 +47,14 @@ describe('ExtensionNotificationsCard.vue', () => {
     expect(desktopSwitch.attributes('aria-checked')).toBe('true')
 
     await inGameSwitch.trigger('click')
-    expect(setInGameSpy).toHaveBeenCalledWith(false)
+    expect(patchNotificationSpy).toHaveBeenCalledWith({ extensionInGameToastEnabled: false })
     expect(inGameSwitch.attributes('aria-checked')).toBe('false')
     expect(desktopSwitch.attributes('aria-checked')).toBe('true')
 
     await desktopSwitch.trigger('click')
-    expect(setDesktopSpy).toHaveBeenCalledWith(false)
+    expect(patchNotificationSpy).toHaveBeenCalledWith({
+      extensionDesktopNotificationEnabled: false,
+    })
     expect(desktopSwitch.attributes('aria-checked')).toBe('false')
 
     wrapper.unmount()

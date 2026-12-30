@@ -139,7 +139,7 @@ function applyBossKeyPreset(acc: string): void {
         :label="t('settings.gameInput.raidAutoPaste')"
         :description="t('settings.gameInput.raidAutoPasteHint')"
         :model-value="store.appSettings.raidIdAutoPasteEnabled"
-        @update:model-value="store.setRaidIdAutoPasteEnabled($event)"
+        @update:model-value="store.patchInputSettings({ raidIdAutoPasteEnabled: $event })"
       />
 
       <div class="pt-2.5 pb-0.5 flex flex-col gap-2.5">

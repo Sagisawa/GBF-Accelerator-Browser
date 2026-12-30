@@ -740,7 +740,9 @@ watch(
               size="xs"
               :model-value="store.appSettings.toolPanelAttachment"
               :options="toolPanelAttachmentOptions"
-              @update:model-value="store.setToolPanelAttachment($event as ToolPanelAttachmentMode)"
+              @update:model-value="
+                store.patchWindowSettings({ toolPanelAttachment: $event as ToolPanelAttachmentMode })
+              "
             />
           </div>
           <div
@@ -755,7 +757,7 @@ watch(
               size="xs"
               :model-value="store.appSettings.gameEntry"
               :options="gameEntryOptions"
-              @update:model-value="store.setGameEntry($event as GameEntryId)"
+              @update:model-value="store.patchGeneralSettings({ gameEntry: $event as GameEntryId })"
             />
           </div>
           <div class="py-2.5 pb-0.5 flex flex-col gap-2">
@@ -768,7 +770,11 @@ watch(
                 size="xs"
                 :model-value="store.appSettings.homePage.mode"
                 :options="homePageOptions"
-                @update:model-value="store.setHomePage({ ...store.appSettings.homePage, mode: $event as HomePageMode })"
+                @update:model-value="
+                  store.patchNavigationSettings({
+                    homePage: { ...store.appSettings.homePage, mode: $event as HomePageMode },
+                  })
+                "
               />
             </div>
             <div
@@ -780,7 +786,14 @@ watch(
                 class="w-full ui-input rounded-lg px-2.5 py-1.5 text-fs-12"
                 :value="store.appSettings.homePage.customUrl"
                 :placeholder="homeCustomPlaceholder"
-                @change="store.setHomePage({ mode: 'custom', customUrl: ($event.target as HTMLInputElement).value })"
+                @change="
+                  store.patchNavigationSettings({
+                    homePage: {
+                      mode: 'custom',
+                      customUrl: ($event.target as HTMLInputElement).value,
+                    },
+                  })
+                "
               />
               <p class="text-fs-11 text-label-tertiary leading-snug">
                 {{ t('settings.appearance.homeCustomHint') }}

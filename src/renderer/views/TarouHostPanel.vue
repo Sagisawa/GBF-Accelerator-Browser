@@ -256,7 +256,9 @@ const rawErrorOpen = ref(false)
           :description="t('tarou.toolbarButtonHint')"
           :model-value="store.appSettings.tarouToolbarButtonEnabled"
           :aria-label="t('tarou.toolbarButton')"
-          @update:model-value="store.setTarouToolbarButtonEnabled($event)"
+          @update:model-value="
+            store.patchTopBarSettings({ tarouToolbarButtonEnabled: $event })
+          "
         />
       </div>
 

@@ -54,7 +54,7 @@ watch(enabled, (next) => {
         :label="t('settings.trackpadSwipe.enable')"
         :description="t('settings.trackpadSwipe.enableHint')"
         :model-value="enabled"
-        @update:model-value="store.setTrackpadSwipeEnabled($event)"
+        @update:model-value="store.patchInputSettings({ trackpadSwipeEnabled: $event })"
       />
 
       <UiInsetPanel
@@ -91,7 +91,9 @@ watch(enabled, (next) => {
           :options="directionOptions"
           :disabled="!enabled"
           @update:model-value="
-            store.setTrackpadSwipeBackDirection($event as TrackpadSwipeBackDirection)
+            store.patchInputSettings({
+              trackpadSwipeBackDirection: $event as TrackpadSwipeBackDirection,
+            })
           "
         />
       </div>

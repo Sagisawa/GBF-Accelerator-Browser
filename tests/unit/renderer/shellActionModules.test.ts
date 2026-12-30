@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { isProxy, reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BookmarkState } from '@shared/bookmarks'
 import type { FloatingBallState } from '@shared/floatingBall'
@@ -157,9 +158,17 @@ describe('shell domain action modules', () => {
     const refreshEngineState = vi.fn(async () => {})
 
     const gbfShell = {
-      setPanelFontScale: vi.fn(async (scale: number) => ({
+      patchAppSettings: vi.fn(async (_group: string, patch: Record<string, unknown>) => ({
         ...state.appSettings.value,
-        panelFontScale: scale,
+        ...patch,
+      })),
+      completeOnboarding: vi.fn(async (completed = true) => ({
+        ...state.appSettings.value,
+        onboardingCompleted: completed,
+      })),
+      updateBossKey: vi.fn(async (patch: Record<string, unknown>) => ({
+        ...state.appSettings.value,
+        bossKey: { ...state.appSettings.value.bossKey, ...patch },
       })),
       setActiveTab: vi.fn(async (tab: typeof state.layout.value.activeTab) => ({
         ...state.layout.value,
@@ -194,6 +203,31 @@ describe('shell domain action modules', () => {
     const nextSettings = await actions.setPanelFontScale(1.1)
     expect(nextSettings.panelFontScale).toBe(1.1)
     expect(actions.getPendingPanelFontScale()).toBeNull()
+
+    // Grouped patches unwrap nested Vue reactive proxies before IPC structured cloning
+    const reactiveNav = reactive({
+      homePage: { mode: 'custom' as const, customUrl: 'https://gbf.wiki' },
+    })
+    await actions.patchNavigationSettings(reactiveNav)
+    const [navGroup, navPayload] = gbfShell.patchAppSettings.mock.calls.at(-1)!
+    expect(navGroup).toBe('navigation')
+    expect(isProxy(navPayload)).toBe(false)
+    expect(isProxy((navPayload as { homePage: unknown }).homePage)).toBe(false)
+    expect(navPayload).toEqual({
+      homePage: { mode: 'custom', customUrl: 'https://gbf.wiki' },
+    })
+
+    // Command actions invoke dedicated command IPCs rather than APP_PATCH_SETTINGS
+    const patchCallsBeforeCommands = gbfShell.patchAppSettings.mock.calls.length
+    const reactiveBossKey = reactive({ enabled: true, accelerator: 'Alt+Q' })
+    await actions.updateBossKey(reactiveBossKey)
+    expect(gbfShell.updateBossKey).toHaveBeenCalledTimes(1)
+    expect(isProxy(gbfShell.updateBossKey.mock.calls[0]![0])).toBe(false)
+    expect(gbfShell.updateBossKey).toHaveBeenCalledWith({ enabled: true, accelerator: 'Alt+Q' })
+
+    await actions.completeOnboarding(true)
+    expect(gbfShell.completeOnboarding).toHaveBeenCalledWith(true)
+    expect(gbfShell.patchAppSettings).toHaveBeenCalledTimes(patchCallsBeforeCommands)
 
     actions.goBackGame()
     actions.focusGameView()

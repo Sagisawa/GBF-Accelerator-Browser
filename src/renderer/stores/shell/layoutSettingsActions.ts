@@ -1,6 +1,17 @@
-import type { Ref } from 'vue'
+import { toRaw, type Ref } from 'vue'
+import type {
+  AppSettingsGroupName,
+  AppSettingsGroupPatchMap,
+  BossKeySettingsPatch,
+  GeneralSettingsPatch,
+  ImmersiveSettingsPatch,
+  InputSettingsPatch,
+  NavigationSettingsPatch,
+  NotificationSettingsPatch,
+  TopBarSettingsPatch,
+  WindowSettingsPatch,
+} from '@shared/appSettingsSchema'
 import type { GestureConfig } from '@shared/gestures'
-import type { TopToolbarConfig } from '@shared/toolbar'
 import type {
   ClearAllDataInput,
   ClearAllDataResult,
@@ -11,30 +22,17 @@ import type {
 } from '@shared/dataManagement'
 import type {
   ActiveRightTab,
-  AddressBarSearchEngine,
   AppLanguage,
   AppSettings,
   AppTheme,
-  BossKeyConfig,
-  CompanionStartPageConfig,
   DockState,
   ExperimentalSectionId,
-  GameEntryId,
   GreeTouchEmulationMode,
-  HomePageConfig,
-  ImmersiveHoverArea,
-  ImmersiveHoverCenterAnchor,
-  ImmersiveToolbarTriggerMode,
   LayoutState,
   OpenCompanionInput,
   QuickSiteFaviconMap,
-  QuickSiteItem,
   SetProfileDockModeInput,
-  ToolPanelAttachmentMode,
   ToolbarMoreMenuOptions,
-  TopChromeOrder,
-  TopChromeTier,
-  TrackpadSwipeBackDirection,
   UpdateStatusState,
   WindowDockSide,
 } from '@shared/types'
@@ -299,6 +297,70 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     layout.value = await window.gbfShell.toggleDevTools()
   }
 
+  /**
+   * Recursively unwraps Vue reactive proxies into structured-clone-safe plain values
+   * before sending settings patches over Electron IPC.
+   */
+  function toPlainValue<T>(value: T): T {
+    const raw = toRaw(value)
+    if (raw === null || typeof raw !== 'object') {
+      return raw
+    }
+    if (Array.isArray(raw)) {
+      return raw.map((item) => toPlainValue(item)) as unknown as T
+    }
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = toPlainValue(v)
+      }
+    }
+    return out as T
+  }
+
+  async function patchAppSettings<G extends AppSettingsGroupName>(
+    group: G,
+    patch: AppSettingsGroupPatchMap[G],
+  ): Promise<AppSettings> {
+    const next = await window.gbfShell.patchAppSettings(group, toPlainValue(patch))
+    appSettings.value = next
+    return next
+  }
+
+  function patchGeneralSettings(patch: GeneralSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('general', patch)
+  }
+
+  function patchNavigationSettings(patch: NavigationSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('navigation', patch)
+  }
+
+  function patchWindowSettings(patch: WindowSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('window', patch)
+  }
+
+  function patchInputSettings(patch: InputSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('input', patch)
+  }
+
+  function patchImmersiveSettings(patch: ImmersiveSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('immersive', patch)
+  }
+
+  function patchTopBarSettings(patch: TopBarSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('topBar', patch)
+  }
+
+  function patchNotificationSettings(patch: NotificationSettingsPatch): Promise<AppSettings> {
+    return patchAppSettings('notifications', patch)
+  }
+
+  async function updateBossKey(patch: BossKeySettingsPatch): Promise<AppSettings> {
+    const next = await window.gbfShell.updateBossKey(toPlainValue(patch))
+    appSettings.value = next
+    return next
+  }
+
   async function completeOnboarding(completed = true): Promise<AppSettings> {
     const next = await window.gbfShell.completeOnboarding(Boolean(completed))
     appSettings.value = next
@@ -317,8 +379,7 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     const readyPromise = applyDomThemeWithTransition(theme, origin)
     appSettings.value = { ...appSettings.value, theme }
     await readyPromise
-    const next = await window.gbfShell.setTheme(theme)
-    appSettings.value = next
+    const next = await patchGeneralSettings({ theme })
     applyDomTheme(next.theme)
     return next
   }
@@ -330,8 +391,7 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
   async function setLanguage(language: AppLanguage): Promise<AppSettings> {
     applyDomLanguage(language)
     appSettings.value = { ...appSettings.value, language }
-    const next = await window.gbfShell.setLanguage(language)
-    appSettings.value = next
+    const next = await patchGeneralSettings({ language })
     applyDomLanguage(next.language)
     return next
   }
@@ -342,7 +402,7 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     pendingPanelFontScale = clamped
     appSettings.value = { ...appSettings.value, panelFontScale: clamped }
     try {
-      const next = await window.gbfShell.setPanelFontScale(clamped)
+      const next = await window.gbfShell.patchAppSettings('general', { panelFontScale: clamped })
       if (seq === panelFontScaleRequestSeq) {
         pendingPanelFontScale = null
         appSettings.value = next
@@ -357,62 +417,6 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
       }
       throw err
     }
-  }
-
-  async function setGameEntry(entry: GameEntryId): Promise<AppSettings> {
-    const next = await window.gbfShell.setGameEntry(entry)
-    appSettings.value = next
-    return next
-  }
-
-  async function setKeepRunningInBackground(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setKeepRunningInBackground(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setOverlayPersistentWhenUnfocused(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setOverlayPersistentWhenUnfocused(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setWindowAutoSnapEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setWindowAutoSnapEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setRaidIdAutoPasteEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setRaidIdAutoPasteEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setExtensionInGameToastEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setExtensionInGameToastEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setExtensionDesktopNotificationEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setExtensionDesktopNotificationEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setTrackpadSwipeEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setTrackpadSwipeEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setTrackpadSwipeBackDirection(
-    direction: TrackpadSwipeBackDirection,
-  ): Promise<AppSettings> {
-    const next = await window.gbfShell.setTrackpadSwipeBackDirection(direction)
-    appSettings.value = next
-    return next
   }
 
   async function refreshTrackpadSwipeSystemStatus(): Promise<boolean | null> {
@@ -458,183 +462,12 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     return window.gbfShell.openAppRepo()
   }
 
-  async function updateBossKey(patch: Partial<BossKeyConfig>): Promise<AppSettings> {
-    const plainPatch: Partial<BossKeyConfig> = {
-      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
-      ...(patch.accelerator !== undefined ? { accelerator: String(patch.accelerator) } : {}),
-      ...(patch.muteOnHide !== undefined ? { muteOnHide: Boolean(patch.muteOnHide) } : {}),
-    }
-    const next = await window.gbfShell.updateBossKey(plainPatch)
-    appSettings.value = next
-    return next
-  }
-
-  async function setAutoCheckUpdates(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setAutoCheckUpdates(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setDebugMode(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setDebugMode(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setHomePage(homePage: HomePageConfig): Promise<AppSettings> {
-    const next = await window.gbfShell.setHomePage(homePage)
-    appSettings.value = next
-    return next
-  }
-
-  async function setCompanionStartPage(config: CompanionStartPageConfig): Promise<AppSettings> {
-    const next = await window.gbfShell.setCompanionStartPage({
-      mode: config.mode,
-      customUrl: config.customUrl,
-    })
-    appSettings.value = next
-    return next
-  }
-
-  async function setTarouToolbarButtonEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setTarouToolbarButtonEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setUserscriptsToolbarButtonEnabled(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setUserscriptsToolbarButtonEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setCustomExtensionsToolbarButtonEnabled(
-    enabled: boolean,
-  ): Promise<AppSettings> {
-    const next = await window.gbfShell.setCustomExtensionsToolbarButtonEnabled(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setAddressBarVisible(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setAddressBarVisible(Boolean(enabled))
-    appSettings.value = next
-    return next
-  }
-
-  async function setAddressBarSearchEngine(engine: AddressBarSearchEngine): Promise<AppSettings> {
-    const next = await window.gbfShell.setAddressBarSearchEngine(engine)
-    appSettings.value = next
-    return next
-  }
-
-  async function setAddressBarQuickSites(sites: QuickSiteItem[]): Promise<AppSettings> {
-    const plainSites = sites.map((item) => ({
-      id: String(item.id),
-      title: String(item.title),
-      url: String(item.url),
-    }))
-    const next = await window.gbfShell.setAddressBarQuickSites(plainSites)
-    appSettings.value = next
-    return next
-  }
-
   async function popupQuickSitesMenu(anchorX?: number, anchorY?: number): Promise<void> {
     if (anchorY !== undefined) {
       await window.gbfShell.popupQuickSitesMenu?.(anchorX, anchorY)
       return
     }
     await window.gbfShell.popupQuickSitesMenu?.(anchorX)
-  }
-
-  async function setTopChromeTier(tier: TopChromeTier): Promise<AppSettings> {
-    const next = await window.gbfShell.setTopChromeTier(tier)
-    appSettings.value = next
-    return next
-  }
-
-  async function setTopChromeOrder(order: TopChromeOrder): Promise<AppSettings> {
-    const next = await window.gbfShell.setTopChromeOrder(order)
-    appSettings.value = next
-    return next
-  }
-
-  async function setTopToolbar(config: TopToolbarConfig): Promise<AppSettings> {
-    const plainConfig: TopToolbarConfig = {
-      version: 1,
-      items: config.items.map((item) => ({
-        id: item.id,
-        zone: item.zone,
-        visibility: item.visibility,
-      })),
-    }
-    const next = await window.gbfShell.setTopToolbar(plainConfig)
-    appSettings.value = next
-    return next
-  }
-
-  async function setToolPanelAttachment(mode: ToolPanelAttachmentMode): Promise<AppSettings> {
-    const next = await window.gbfShell.setToolPanelAttachment(mode)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveToolbarTrigger(
-    mode: ImmersiveToolbarTriggerMode,
-  ): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveToolbarTrigger(mode)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveHoverDelayMs(delayMs)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveHoverArea(area)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveHoverCenterAnchor(
-    anchor: ImmersiveHoverCenterAnchor,
-  ): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveHoverCenterAnchor(anchor)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveToolbarHideDelayMs(delayMs: number): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveToolbarHideDelayMs(delayMs)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveDragAreaHeightPx(heightPx)
-    appSettings.value = next
-    return next
-  }
-
-  async function setImmersiveHandleOpacity(opacity: number): Promise<AppSettings> {
-    const next = await window.gbfShell.setImmersiveHandleOpacity(opacity)
-    appSettings.value = next
-    return next
-  }
-
-  async function setWindowOpacity(opacity: number): Promise<AppSettings> {
-    const next = await window.gbfShell.setWindowOpacity(opacity)
-    appSettings.value = next
-    return next
-  }
-
-  async function setWindowOpacityOnlyWhenUnfocused(enabled: boolean): Promise<AppSettings> {
-    const next = await window.gbfShell.setWindowOpacityOnlyWhenUnfocused(enabled)
-    appSettings.value = next
-    return next
   }
 
   async function checkForUpdates(): Promise<UpdateStatusState> {
@@ -896,49 +729,25 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     subscribeFocusAddressBar,
     toggleMute,
     toggleDevTools,
+    patchAppSettings,
+    patchGeneralSettings,
+    patchNavigationSettings,
+    patchWindowSettings,
+    patchInputSettings,
+    patchImmersiveSettings,
+    patchTopBarSettings,
+    patchNotificationSettings,
     completeOnboarding,
-    setGameEntry,
     setTheme,
     toggleTheme,
     setLanguage,
     setPanelFontScale,
-    setKeepRunningInBackground,
-    setOverlayPersistentWhenUnfocused,
-    setWindowAutoSnapEnabled,
-    setRaidIdAutoPasteEnabled,
-    setExtensionInGameToastEnabled,
-    setExtensionDesktopNotificationEnabled,
-    setTrackpadSwipeEnabled,
-    setTrackpadSwipeBackDirection,
     refreshTrackpadSwipeSystemStatus,
     loadQuickSiteFavicons,
     openEngineConsole,
     openAppRepo,
     updateBossKey,
-    setAutoCheckUpdates,
-    setDebugMode,
-    setHomePage,
-    setCompanionStartPage,
-    setTarouToolbarButtonEnabled,
-    setUserscriptsToolbarButtonEnabled,
-    setCustomExtensionsToolbarButtonEnabled,
-    setAddressBarVisible,
-    setAddressBarSearchEngine,
-    setAddressBarQuickSites,
     popupQuickSitesMenu,
-    setTopChromeTier,
-    setTopChromeOrder,
-    setTopToolbar,
-    setToolPanelAttachment,
-    setImmersiveToolbarTrigger,
-    setImmersiveHoverDelayMs,
-    setImmersiveHoverArea,
-    setImmersiveHoverCenterAnchor,
-    setImmersiveToolbarHideDelayMs,
-    setImmersiveDragAreaHeightPx,
-    setImmersiveHandleOpacity,
-    setWindowOpacity,
-    setWindowOpacityOnlyWhenUnfocused,
     checkForUpdates,
     downloadUpdate,
     cancelUpdateDownload,

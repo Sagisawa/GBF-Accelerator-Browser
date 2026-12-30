@@ -584,7 +584,9 @@ function formatUserscriptWarning(code: string): string {
           :model-value="store.appSettings.userscriptsToolbarButtonEnabled"
           :disabled="userscriptControlsDisabled"
           :aria-label="t('settings.userscripts.toolbarButton')"
-          @update:model-value="store.setUserscriptsToolbarButtonEnabled($event)"
+          @update:model-value="
+            store.patchTopBarSettings({ userscriptsToolbarButtonEnabled: $event })
+          "
         />
       </div>
 

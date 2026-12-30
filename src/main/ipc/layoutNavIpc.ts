@@ -1254,11 +1254,20 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
                 orderNow,
                 row,
               )
-              if (nextOrder !== orderNow) {
-                ctx.appSettingsManager?.setTopChromeOrder?.(nextOrder)
-              }
-              if (nextTier !== tierNow) {
-                ctx.appSettingsManager?.setTopChromeTier?.(nextTier)
+              if (nextOrder !== orderNow || nextTier !== tierNow) {
+                if (typeof ctx.appSettingsManager?.patchSettingsGroup === 'function') {
+                  ctx.appSettingsManager.patchSettingsGroup('topBar', {
+                    ...(nextOrder !== orderNow ? { topChromeOrder: nextOrder } : {}),
+                    ...(nextTier !== tierNow ? { topChromeTier: nextTier } : {}),
+                  })
+                } else {
+                  if (nextOrder !== orderNow) {
+                    ctx.appSettingsManager?.setTopChromeOrder?.(nextOrder)
+                  }
+                  if (nextTier !== tierNow) {
+                    ctx.appSettingsManager?.setTopChromeTier?.(nextTier)
+                  }
+                }
               }
             },
             onToggleLayoutOrder: () => {
