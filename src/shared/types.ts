@@ -1295,3 +1295,33 @@ export interface DownloadItemInfo {
   startedAt: number
   updatedAt: number
 }
+
+export type GpuStatusInfoLevel = 'complete' | 'basic' | 'unavailable'
+
+export interface GpuStatusQueryOptions {
+  force?: boolean
+  maxAgeMs?: number
+  acknowledgeCrashCount?: number
+}
+
+export interface GpuStatusDevice {
+  vendorId?: number
+  deviceId?: number
+  active?: boolean
+  deviceString?: string
+  driverVendor?: string
+  driverVersion?: string
+}
+
+export interface GpuStatusSnapshot {
+  infoLevel: GpuStatusInfoLevel
+  featureStatusReady: boolean
+  featureStatus: Record<string, string> | null
+  glRenderer: string | null
+  glImplementationParts: string | null
+  devices: GpuStatusDevice[] | null
+  gpuInfoUnavailable: boolean
+  gpuProcessCrashCount: number
+  acknowledgedCrashCount: number
+  sampledAt: number
+}

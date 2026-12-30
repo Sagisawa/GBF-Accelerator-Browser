@@ -9,6 +9,8 @@ import type {
   CacheDirMigrationResult,
   EngineInfo,
   EngineReconnectResult,
+  GpuStatusQueryOptions,
+  GpuStatusSnapshot,
   LogEntry,
   ManagedProxyState,
 } from '@shared/types'
@@ -864,6 +866,17 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     return pending
   }
 
+  async function getGpuStatus(options?: GpuStatusQueryOptions): Promise<GpuStatusSnapshot | null> {
+    if (typeof window.gbfShell?.getGpuStatus !== 'function') {
+      return null
+    }
+    try {
+      return await window.gbfShell.getGpuStatus(options)
+    } catch {
+      return null
+    }
+  }
+
   function clearLogView(): void {
     clearPendingSseLogs()
     logs.value = []
@@ -888,6 +901,7 @@ export function createEngineActions<TEpochs>(ctx: EngineActionsContext<TEpochs>)
     executeCacheMigration,
     cancelCacheMigration,
     checkCacheDirAccess,
+    getGpuStatus,
     detectAndApplyAcgPowerCache,
     openCacheFolder,
     clearEngineCache,

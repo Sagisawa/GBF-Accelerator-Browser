@@ -69,6 +69,8 @@ import type {
   EngineReconnectResult,
   ExperimentalSectionId,
   GameEntryId,
+  GpuStatusQueryOptions,
+  GpuStatusSnapshot,
   GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHandleDragSource,
@@ -228,6 +230,10 @@ export interface IpcInvokeContract {
 
   // App Settings & Meta
   [IPC_CHANNELS.APP_GET_META]: { args: []; result: AppMeta }
+  [IPC_CHANNELS.APP_GET_GPU_STATUS]: {
+    args: [options?: GpuStatusQueryOptions]
+    result: GpuStatusSnapshot
+  }
   [IPC_CHANNELS.APP_OPEN_REPO]: { args: []; result: { ok: boolean; error?: string } }
   [IPC_CHANNELS.APP_GET_SETTINGS]: { args: []; result: AppSettings }
   [IPC_CHANNELS.APP_COMPLETE_ONBOARDING]: { args: [completed?: boolean]; result: AppSettings }

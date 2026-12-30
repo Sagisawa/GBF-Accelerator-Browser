@@ -957,6 +957,18 @@ contextBridge.exposeInMainWorld('gbfShell', {
   controlRequest: async () => ({ ok: true, status: 200, data: null }),
   selectCacheDir: async () => ({ canceled: true, path: null }),
   checkCacheDirAccess: async () => ({ path: '', exists: false, readable: false, writable: false }),
+  getGpuStatus: async () => ({
+    infoLevel: 'complete',
+    featureStatusReady: true,
+    featureStatus: { gpu_compositing: 'enabled', '2d_canvas': 'enabled', webgl: 'enabled' },
+    glRenderer: 'ANGLE (Mock, Mock Hardware GPU Direct3D11, D3D11)',
+    glImplementationParts: '(gl=egl-angle,angle=d3d11)',
+    devices: [{ vendorId: 0x10de, deviceId: 0x2805, active: true, deviceString: 'Mock Hardware GPU' }],
+    gpuInfoUnavailable: false,
+    gpuProcessCrashCount: 0,
+    acknowledgedCrashCount: 0,
+    sampledAt: Date.now(),
+  }),
   openEngineConsole: async () => ({ ok: true }),
   getManagedProxyState: async () => ({
     followSystemProxy: false,

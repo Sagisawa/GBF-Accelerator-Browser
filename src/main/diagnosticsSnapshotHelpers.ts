@@ -3,7 +3,11 @@ import type {
   DiagnosticsGpuDeviceInfo,
   DiagnosticsRuntimeFeatures,
 } from '@shared/diagnostics'
-import { DEFAULT_WINDOW_OPACITY } from '@shared/types'
+import {
+  isPlaceholderZeroGpuDevice,
+  sanitizeGpuScalarString,
+} from '@shared/gpuStatus'
+import { DEFAULT_WINDOW_OPACITY, type GpuStatusDevice } from '@shared/types'
 
 /**
  * Pure helper utilities for assembling debug diagnostics environment metadata and
@@ -64,32 +68,62 @@ export function extractGpuFeatureStatus(raw: unknown): Record<string, string> | 
   return Object.keys(out).length > 0 ? out : null
 }
 
-export function parseBasicGpuDevices(raw: unknown): DiagnosticsGpuDeviceInfo[] | null {
+function parseBaseGpuDeviceFields(rec: Record<string, unknown>): DiagnosticsGpuDeviceInfo {
+  const entry: DiagnosticsGpuDeviceInfo = {}
+  if (typeof rec.vendorId === 'number' && Number.isFinite(rec.vendorId)) {
+    entry.vendorId = rec.vendorId
+  }
+  if (typeof rec.deviceId === 'number' && Number.isFinite(rec.deviceId)) {
+    entry.deviceId = rec.deviceId
+  }
+  if (typeof rec.active === 'boolean') {
+    entry.active = rec.active
+  }
+  const driverVersion = sanitizeGpuScalarString(rec.driverVersion, 64)
+  if (driverVersion) {
+    entry.driverVersion = driverVersion
+  }
+  return entry
+}
+
+function mapRawGpuDevices<T>(
+  raw: unknown,
+  parseEntry: (rec: Record<string, unknown>) => T | null,
+): T[] | null {
   if (!raw || typeof raw !== 'object') return null
   const list = (raw as { gpuDevice?: unknown }).gpuDevice
   if (!Array.isArray(list)) return null
-  const devices: DiagnosticsGpuDeviceInfo[] = []
+  const devices: T[] = []
   for (const item of list) {
     if (!item || typeof item !== 'object') continue
-    const rec = item as Record<string, unknown>
-    const entry: DiagnosticsGpuDeviceInfo = {}
-    if (typeof rec.vendorId === 'number' && Number.isFinite(rec.vendorId)) {
-      entry.vendorId = rec.vendorId
-    }
-    if (typeof rec.deviceId === 'number' && Number.isFinite(rec.deviceId)) {
-      entry.deviceId = rec.deviceId
-    }
-    if (typeof rec.active === 'boolean') {
-      entry.active = rec.active
-    }
-    if (typeof rec.driverVersion === 'string' && rec.driverVersion.trim()) {
-      entry.driverVersion = rec.driverVersion.trim().slice(0, 64)
-    }
-    if (Object.keys(entry).length > 0) {
-      devices.push(entry)
+    const parsed = parseEntry(item as Record<string, unknown>)
+    if (parsed !== null) {
+      devices.push(parsed)
     }
   }
   return devices.length > 0 ? devices : null
+}
+
+export function parseGpuStatusDevices(raw: unknown): GpuStatusDevice[] | null {
+  return mapRawGpuDevices(raw, (rec) => {
+    const entry: GpuStatusDevice = parseBaseGpuDeviceFields(rec)
+    const deviceString = sanitizeGpuScalarString(rec.deviceString, 256)
+    if (deviceString) {
+      entry.deviceString = deviceString
+    }
+    const driverVendor = sanitizeGpuScalarString(rec.driverVendor, 64)
+    if (driverVendor) {
+      entry.driverVendor = driverVendor
+    }
+    return Object.keys(entry).length > 0 && !isPlaceholderZeroGpuDevice(entry) ? entry : null
+  })
+}
+
+export function parseBasicGpuDevices(raw: unknown): DiagnosticsGpuDeviceInfo[] | null {
+  return mapRawGpuDevices(raw, (rec) => {
+    const entry = parseBaseGpuDeviceFields(rec)
+    return Object.keys(entry).length > 0 ? entry : null
+  })
 }
 
 export function collectDiagnosticsRuntimeFeatures(deps: {

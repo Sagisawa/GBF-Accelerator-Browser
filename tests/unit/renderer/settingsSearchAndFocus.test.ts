@@ -363,6 +363,8 @@ describe('installWindowFocusClass', () => {
     })
     const matches = filterQuickSearchItems(items, '体检')
     expect(matches.some((item) => item.id === 'act-healthcheck')).toBe(true)
+    expect(filterQuickSearchItems(items, 'gpu').some((item) => item.id === 'act-healthcheck')).toBe(true)
+    expect(filterQuickSearchItems(items, '显卡').some((item) => item.id === 'act-healthcheck')).toBe(true)
   })
 
   it('useSectionFocusFlash avoids forced reflow on first flash, restarts on re-trigger, switches target cleanly, and cleans up on unmount', () => {

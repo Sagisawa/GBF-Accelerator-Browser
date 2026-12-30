@@ -5,12 +5,18 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
+  Clock,
   RefreshCw,
   XCircle,
 } from 'lucide-vue-next'
-import type { CacheDirAccessStatus } from '@shared/types'
+import type {
+  CacheDirAccessStatus,
+  GpuStatusQueryOptions,
+  GpuStatusSnapshot,
+} from '@shared/types'
 import {
   evaluateNetworkHealth,
+  recheckGpuStatusWithCrashAck,
   type HealthCheckFixActionId,
   type HealthCheckItem,
   type HealthCheckRuntimeStatus,
@@ -29,7 +35,11 @@ const running = ref(false)
 const busyAction = ref<HealthCheckFixActionId | null>(null)
 const cacheDirAccess = ref<CacheDirAccessStatus | null>(null)
 const latencyResult = ref<LatencyTestResult | null>(null)
+const TOP_CHECK_GPU_MAX_AGE_MS = 5000
+const gpuStatus = ref<GpuStatusSnapshot | null>(null)
+const gpuStatusError = ref(false)
 let accessCheckSeq = 0
+let gpuCheckSeq = 0
 let isUnmounted = false
 
 const activeCacheDir = computed(
@@ -65,6 +75,43 @@ async function refreshCacheDirAccess(dir?: string): Promise<void> {
   }
 }
 
+function applyGpuFetchResult(res: GpuStatusSnapshot | null): void {
+  if (res !== null) {
+    gpuStatus.value = res
+    gpuStatusError.value = false
+  } else {
+    gpuStatusError.value = true
+  }
+}
+
+async function refreshGpuStatus(options?: GpuStatusQueryOptions): Promise<void> {
+  const seq = ++gpuCheckSeq
+  try {
+    const res = await store.getGpuStatus(options)
+    if (!isUnmounted && seq === gpuCheckSeq) {
+      applyGpuFetchResult(res)
+    }
+  } catch {
+    if (!isUnmounted && seq === gpuCheckSeq) {
+      gpuStatusError.value = true
+    }
+  }
+}
+
+async function recheckGpuStatus(): Promise<void> {
+  const seq = ++gpuCheckSeq
+  try {
+    const res = await recheckGpuStatusWithCrashAck((options) => store.getGpuStatus(options))
+    if (!isUnmounted && seq === gpuCheckSeq) {
+      applyGpuFetchResult(res)
+    }
+  } catch {
+    if (!isUnmounted && seq === gpuCheckSeq) {
+      gpuStatusError.value = true
+    }
+  }
+}
+
 // Isolate the 4 static fields health checks read so 1–2 Hz SSE telemetry ticks
 // do not recompute `evaluateNetworkHealth` while AcceleratorTab is open.
 const hasRuntimeStatus = computed(() => store.runtimeStatus !== null)
@@ -96,33 +143,43 @@ const report = computed(() =>
     tarouStatus: store.tarouStatus,
     customExtensionsStatus: store.customExtensionsStatus,
     userscriptStatus: store.userscriptStatus,
+    gpuStatus: gpuStatus.value,
+    gpuStatusError: gpuStatusError.value,
   }),
 )
 
 const issueCount = computed(() => report.value.warnCount + report.value.failCount)
 
-const summaryBadgeVariant = computed<'green' | 'amber' | 'red'>(() => {
+const summaryBadgeVariant = computed<'green' | 'amber' | 'red' | 'neutral'>(() => {
   if (report.value.overall === 'fail') return 'red'
   if (report.value.overall === 'warn') return 'amber'
+  if (report.value.pendingCount > 0) return 'neutral'
   return 'green'
 })
 
 const summaryBadgeLabel = computed(() => {
-  if (issueCount.value === 0) {
-    return t('accelerator.healthCheck.summaryAllPass', {
+  if (issueCount.value > 0) {
+    return t('accelerator.healthCheck.summaryIssues', { count: issueCount.value })
+  }
+  if (report.value.pendingCount > 0) {
+    return t('accelerator.healthCheck.summaryChecking', {
       pass: report.value.passCount,
       total: report.value.items.length,
     })
   }
-  return t('accelerator.healthCheck.summaryIssues', { count: issueCount.value })
+  return t('accelerator.healthCheck.summaryAllPass', {
+    pass: report.value.passCount,
+    total: report.value.items.length,
+  })
 })
 
 async function runHealthCheck(options?: { includeLatency?: boolean; autoExpand?: boolean }): Promise<void> {
   if (running.value) return
   running.value = true
   try {
+    const gpuProbe = refreshGpuStatus({ maxAgeMs: TOP_CHECK_GPU_MAX_AGE_MS })
     await store.refreshEngineState({ includeLogs: false })
-    await refreshCacheDirAccess(activeCacheDir.value)
+    await Promise.all([refreshCacheDirAccess(activeCacheDir.value), gpuProbe])
     if (options?.includeLatency && store.engineInfo.mode !== 'unavailable') {
       try {
         const res = await store.testUpstreamLatency(resolveLatencyTargetProxy())
@@ -192,6 +249,9 @@ async function runFixAction(item: HealthCheckItem): Promise<void> {
         store.pendingExperimentalSection = 'userscripts'
         await store.setActiveTab('experimental')
         break
+      case 'refresh-gpu':
+        await recheckGpuStatus()
+        break
     }
   } finally {
     if (!isUnmounted) {
@@ -234,6 +294,7 @@ onMounted(() => {
     void runHealthCheck({ includeLatency: true, autoExpand: true })
     return
   }
+  void refreshGpuStatus()
   if (activeCacheDir.value) {
     void refreshCacheDirAccess(activeCacheDir.value)
   }
@@ -242,6 +303,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   isUnmounted = true
   accessCheckSeq += 1
+  gpuCheckSeq += 1
 })
 
 defineExpose({
@@ -305,6 +367,10 @@ defineExpose({
             v-if="item.status === 'pass'"
             class="w-3.5 h-3.5 text-sys-green shrink-0 mt-0.5"
           />
+          <Clock
+            v-else-if="item.status === 'pending'"
+            class="w-3.5 h-3.5 text-label-tertiary shrink-0 mt-0.5"
+          />
           <AlertTriangle
             v-else-if="item.status === 'warn'"
             class="w-3.5 h-3.5 text-sys-amber shrink-0 mt-0.5"
@@ -326,7 +392,7 @@ defineExpose({
         <UiButton
           v-if="item.fixActionId && item.fixLabelKey"
           size="xs"
-          :variant="item.status === 'pass' ? 'ghost' : 'desktop'"
+          :variant="item.status === 'pass' || item.status === 'pending' ? 'ghost' : 'desktop'"
           :data-testid="`healthcheck-fix-${item.id}`"
           :loading="busyAction === item.fixActionId"
           :disabled="

@@ -498,5 +498,29 @@ describe('createEngineActions', () => {
     h.state.logs.value = [{ _seq: 1, time: '10:00', level: 'INFO', message: 'a' }]
     h.actions.clearLogView()
     expect(h.state.logs.value).toEqual([])
+
+    // getGpuStatus returns null when preload omits bridge or IPC rejects, and forwards options on success
+    expect(await h.actions.getGpuStatus()).toBeNull()
+    const getGpuStatusMock = vi.fn(async () => ({
+      infoLevel: 'complete' as const,
+      featureStatusReady: true,
+      featureStatus: { gpu_compositing: 'enabled' },
+      glRenderer: 'ANGLE (NVIDIA, RTX 4060 Ti Direct3D11, D3D11)',
+      glImplementationParts: '(gl=egl-angle,angle=d3d11)',
+      devices: null,
+      gpuInfoUnavailable: false,
+      gpuProcessCrashCount: 0,
+      acknowledgedCrashCount: 0,
+      sampledAt: 123,
+    }))
+    h.mockShell.getGpuStatus = getGpuStatusMock
+    const gpuSnap = await h.actions.getGpuStatus({ force: true, maxAgeMs: 5000 })
+    expect(getGpuStatusMock).toHaveBeenCalledWith({ force: true, maxAgeMs: 5000 })
+    expect(gpuSnap?.sampledAt).toBe(123)
+
+    getGpuStatusMock.mockRejectedValueOnce(new Error('IPC error'))
+    expect(await h.actions.getGpuStatus()).toBeNull()
+
+    expect((await h.actions.getGpuStatus())?.sampledAt).toBe(123)
   })
 })

@@ -71,7 +71,9 @@ afterEach(() => {
 })
 
 describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metrics)', () => {
-  function setupBridge() {
+  function setupBridge(overrides?: {
+    getGpuStatus?: (options?: { force?: boolean }) => Promise<unknown>
+  }) {
     const shellWc = { id: 10, isDestroyed: () => false }
     const inlineToolPanelWc = { id: 11, isDestroyed: () => false }
     const gameWc = { id: 20, isDestroyed: () => false }
@@ -396,6 +398,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         skipVersion: vi.fn(() => ({ phase: 'idle' })),
         openDownloadPage: vi.fn(async () => ({ ok: true })),
       } as never,
+      getGpuStatus: overrides?.getGpuStatus as never,
       coordinator,
     })
 
@@ -1968,6 +1971,82 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(panelRes.error).not.toBe('Unauthorized IPC sender')
 
     bridge.dispose()
+  })
+
+  it('authorizes APP_GET_GPU_STATUS only for shell senders, forwards sanitized options, and provides safe fallback', async () => {
+    // 1. Default fallback when getGpuStatus dependency is omitted
+    const fallbackSetup = setupBridge()
+    const fallbackHandler = ipcHandlers.get(IPC_CHANNELS.APP_GET_GPU_STATUS)!
+    expect(fallbackHandler).toBeDefined()
+    expect(IPC_CHANNEL_SENDER_POLICY[IPC_CHANNELS.APP_GET_GPU_STATUS]).toBe('shell')
+
+    await expect(fallbackHandler(fallbackSetup.gameEvent)).rejects.toThrow('Unauthorized IPC sender')
+    await expect(fallbackHandler(fallbackSetup.unknownEvent)).rejects.toThrow('Unauthorized IPC sender')
+
+    const fallbackSnap = (await fallbackHandler(fallbackSetup.shellEvent)) as {
+      infoLevel: string
+      featureStatusReady: boolean
+      gpuInfoUnavailable: boolean
+      gpuProcessCrashCount: number
+      acknowledgedCrashCount: number
+      sampledAt: number
+    }
+    expect(fallbackSnap.infoLevel).toBe('unavailable')
+    expect(fallbackSnap.featureStatusReady).toBe(false)
+    expect(fallbackSnap.gpuInfoUnavailable).toBe(true)
+    expect(fallbackSnap.gpuProcessCrashCount).toBe(0)
+    expect(fallbackSnap.acknowledgedCrashCount).toBe(0)
+    expect(typeof fallbackSnap.sampledAt).toBe('number')
+    fallbackSetup.bridge.dispose()
+
+    // 2. Injected getGpuStatus dependency: rejects unauthorized callers and sanitizes options
+    const getGpuStatus = vi.fn(
+      async (options?: { force?: boolean; maxAgeMs?: number; acknowledgeCrashCount?: number }) => ({
+        infoLevel: 'complete' as const,
+        featureStatusReady: true,
+        featureStatus: { gpu_compositing: 'enabled' },
+        glRenderer: 'ANGLE (NVIDIA, RTX 4060 Ti Direct3D11, D3D11)',
+        glImplementationParts: '(gl=egl-angle,angle=d3d11)',
+        devices: null,
+        gpuInfoUnavailable: false,
+        gpuProcessCrashCount: 0,
+        acknowledgedCrashCount: options?.acknowledgeCrashCount ?? 0,
+        sampledAt: options?.force ? 200 : 100,
+      }),
+    )
+    const injected = setupBridge({ getGpuStatus })
+    const handler = ipcHandlers.get(IPC_CHANNELS.APP_GET_GPU_STATUS)!
+
+    await expect(handler(injected.gameEvent, { force: true })).rejects.toThrow('Unauthorized IPC sender')
+    await expect(handler(injected.unknownEvent, { force: true })).rejects.toThrow('Unauthorized IPC sender')
+    expect(getGpuStatus).not.toHaveBeenCalled()
+
+    const forcedSnap = (await handler(injected.shellEvent, {
+      force: true,
+      maxAgeMs: 999_999,
+      acknowledgeCrashCount: 5_000_000,
+      extra: 'drop',
+    })) as { sampledAt: number }
+    expect(forcedSnap.sampledAt).toBe(200)
+    expect(getGpuStatus).toHaveBeenLastCalledWith({
+      force: true,
+      maxAgeMs: 60_000,
+      acknowledgeCrashCount: 1_000_000,
+    })
+
+    await handler(injected.shellEvent, { maxAgeMs: 5000, acknowledgeCrashCount: 2.9 })
+    expect(getGpuStatus).toHaveBeenLastCalledWith({ maxAgeMs: 5000, acknowledgeCrashCount: 2 })
+
+    await handler(injected.shellEvent, { maxAgeMs: -10, acknowledgeCrashCount: 0 })
+    expect(getGpuStatus).toHaveBeenLastCalledWith({})
+
+    const panelSnap = (await handler(injected.inlineToolPanelEvent, 'invalid-non-object')) as {
+      sampledAt: number
+    }
+    expect(panelSnap.sampledAt).toBe(100)
+    expect(getGpuStatus).toHaveBeenLastCalledWith(undefined)
+
+    injected.bridge.dispose()
   })
 })
 

@@ -58,6 +58,7 @@ import {
 } from './diagnosticsSnapshotHelpers'
 import { EngineManager, isTcpPortOpen, probeConfigReady, probeRunningEngine } from './engineManager'
 import { GestureManager } from './gestureManager'
+import { GpuStatusCollector } from './gpuStatus'
 import { bindModifierGestureDispatcher } from './macModifierGesture'
 import { buildCleanChromeUserAgent } from './gbfDomains'
 import {
@@ -162,6 +163,9 @@ const RENDERER_DIR = path.join(__dirname, '../renderer')
 let cachedGpuDevices: DiagnosticsGpuDeviceInfo[] | null = null
 let gpuInfoRefreshInFlight = false
 let lastRecordedGpuFeatureStatusJson: string | null = null
+// Constructed at module top-level before `app.whenReady()` (lazy-sampling only) so early GPU
+// crashes emitted before bootstrap finishes are still counted accurately.
+const gpuStatusCollector = new GpuStatusCollector()
 
 function safeGetGpuFeatureStatus(): Record<string, string> | null {
   try {
@@ -292,6 +296,7 @@ process.on('unhandledRejection', (reason) => {
 })
 app.on('child-process-gone', (_event, details) => {
   if (details.type === 'GPU') {
+    gpuStatusCollector.onGpuProcessGone(details.reason)
     // Allow the next post-restart `gpu-info-update` to be recorded even if feature flags match.
     lastRecordedGpuFeatureStatusJson = null
   }
@@ -308,6 +313,7 @@ app.on('child-process-gone', (_event, details) => {
   })
 })
 app.on('gpu-info-update', () => {
+  gpuStatusCollector.onGpuInfoUpdated()
   if (!diagnostics.isEnabled()) return
   refreshBasicGpuInfo()
   const gpuFeatureStatus = safeGetGpuFeatureStatus()
@@ -1524,6 +1530,7 @@ async function bootstrap(): Promise<void> {
     updaterManager,
     coordinator,
     diagnosticsSink: diagnostics.getSink(),
+    getGpuStatus: (options) => gpuStatusCollector.getStatus(options),
     reconnectEngineAndRepin: (reason) => {
       if (!caPinningRecovery) {
         const fallbackInfo = engineManager?.getInfo() ?? {

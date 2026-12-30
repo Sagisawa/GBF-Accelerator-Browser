@@ -2,11 +2,21 @@ import { isDarwinStandardAppCacheDir } from '@shared/platform'
 import type {
   CacheDirAccessStatus,
   EngineInfo,
+  GpuStatusSnapshot,
   ManagedProxyState,
   TarouHostStatus,
 } from '@shared/types'
 import type { CustomExtensionsHostStatus } from '@shared/customExtensions'
 import type { UserscriptHostStatus } from '@shared/userscripts'
+import { evaluateGpuHealth } from './gpuHealthCheck'
+
+export {
+  evaluateGpuHealth,
+  formatGpuRendererLabel,
+  isGpuSnapshotHealthyForCrashAck,
+  recheckGpuStatusWithCrashAck,
+  type EvaluateGpuHealthParams,
+} from './gpuHealthCheck'
 
 export interface HealthCheckRuntimeStatus {
   platform?: string
@@ -32,9 +42,11 @@ export interface HealthCheckLatencyResult {
   error?: string
 }
 
-export type HealthCheckStatus = 'pass' | 'warn' | 'fail'
+export type HealthCheckOverallStatus = 'pass' | 'warn' | 'fail'
 
-export type HealthCheckItemId = 'engine' | 'ca' | 'proxy' | 'cacheDir' | 'extensions'
+export type HealthCheckStatus = HealthCheckOverallStatus | 'pending'
+
+export type HealthCheckItemId = 'engine' | 'ca' | 'proxy' | 'cacheDir' | 'extensions' | 'gpu'
 
 export type HealthCheckFixActionId =
   | 'refresh-engine'
@@ -46,6 +58,7 @@ export type HealthCheckFixActionId =
   | 'open-tarou'
   | 'open-extensions'
   | 'open-userscripts'
+  | 'refresh-gpu'
 
 export interface HealthCheckItem {
   id: HealthCheckItemId
@@ -60,9 +73,10 @@ export interface HealthCheckItem {
 export interface HealthCheckReport {
   items: HealthCheckItem[]
   passCount: number
+  pendingCount: number
   warnCount: number
   failCount: number
-  overall: HealthCheckStatus
+  overall: HealthCheckOverallStatus
 }
 
 export interface EvaluateHealthCheckParams {
@@ -76,6 +90,8 @@ export interface EvaluateHealthCheckParams {
   tarouStatus: TarouHostStatus
   customExtensionsStatus: CustomExtensionsHostStatus
   userscriptStatus: UserscriptHostStatus
+  gpuStatus?: GpuStatusSnapshot | null
+  gpuStatusError?: boolean
 }
 
 function isLoopbackCompatProxy(rawUrl: string): boolean {
@@ -107,6 +123,8 @@ export function evaluateNetworkHealth(params: EvaluateHealthCheckParams): Health
     tarouStatus,
     customExtensionsStatus,
     userscriptStatus,
+    gpuStatus,
+    gpuStatusError = false,
   } = params
 
   const isConnected = engineInfo.mode !== 'unavailable'
@@ -411,21 +429,34 @@ export function evaluateNetworkHealth(params: EvaluateHealthCheckParams): Health
     }
   }
 
-  const items: HealthCheckItem[] = [engineItem, caItem, proxyItem, cacheDirItem, extensionsItem]
+  // 6. GPU hardware rendering status
+  const gpuItem = evaluateGpuHealth({ gpuStatus, gpuStatusError })
+
+  const items: HealthCheckItem[] = [
+    engineItem,
+    caItem,
+    proxyItem,
+    cacheDirItem,
+    extensionsItem,
+    gpuItem,
+  ]
   let passCount = 0
+  let pendingCount = 0
   let warnCount = 0
   let failCount = 0
   for (const item of items) {
     if (item.status === 'pass') passCount += 1
+    else if (item.status === 'pending') pendingCount += 1
     else if (item.status === 'warn') warnCount += 1
     else failCount += 1
   }
-  const overall: HealthCheckStatus =
+  const overall: HealthCheckOverallStatus =
     failCount > 0 ? 'fail' : warnCount > 0 ? 'warn' : 'pass'
 
   return {
     items,
     passCount,
+    pendingCount,
     warnCount,
     failCount,
     overall,

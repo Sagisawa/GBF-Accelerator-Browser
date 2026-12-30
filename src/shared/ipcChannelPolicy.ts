@@ -109,6 +109,7 @@ export const IPC_CHANNEL_SENDER_POLICY = {
 
   // App Settings, Onboarding & Global Boss Key
   [IPC_CHANNELS.APP_GET_META]: 'public-read',
+  [IPC_CHANNELS.APP_GET_GPU_STATUS]: 'shell',
   [IPC_CHANNELS.APP_OPEN_REPO]: 'shell',
   [IPC_CHANNELS.APP_GET_SETTINGS]: 'public-read',
   [IPC_CHANNELS.APP_COMPLETE_ONBOARDING]: 'shell',

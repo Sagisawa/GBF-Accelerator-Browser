@@ -93,6 +93,7 @@ export const IPC_CHANNELS = {
 
   // App Settings, Onboarding & Global Boss Key
   APP_GET_META: 'app:getMeta',
+  APP_GET_GPU_STATUS: 'app:getGpuStatus',
   APP_OPEN_REPO: 'app:openRepo',
   APP_GET_SETTINGS: 'app:getSettings',
   APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',

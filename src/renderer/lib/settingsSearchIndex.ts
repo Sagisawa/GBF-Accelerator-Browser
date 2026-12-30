@@ -518,8 +518,10 @@ function buildQuickActionItems(t: TranslateFn, engineConnected: boolean): QuickS
       badge: badgeAction,
       keywords: [
         'health', 'check', 'diagnostics', 'troubleshooting', 'network', 'latency', 'ping', 'proxy', 'ca', 'cache', 'repair',
+        'gpu', 'webgl', 'canvas', 'fps', 'swiftshader', 'hardware acceleration',
         '体检', '诊断', '排障', '网络', '测速', '延迟', '修复', '代理',
-        '診断', 'トラブルシューティング',
+        '显卡', '硬件加速', '软件渲染', '卡顿', '掉帧',
+        '診断', 'トラブルシューティング', '描画', 'ハードウェア',
       ],
       actionId: 'run-healthcheck',
     },

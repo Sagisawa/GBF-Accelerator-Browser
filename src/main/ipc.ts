@@ -73,6 +73,7 @@ export class IpcBridge {
       coordinator: deps.coordinator,
       diagnosticsSink: deps.diagnosticsSink,
       reconnectEngineAndRepin: deps.reconnectEngineAndRepin,
+      getGpuStatus: deps.getGpuStatus,
       assessCacheDirRisk: deps.assessCacheDirRisk,
       validateCacheDirReadWrite: deps.validateCacheDirReadWrite,
       probeCacheDirAccess: deps.probeCacheDirAccess,

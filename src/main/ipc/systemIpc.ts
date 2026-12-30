@@ -9,6 +9,8 @@ import {
   APP_SHORT_NAME,
   sanitizeTopChromeOrder,
   type AppMeta,
+  type GpuStatusQueryOptions,
+  type GpuStatusSnapshot,
   type QuickSiteItem,
 } from '@shared/types'
 import type { IpcContext } from './context'
@@ -30,6 +32,57 @@ export function registerSystemIpc(ctx: IpcContext): void {
       repoUrl: APP_REPO_URL,
       platform: process.platform,
     }),
+  )
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.APP_GET_GPU_STATUS,
+    async (_event, rawOptions): Promise<GpuStatusSnapshot> => {
+      let options: GpuStatusQueryOptions | undefined
+      if (rawOptions && typeof rawOptions === 'object') {
+        const rec = rawOptions as {
+          force?: unknown
+          maxAgeMs?: unknown
+          acknowledgeCrashCount?: unknown
+        }
+        const sanitized: GpuStatusQueryOptions = {}
+        if (rec.force !== undefined) {
+          sanitized.force = Boolean(rec.force)
+        }
+        if (
+          typeof rec.maxAgeMs === 'number' &&
+          Number.isFinite(rec.maxAgeMs) &&
+          rec.maxAgeMs >= 0
+        ) {
+          sanitized.maxAgeMs = Math.min(Math.round(rec.maxAgeMs), 60_000)
+        }
+        if (
+          typeof rec.acknowledgeCrashCount === 'number' &&
+          Number.isFinite(rec.acknowledgeCrashCount) &&
+          rec.acknowledgeCrashCount > 0
+        ) {
+          sanitized.acknowledgeCrashCount = Math.min(
+            Math.floor(rec.acknowledgeCrashCount),
+            1_000_000,
+          )
+        }
+        options = sanitized
+      }
+      if (ctx.getGpuStatus) {
+        return ctx.getGpuStatus(options)
+      }
+      return {
+        infoLevel: 'unavailable',
+        featureStatusReady: false,
+        featureStatus: null,
+        glRenderer: null,
+        glImplementationParts: null,
+        devices: null,
+        gpuInfoUnavailable: true,
+        gpuProcessCrashCount: 0,
+        acknowledgedCrashCount: 0,
+        sampledAt: Date.now(),
+      }
+    },
   )
   handleTypedIpc(
     ctx,

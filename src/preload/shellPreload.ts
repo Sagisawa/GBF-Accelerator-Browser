@@ -24,6 +24,8 @@ import type {
   EngineReconnectResult,
   ExperimentalSectionId,
   GameEntryId,
+  GpuStatusQueryOptions,
+  GpuStatusSnapshot,
   GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHoverArea,
@@ -142,6 +144,7 @@ export interface GbfShellApi {
   closeAllCompanions(): Promise<void>
 
   getAppMeta(): Promise<AppMeta>
+  getGpuStatus(options?: GpuStatusQueryOptions): Promise<GpuStatusSnapshot>
   openAppRepo(): Promise<{ ok: boolean; error?: string }>
   getAppSettings(): Promise<AppSettings>
   completeOnboarding(completed?: boolean): Promise<AppSettings>
@@ -415,6 +418,19 @@ const api: GbfShellApi = {
   closeAllCompanions: () => ipcRenderer.invoke(IPC_CHANNELS.COMPANION_CLOSE_ALL),
 
   getAppMeta: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_META),
+  getGpuStatus: (options) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.APP_GET_GPU_STATUS,
+      options
+        ? {
+            ...(options.force !== undefined ? { force: Boolean(options.force) } : {}),
+            ...(typeof options.maxAgeMs === 'number' ? { maxAgeMs: options.maxAgeMs } : {}),
+            ...(typeof options.acknowledgeCrashCount === 'number'
+              ? { acknowledgeCrashCount: options.acknowledgeCrashCount }
+              : {}),
+          }
+        : undefined,
+    ),
   openAppRepo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_REPO),
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
   completeOnboarding: (completed = true) =>
