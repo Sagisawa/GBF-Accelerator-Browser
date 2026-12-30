@@ -1,8 +1,11 @@
 import type { MouseInputEvent } from 'electron'
 import { describeMouseButton } from '@shared/bookmarks'
+import { queryMacShiftKeyPressed } from './macClipHelper'
+import { queryWinShiftKeyPressed } from './winSnapHelper'
 
 export type SuppressedMouseButtonKey = 'middle' | 'back' | 'forward'
 export type MouseBaseKey = '鼠标中键' | '鼠标侧键1' | '鼠标侧键2'
+export type RightClickGestureState = 'inactive' | 'active' | 'bypass'
 
 export interface MappedBeforeMouseButton {
   mouseButtonKey: SuppressedMouseButtonKey
@@ -12,6 +15,7 @@ export interface MappedBeforeMouseButton {
 
 export const MOUSE_UP_SUPPRESS_TTL_MS = 10_000
 export const MOUSE_APP_COMMAND_RECENT_WINDOW_MS = 250
+export const RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS = 450
 
 export function mapBeforeMouseButton(button: string | undefined): MappedBeforeMouseButton | null {
   switch (button) {
@@ -69,6 +73,29 @@ export function isRecentMouseAppCommand(
   )
 }
 
+export function queryHardwareShiftPressed(
+  modifiers?: readonly string[],
+  fallbackShiftPressed = false,
+  options?: {
+    platform?: NodeJS.Platform
+    queryWin?: () => boolean | null
+    queryMac?: () => boolean | null
+  },
+): boolean {
+  if (modifiers?.includes('shift')) {
+    return true
+  }
+  const platform = options?.platform ?? process.platform
+  if (platform === 'win32') {
+    const nativeShift = (options?.queryWin ?? queryWinShiftKeyPressed)()
+    if (nativeShift !== null) return nativeShift
+  } else if (platform === 'darwin') {
+    const nativeShift = (options?.queryMac ?? queryMacShiftKeyPressed)()
+    if (nativeShift !== null) return nativeShift
+  }
+  return Boolean(fallbackShiftPressed)
+}
+
 export interface BookmarkMouseKeymapHandler {
   isHoverBindPending(runtimeId?: string): boolean
   shouldDeferBeforeMouseEvent(
@@ -83,12 +110,18 @@ export interface BookmarkMouseKeymapHandler {
   ): boolean
 }
 
+export interface FloatingBallBeforeMouseOptions {
+  deferRightClickToGesture?: boolean
+  disableRightClick?: boolean
+}
+
 export interface FloatingBallMouseKeymapHandler {
   shouldDeferBeforeMouseEvent(mouse: MouseInputEvent, source: 'game' | 'shell'): boolean
   handleBeforeMouseEvent(
     mouse: MouseInputEvent,
     source: 'game' | 'shell',
     runtimeId?: string,
+    options?: FloatingBallBeforeMouseOptions,
   ): boolean
 }
 
@@ -106,8 +139,21 @@ export function dispatchBeforeMouseKeymap(params: {
   runtimeId: string
   bookmarkManager?: BookmarkMouseKeymapHandler | null
   floatingBallManager?: FloatingBallMouseKeymapHandler | null
+  deferRightClickToGesture?: boolean
+  disableRightClick?: boolean
 }): boolean {
-  const { mouse, source, runtimeId, bookmarkManager, floatingBallManager } = params
+  const {
+    mouse,
+    source,
+    runtimeId,
+    bookmarkManager,
+    floatingBallManager,
+    deferRightClickToGesture,
+    disableRightClick,
+  } = params
+  if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') {
+    return false
+  }
   if (
     !bookmarkManager?.isHoverBindPending(runtimeId) &&
     (bookmarkManager?.shouldDeferBeforeMouseEvent(mouse, source, runtimeId) ||
@@ -117,6 +163,9 @@ export function dispatchBeforeMouseKeymap(params: {
   }
   return Boolean(
     bookmarkManager?.handleBeforeMouseEvent(mouse, source, runtimeId) ||
-      floatingBallManager?.handleBeforeMouseEvent(mouse, source, runtimeId),
+      floatingBallManager?.handleBeforeMouseEvent(mouse, source, runtimeId, {
+        deferRightClickToGesture,
+        disableRightClick,
+      }),
   )
 }

@@ -160,8 +160,10 @@ function makeHarness(overrides?: {
     setOnBeforeInputEvent: vi.fn(),
     setIsBuiltInF5ReloadDisabled: vi.fn(),
     setOnBeforeMouseEvent: vi.fn(),
+    setOnNativeRightButtonEvent: vi.fn(),
     setOnBookmarkAppCommand: vi.fn(),
     setOnGameInputFocusReset: vi.fn(),
+    setOnGameWebContentsBlur: vi.fn(),
     setOnGameWebContentsCreated: vi.fn((cb: (wc: Electron.WebContents) => void) => {
       onGameWebContentsCreatedCb = cb
     }),

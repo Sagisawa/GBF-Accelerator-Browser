@@ -1767,6 +1767,13 @@ static napi_value IsPrimaryMouseButtonPressed(napi_env env, napi_callback_info /
   return ret;
 }
 
+static napi_value IsShiftKeyPressed(napi_env env, napi_callback_info /*info*/) {
+  bool pressed = (([NSEvent modifierFlags] & NSEventModifierFlagShift) != 0);
+  napi_value ret;
+  napi_get_boolean(env, pressed, &ret);
+  return ret;
+}
+
 static napi_value EnableWindowDragMonitor(napi_env env, napi_callback_info /*info*/) {
   ensureLeftMouseDownMonitor();
   napi_value ret;
@@ -2235,7 +2242,7 @@ extern "C" __attribute__((visibility("default"))) int32_t node_api_module_get_ap
 extern "C" __attribute__((visibility("default"))) napi_value napi_register_module_v1(
     napi_env env, napi_value exports) {
   napi_value fnList, fnWrap, fnUpdate, fnRemove, fnAccMove, fnExclWinMenu, fnStartMon, fnStopMon,
-      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnEnableWinDragMon, fnPerformWinDrag,
+      fnStartDrag, fnStopDrag, fnIsPrimaryPressed, fnIsShiftPressed, fnEnableWinDragMon, fnPerformWinDrag,
       fnMoveWinDelta, fnAttachChild, fnDetachChild, fnIsChildAttached, fnIsInLiveResize,
       fnStartSwipe, fnStopSwipe, fnGetWinNum, fnSyncSwipeOverlay, fnRemoveSwipeOverlay,
       fnStartGlide, fnStopGlide;
@@ -2250,6 +2257,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_create_function(env, "startMouseDragMonitor", NAPI_AUTO_LENGTH, StartMouseDragMonitor, nullptr, &fnStartDrag);
   napi_create_function(env, "stopMouseDragMonitor", NAPI_AUTO_LENGTH, StopMouseDragMonitor, nullptr, &fnStopDrag);
   napi_create_function(env, "isPrimaryMouseButtonPressed", NAPI_AUTO_LENGTH, IsPrimaryMouseButtonPressed, nullptr, &fnIsPrimaryPressed);
+  napi_create_function(env, "isShiftKeyPressed", NAPI_AUTO_LENGTH, IsShiftKeyPressed, nullptr, &fnIsShiftPressed);
   napi_create_function(env, "enableWindowDragMonitor", NAPI_AUTO_LENGTH, EnableWindowDragMonitor, nullptr, &fnEnableWinDragMon);
   napi_create_function(env, "performWindowDrag", NAPI_AUTO_LENGTH, PerformWindowDrag, nullptr, &fnPerformWinDrag);
   napi_create_function(env, "moveWindowByDelta", NAPI_AUTO_LENGTH, MoveWindowByDelta, nullptr, &fnMoveWinDelta);
@@ -2275,6 +2283,7 @@ extern "C" __attribute__((visibility("default"))) napi_value napi_register_modul
   napi_set_named_property(env, exports, "startMouseDragMonitor", fnStartDrag);
   napi_set_named_property(env, exports, "stopMouseDragMonitor", fnStopDrag);
   napi_set_named_property(env, exports, "isPrimaryMouseButtonPressed", fnIsPrimaryPressed);
+  napi_set_named_property(env, exports, "isShiftKeyPressed", fnIsShiftPressed);
   napi_set_named_property(env, exports, "enableWindowDragMonitor", fnEnableWinDragMon);
   napi_set_named_property(env, exports, "performWindowDrag", fnPerformWinDrag);
   napi_set_named_property(env, exports, "moveWindowByDelta", fnMoveWinDelta);

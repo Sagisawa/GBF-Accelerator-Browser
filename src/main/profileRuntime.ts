@@ -716,8 +716,10 @@ export class ProfileRuntime {
     this.windowManager.setOnToastNotification((payload) => {
       this.notifyToolbarToast(payload)
     })
-    this.windowManager.setOnShouldSuppressContextMenu(() =>
-      this.gestureManager.shouldSuppressContextMenu(this.profileId),
+    this.windowManager.setOnShouldSuppressContextMenu(
+      () =>
+        this.gestureManager.shouldSuppressContextMenu(this.profileId) ||
+        this.floatingBallManager.shouldSuppressContextMenu(this.profileId),
     )
     this.windowManager.setOnDeferContextMenu((showMenu, options) =>
       this.gestureManager.deferContextMenuIfTracking(showMenu, this.profileId, options),
@@ -728,6 +730,7 @@ export class ProfileRuntime {
     })
     this.windowManager.setOnGestureCancel(() => {
       this.gestureManager.cancelActiveGesture(this.profileId)
+      this.floatingBallManager.resetInputTracking(this.profileId)
       // Keep the modifier router's in-flight runtime in sync as well (blur / hide /
       // minimize / navigation all funnel through this callback).
       cancelModifierGesture(this.profileId)
@@ -751,15 +754,22 @@ export class ProfileRuntime {
         this.bookmarkManager.hasNonReloadBookmarkForKey('F5') ||
         this.floatingBallManager.hasActiveKeymap('F5'),
     )
-    this.windowManager.setOnBeforeMouseEvent((mouse, source) =>
-      dispatchBeforeMouseKeymap({
+    this.windowManager.setOnBeforeMouseEvent((mouse, source) => {
+      if (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp') {
+        return false
+      }
+      return dispatchBeforeMouseKeymap({
         mouse,
         source,
         runtimeId: this.profileId,
         bookmarkManager: this.bookmarkManager,
         floatingBallManager: this.floatingBallManager,
-      }),
-    )
+        deferRightClickToGesture: this.gestureManager.isEnabled(),
+      })
+    })
+    this.windowManager.setOnNativeRightButtonEvent((phase) => {
+      this.gestureManager.noteNativeRightButtonEvent(phase, this.profileId)
+    })
     this.windowManager.setOnBookmarkAppCommand(
       (baseKey) =>
         this.bookmarkManager.handleAppCommand(baseKey, this.profileId) ||
@@ -768,7 +778,11 @@ export class ProfileRuntime {
     this.windowManager.setOnGameInputFocusReset(() => {
       this.bookmarkManager.setGameInputFocused(false, this.profileId)
       this.floatingBallManager.setGameInputFocused(false, this.profileId)
+      this.floatingBallManager.resetInputTracking(this.profileId)
       setModifierGestureInputFocused(this.profileId, false)
+    })
+    this.windowManager.setOnGameWebContentsBlur(() => {
+      this.floatingBallManager.resetInputTracking(this.profileId)
     })
     this.windowManager.setOnGameWebContentsCreated((wc) => {
       this.extensionBridge.attachToGameWebContents(wc)
@@ -918,6 +932,10 @@ export class ProfileRuntime {
       },
       onConfigChanged: (config) => {
         this.sendToShell(IPC_CHANNELS.GESTURE_CONFIG_CHANGED, config)
+      },
+      rightClickTap: {
+        getState: () => this.floatingBallManager.getRightClickGestureState(this.profileId),
+        onTap: () => this.floatingBallManager.tryHandleRightClickTap(this.profileId),
       },
     })
 

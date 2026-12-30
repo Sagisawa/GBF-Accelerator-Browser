@@ -371,8 +371,10 @@ export class WindowManager {
   private onBeforeInputEvent?: (input: Electron.Input, source: 'game' | 'shell') => boolean
   private isBuiltInF5ReloadDisabled?: () => boolean
   private onBeforeMouseEvent?: (mouse: Electron.MouseInputEvent, source: 'game' | 'shell') => boolean
+  private onNativeRightButtonEvent?: (phase: 'down' | 'up') => void
   private onBookmarkAppCommand?: (baseKey: '鼠标侧键1' | '鼠标侧键2') => boolean
   private onGameInputFocusReset?: () => void
+  private onGameWebContentsBlur?: () => void
   private onContextMenuAction?: (
     menuItemId: string,
     extra: { srcUrl?: string; pageUrl?: string },
@@ -621,10 +623,12 @@ export class WindowManager {
         onShouldSuppressContextMenu: () => this.onShouldSuppressContextMenu?.() ?? false,
         onDeferContextMenu: (showMenu, options) =>
           this.onDeferContextMenu?.(showMenu, options) ?? false,
+        onNativeRightButtonEvent: (phase) => this.onNativeRightButtonEvent?.(phase),
         isGestureEnabled: () => this.onIsGestureEnabled?.() ?? true,
         onGesturePointerEvent: (phase) => this.onGesturePointerEvent?.(phase),
         onGestureCancel: () => this.onGestureCancel?.(),
         onGameInputFocusReset: () => this.onGameInputFocusReset?.(),
+        onGameWebContentsBlur: () => this.onGameWebContentsBlur?.(),
         onOverlayBoundsChanged: () => this.onOverlayBoundsChanged?.(),
         onGameWebContentsCreated: (wc) => {
           wc.on('focus', () => {
@@ -785,11 +789,17 @@ export class WindowManager {
   ): void {
     this.onBeforeMouseEvent = cb
   }
+  setOnNativeRightButtonEvent(cb: (phase: 'down' | 'up') => void): void {
+    this.onNativeRightButtonEvent = cb
+  }
   setOnBookmarkAppCommand(cb: (baseKey: '鼠标侧键1' | '鼠标侧键2') => boolean): void {
     this.onBookmarkAppCommand = cb
   }
   setOnGameInputFocusReset(cb: () => void): void {
     this.onGameInputFocusReset = cb
+  }
+  setOnGameWebContentsBlur(cb: () => void): void {
+    this.onGameWebContentsBlur = cb
   }
   setOnContextMenuAction(
     cb: (

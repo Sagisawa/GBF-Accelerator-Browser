@@ -763,9 +763,15 @@ export function buildDefaultBookmarkNameForUrl(
   }
 }
 
-const MOUSE_KEYMAP_RE = /^鼠标/
+const MOUSE_KEYMAP_RE = /(?:^|\+)鼠标/
 const SUPPORTED_MOUSE_KEYMAP_RE =
   /^(?:(?:Ctrl|Alt|Shift|Meta)\+)*(?:鼠标中键|鼠标侧键1|鼠标侧键2)$/
+
+export const RIGHT_CLICK_KEYMAP = '鼠标右键'
+
+export interface MouseKeymapOptions {
+  allowRightClick?: boolean
+}
 
 export const MOUSE_BUTTON_NAMES: Record<number, string> = {
   1: '鼠标中键',
@@ -863,7 +869,22 @@ export function describeKeyboardKey(input: KeyboardKeyInput): string {
   return parts.join('+')
 }
 
-export function describeMouseButton(input: MouseButtonInput): string {
+export function describeMouseButton(
+  input: MouseButtonInput,
+  options?: MouseKeymapOptions,
+): string {
+  if (input.button === 2) {
+    if (
+      !options?.allowRightClick ||
+      input.ctrlKey ||
+      input.altKey ||
+      input.shiftKey ||
+      input.metaKey
+    ) {
+      return ''
+    }
+    return RIGHT_CLICK_KEYMAP
+  }
   const base = MOUSE_BUTTON_NAMES[input.button]
   if (!base) return ''
 
@@ -876,13 +897,23 @@ export function describeMouseButton(input: MouseButtonInput): string {
   return parts.join('+')
 }
 
-export function isSupportedMouseKeymap(keymap: string): boolean {
-  return SUPPORTED_MOUSE_KEYMAP_RE.test(keymap.trim())
+export function isSupportedMouseKeymap(
+  keymap: string,
+  options?: MouseKeymapOptions,
+): boolean {
+  const trimmed = keymap.trim()
+  if (options?.allowRightClick && trimmed === RIGHT_CLICK_KEYMAP) {
+    return true
+  }
+  return SUPPORTED_MOUSE_KEYMAP_RE.test(trimmed)
 }
 
-export function isUnsupportedMouseKeymap(keymap: string): boolean {
+export function isUnsupportedMouseKeymap(
+  keymap: string,
+  options?: MouseKeymapOptions,
+): boolean {
   const trimmed = keymap.trim()
-  return MOUSE_KEYMAP_RE.test(trimmed) && !isSupportedMouseKeymap(trimmed)
+  return MOUSE_KEYMAP_RE.test(trimmed) && !isSupportedMouseKeymap(trimmed, options)
 }
 
 export function formatBookmarkKeymapLabel(
@@ -894,17 +925,20 @@ export function formatBookmarkKeymapLabel(
   if (language === 'en') {
     return trimmed
       .replace(/鼠标中键/g, 'Mouse Middle')
+      .replace(/鼠标右键/g, 'Mouse Right')
       .replace(/鼠标侧键1/g, 'Mouse Lower Side')
       .replace(/鼠标侧键2/g, 'Mouse Upper Side')
   }
   if (language === 'ja') {
     return trimmed
       .replace(/鼠标中键/g, 'マウス中ボタン')
+      .replace(/鼠标右键/g, 'マウス右ボタン')
       .replace(/鼠标侧键1/g, 'マウス下側ボタン')
       .replace(/鼠标侧键2/g, 'マウス上側ボタン')
   }
   return trimmed
     .replace(/鼠标中键/g, '鼠标中键')
+    .replace(/鼠标右键/g, '鼠标右键')
     .replace(/鼠标侧键1/g, '鼠标下侧键')
     .replace(/鼠标侧键2/g, '鼠标上侧键')
 }
@@ -918,17 +952,20 @@ export function formatBookmarkKeymapBadge(
   if (language === 'en') {
     return trimmed
       .replace(/鼠标中键/g, 'Mid')
+      .replace(/鼠标右键/g, 'Right')
       .replace(/鼠标侧键1/g, 'Side↓')
       .replace(/鼠标侧键2/g, 'Side↑')
   }
   if (language === 'ja') {
     return trimmed
       .replace(/鼠标中键/g, '中')
+      .replace(/鼠标右键/g, '右')
       .replace(/鼠标侧键1/g, '下側')
       .replace(/鼠标侧键2/g, '上側')
   }
   return trimmed
     .replace(/鼠标中键/g, '中键')
+    .replace(/鼠标右键/g, '右键')
     .replace(/鼠标侧键1/g, '下侧')
     .replace(/鼠标侧键2/g, '上侧')
 }

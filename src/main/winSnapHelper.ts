@@ -58,6 +58,7 @@ export interface WinSnapNativeModule {
   getWindowFrameBounds?(windowHandle: Buffer): WinNativeWindowFrameBounds | undefined
   moveWindowByDelta?(windowHandle: Buffer, deltaPhysX: number, deltaPhysY: number): boolean
   isSecondaryMouseButtonPressed?(): boolean
+  isShiftKeyPressed?(): boolean
   performWindowDrag?(windowHandle: Buffer): boolean
   attachCursorWatch?(windowHandle: Buffer, onCursorMove: () => void): boolean
   detachCursorWatch?(windowHandle: Buffer): boolean
@@ -162,6 +163,25 @@ export function queryWinSecondaryMouseButtonPressed(options?: {
   }
   try {
     const result = addon.isSecondaryMouseButtonPressed()
+    return typeof result === 'boolean' ? result : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Queries the live physical Shift key state via `win_snap.node` (`GetAsyncKeyState(VK_SHIFT)`).
+ * Returns `null` when unavailable (non-Windows, outdated addon, or tests).
+ */
+export function queryWinShiftKeyPressed(options?: {
+  loadAddon?: () => WinSnapNativeModule | null
+}): boolean | null {
+  const addon = (options?.loadAddon ?? loadWinSnapAddon)()
+  if (!addon || typeof addon.isShiftKeyPressed !== 'function') {
+    return null
+  }
+  try {
+    const result = addon.isShiftKeyPressed()
     return typeof result === 'boolean' ? result : null
   } catch {
     return null

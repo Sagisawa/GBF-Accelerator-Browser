@@ -53,6 +53,7 @@ interface MacClipNativeModule {
   ) => boolean
   stopModifierGlideMonitor?: () => boolean
   isPrimaryMouseButtonPressed?: () => boolean
+  isShiftKeyPressed?: () => boolean
   enableWindowDragMonitor?: () => boolean
   performWindowDrag?: (windowHandle: Buffer) => boolean
   moveWindowByDelta?: (windowHandle: Buffer, deltaDipX: number, deltaDipY: number) => boolean
@@ -352,6 +353,25 @@ export function isMacPrimaryMouseButtonPressed(): boolean {
   }
   const addon = loadMacClipAddon()
   return Boolean(addon?.isPrimaryMouseButtonPressed?.())
+}
+
+/**
+ * Queries the live physical Shift key state via `mac_clip.node` (`[NSEvent modifierFlags]`).
+ * Returns `null` when unavailable (non-macOS, outdated addon, or tests).
+ */
+export function queryMacShiftKeyPressed(options?: {
+  loadAddon?: () => MacClipNativeModule | null
+}): boolean | null {
+  const addon = (options?.loadAddon ?? loadMacClipAddon)()
+  if (!addon || typeof addon.isShiftKeyPressed !== 'function') {
+    return null
+  }
+  try {
+    const result = addon.isShiftKeyPressed()
+    return typeof result === 'boolean' ? result : null
+  } catch {
+    return null
+  }
 }
 
 /** Installs the macOS local mouse-down monitor needed for native window drag handoff. */

@@ -708,6 +708,8 @@ async function runNativeAddonAbiSmoke() {
       'setDirectResizeMinContentWidth',
       'isWindowArranged',
       'getWindowFrameBounds',
+      'isSecondaryMouseButtonPressed',
+      'isShiftKeyPressed',
     ]) {
       assert.equal(
         typeof addon[fnName],
@@ -740,6 +742,11 @@ async function runNativeAddonAbiSmoke() {
       )
       const detached = addon.detachMaximizeHitTest(handle)
       assert.equal(detached, true, 'detachMaximizeHitTest should cleanly detach')
+      assert.equal(
+        typeof addon.isShiftKeyPressed(),
+        'boolean',
+        'isShiftKeyPressed must return boolean',
+      )
     } finally {
       if (!win.isDestroyed()) win.destroy()
     }
@@ -759,6 +766,8 @@ async function runNativeAddonAbiSmoke() {
       'removeClipContainer',
       'getWindowNumber',
       'setWindowExcludedFromWindowsMenu',
+      'isPrimaryMouseButtonPressed',
+      'isShiftKeyPressed',
     ]) {
       assert.equal(
         typeof addon[fnName],
