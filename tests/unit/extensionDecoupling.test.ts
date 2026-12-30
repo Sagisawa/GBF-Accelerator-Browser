@@ -224,10 +224,14 @@ import { GameViewController } from '../../src/main/window/gameViewController'
 import { translate } from '../../src/shared/i18n'
 
 const activeBridges: ExtensionHostBridge[] = []
+const activeTarouHosts: TarouExtensionHost[] = []
 const tempDirs: string[] = []
 
 afterEach(async () => {
   resetAppIconCacheForTests()
+  while (activeTarouHosts.length > 0) {
+    activeTarouHosts.pop()!.dispose()
+  }
   createdWindows.length = 0
   mockMenuBuildFromTemplate.mockClear()
   while (activeBridges.length > 0) {
@@ -627,6 +631,11 @@ describe('Extension decoupling & multi-extension isolation', () => {
 
     const registry = new ExtensionRegistry({ bridge })
     const tarouHost = new TarouExtensionHost({ userDataDir, appRootDir: tmp, bridge, registry })
+    activeTarouHosts.push(tarouHost)
+    // Isolate Tarou's post-load background timers (400ms SW wakeup window & 700ms default
+    // context-menu fallback) so slow CI runners never race with `createdWindows` or `menuSpy`.
+    vi.spyOn(tarouHost, 'wakeServiceWorker').mockResolvedValue()
+    vi.spyOn(bridge, 'restoreContextMenuItems').mockImplementation(() => {})
     await tarouHost.init(fakeSession, 1)
     const tarouStatus = await tarouHost.setSourceDir(tarouSrc, 1)
     expect(tarouStatus.loaded).toBe(true)
