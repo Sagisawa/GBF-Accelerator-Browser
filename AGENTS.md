@@ -40,6 +40,6 @@
 - **配置持久化**: `userData` 下自有 JSON（`profiles.json`、`layout.json`、`dock-state.json`、`bookmarks.json`、`gestures.json`、`floating-ball.json`、`app-settings.json`、`tarou-host.json`、`userscripts-host.json`、`custom-extensions-host.json`、`managed-proxy.json`）写入必须走 `atomicFile.ts`（`writeJsonAtomicSync` / `AtomicJsonWriter`），读取必须走 `readJsonFileWithQuarantine`。损坏文件改名 `<name>.corrupt-<时间戳>` 后回落默认值，改名失败则冻结路径抛 `StorageReadOnlyError`（仅用户显式导入/重置可传 `{ force: true }`）。严禁用裸 `fs.writeFileSync` 覆盖用户配置，严禁隔离 `engine/config.json` 等 Go 引擎文件。
 - **Windows PowerShell 5.1 校验**（无 `&&`，用 `$LASTEXITCODE` 串联）:
   `pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
-  持久化改动跑 `pnpm test:coverage`（各指标 ≥ 55%）；改动 `gamePreload.ts` / 视图裁切 / 扩展宿主须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针；联动改动 `go-Accelerator` 时在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
+  持久化改动跑 `pnpm test:coverage`（各指标 ≥ 70%）；改动 `gamePreload.ts` / 视图裁切 / 扩展宿主须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针；联动改动 `go-Accelerator` 时在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
 - **登录回归（人工，必做）**: 凡升级 Electron/Chromium，或改动登录、Cookie 清洗、权限、代理代码，必须按 `docs/login-regression.md` 让用户手动回归至少「正常登录 + 切换账号」两项并在汇报写明结果；未回归前不得宣称登录已修复。
 - **Commit 与汇报**: Git Commit（Title + Body）100% 英文 Conventional Commits（禁止中文）；用户汇报、Release Notes 与本规范保持客观严谨中文并 `git diff` 自检。

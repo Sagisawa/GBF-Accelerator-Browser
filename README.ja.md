@@ -275,7 +275,7 @@ pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 永続化関連の変更時はカバレッジ閾値 (>= 55%) も確認
+# 永続化関連の変更時はカバレッジ閾値 (>= 70%) も確認
 pnpm test:coverage
 
 pnpm dist:dir

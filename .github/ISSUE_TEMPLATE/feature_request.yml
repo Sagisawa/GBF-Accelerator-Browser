@@ -1,0 +1,48 @@
+name: "Feature Request / 功能建议"
+description: "Suggest a QoL enhancement or desktop workflow improvement / 提出桌面体验优化或新功能建议"
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > **项目红线提示 / Scope Boundary**:
+        > 本项目严格坚持 **P0 零侵入与零自动化** 原则，**不接受**任何自动战斗、自动点技能/参戦、宏连发、改包/改游戏客户端逻辑、或向游戏主世界注入篡改脚本的功能请求。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "使用场景与痛点 / Use Case & Problem"
+      description: "您在使用过程中遇到了什么不方便？这个功能希望解决什么问题？"
+      placeholder: "例如：在双屏 / 古战场多开场景下，希望..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "期望方案 / Proposed Solution"
+      description: "描述您理想中的交互方式或设置项设计。"
+      placeholder: "例如：在工具栏 / 设置页增加..."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: target_platform
+    attributes:
+      label: "适用平台 / Target Platform"
+      options:
+        - "Windows & macOS 双平台"
+        - "仅 Windows"
+        - "仅 macOS"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope_confirm
+    attributes:
+      label: "边界确认 / Scope Confirmation"
+      options:
+        - label: "我确认该建议不涉及自动化操作、合成输入（自动点击/宏）或篡改游戏页面逻辑 / Confirmed this request involves no automation, synthetic input, or game DOM tampering"
+          required: true

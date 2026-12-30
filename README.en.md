@@ -275,7 +275,7 @@ pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# When touching persistence code, also verify the >= 55% coverage floor
+# When touching persistence code, also verify the >= 70% coverage floor
 pnpm test:coverage
 
 pnpm dist:dir

@@ -276,7 +276,7 @@ pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# 涉及持久化逻辑改动时，额外校验覆盖率门槛 (>= 55%)
+# 涉及持久化逻辑改动时，额外校验覆盖率门槛 (>= 70%)
 pnpm test:coverage
 
 # 打包目录 / Windows 安装包与便携包

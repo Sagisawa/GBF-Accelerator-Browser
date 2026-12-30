@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "📖 FAQ & Documentation / 常见问题与使用说明"
+    url: https://github.com/Sagisawa/GBF-Accelerator-Browser#常见问题排查-practical-faq
+    about: "Check Tarou loading, ACGPower cache reuse, macOS xattr, and login tips before opening an issue / 提 Issue 前可先查阅 Tarou 挂载、缓存复用、macOS 拦截与登录排查"
+  - name: "📦 Releases / 下载最新版本"
+    url: https://github.com/Sagisawa/GBF-Accelerator-Browser/releases
+    about: "Confirm whether the issue still reproduces on the latest release / 确认问题是否在最新版本中仍可复现"
+  - name: "⚡ Go Acceleration Engine / 上游 Go 加速引擎仓库"
+    url: https://github.com/Sagisawa/GBF-Accelerator
+    about: "Issues specific to standalone GBF-Accelerator proxy/caching core / 独立版加速核心自身问题可前往引擎仓库"
