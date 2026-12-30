@@ -1,0 +1,103 @@
+name: Sync Release Notes
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docs/release-notes-v*.md'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to sync (e.g. v1.10.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-release-notes
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync modified release notes to published GitHub Releases
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$'
+
+          sync_one() {
+            local file="$1"
+            local tag
+            tag="$(basename "$file")"
+            tag="${tag#release-notes-}"
+            tag="${tag%.md}"
+
+            if ! printf '%s' "$tag" | grep -Eq "$TAG_RE"; then
+              echo "Skipping unrecognized release notes filename: ${file}"
+              return 0
+            fi
+            if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+              echo "Skipping missing or empty release notes file: ${file}"
+              return 0
+            fi
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              echo "GitHub Release ${tag} does not exist yet; skipping (release.yml will publish it on tag push)."
+              return 0
+            fi
+
+            echo "Updating GitHub Release ${tag} from ${file}..."
+            gh release edit "$tag" --notes-file "$file"
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if ! printf '%s' "$INPUT_TAG" | grep -Eq "$TAG_RE"; then
+              echo "Invalid tag format: ${INPUT_TAG}" >&2
+              exit 1
+            fi
+            file="docs/release-notes-${INPUT_TAG}.md"
+            if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+              echo "Release notes file not found or empty: ${file}" >&2
+              exit 1
+            fi
+            if ! gh release view "$INPUT_TAG" >/dev/null 2>&1; then
+              echo "GitHub Release ${INPUT_TAG} does not exist." >&2
+              exit 1
+            fi
+            echo "Updating GitHub Release ${INPUT_TAG} from ${file}..."
+            gh release edit "$INPUT_TAG" --notes-file "$file"
+            exit 0
+          fi
+
+          if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+            changed_files="$(git diff --name-only --diff-filter=AM "$BEFORE_SHA" "$AFTER_SHA" -- 'docs/release-notes-v*.md')"
+          else
+            changed_files="$(git diff-tree --no-commit-id --name-only -r --diff-filter=AM "$AFTER_SHA" -- 'docs/release-notes-v*.md')"
+          fi
+
+          if [ -z "$changed_files" ]; then
+            echo "No added or modified release notes files to sync."
+            exit 0
+          fi
+
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            sync_one "$file"
+          done <<< "$changed_files"
