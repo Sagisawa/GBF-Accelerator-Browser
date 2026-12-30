@@ -9,6 +9,7 @@ import {
 import {
   computeFloatingBallPixelPos,
   resolveFloatingBallSize,
+  sanitizeFloatingBallIconImage,
   type FloatingBallFeedback,
   type FloatingBallNativeDragEvent,
   type FloatingBallOverlayBallSnapshot,
@@ -19,6 +20,7 @@ import type { GestureOverlayFrame } from '@shared/gestures'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppLanguage, AppTheme } from '@shared/types'
 import type { DiagnosticsSink } from './diagnostics'
+import { hashFloatingBallIconImage } from './floatingBallImageBytes'
 import { registerMacMouseDragListener } from './macClipHelper'
 import { TransparentOverlayWindow } from './transparentOverlayWindow'
 import type { ManagedOverlayEntry } from './window/overlayLifecyclePool'
@@ -144,6 +146,12 @@ export class GameSurfaceOverlay {
   private floatingBallLastSerializedSnapshot = ''
   private floatingBallPendingSnapshot: FloatingBallOverlaySnapshot | null = null
   private floatingBallLastSnapshot: FloatingBallOverlaySnapshot | null = null
+  private floatingBallImagePool = new Map<string, string>()
+  private floatingBallImageHashCache = new Map<
+    string,
+    { raw: string; clean: string; key: string }
+  >()
+  private sentOverlayImageKeys = new Set<string>()
   private floatingBallActiveFeedback: FloatingBallFeedback | null = null
   private floatingBallFeedbackTimer: NodeJS.Timeout | null = null
   private floatingBallLastLayoutParams: FloatingBallLayoutParams | null = null
@@ -297,6 +305,9 @@ export class GameSurfaceOverlay {
     this.floatingBallLastSerializedSnapshot = ''
     this.floatingBallPendingSnapshot = null
     this.floatingBallLastSnapshot = null
+    this.floatingBallImagePool.clear()
+    this.floatingBallImageHashCache.clear()
+    this.sentOverlayImageKeys.clear()
     this.floatingBallActiveFeedback = null
     this.floatingBallLastLayoutParams = null
     this.gestureVisible = false
@@ -369,18 +380,19 @@ export class GameSurfaceOverlay {
       }
     }
 
-    // Floating-ball replay
+    // Floating-ball replay (reset delta tracker so the fresh renderer receives every active image)
+    this.sentOverlayImageKeys.clear()
     if (this.floatingBallPendingSnapshot) {
       const next = this.floatingBallPendingSnapshot
       this.floatingBallPendingSnapshot = null
-      this.sendFloatingBallSnapshot(next, true)
+      this.sendFloatingBallSnapshot(next, this.floatingBallImagePool, true)
     } else if (this.floatingBallLastLayoutParams) {
       if (this.floatingBallVisible && this.floatingBallLastLayoutParams.visible) {
         this.syncFloatingBallLayout(this.floatingBallLastLayoutParams)
       } else {
-        const hidden = this.buildFloatingBallSnapshotFromLastLayout(false)
-        if (hidden) {
-          this.sendFloatingBallSnapshot(hidden, true)
+        const built = this.buildFloatingBallSnapshotFromLastLayout(false)
+        if (built) {
+          this.sendFloatingBallSnapshot(built.snapshot, built.imagePool, true)
         }
       }
     }
@@ -419,6 +431,9 @@ export class GameSurfaceOverlay {
     this.floatingBallLastSerializedSnapshot = ''
     this.floatingBallPendingSnapshot = null
     this.floatingBallLastSnapshot = null
+    this.floatingBallImagePool.clear()
+    this.floatingBallImageHashCache.clear()
+    this.sentOverlayImageKeys.clear()
     this.floatingBallActiveFeedback = null
     this.gesturePendingFrame = null
     this.gestureVisible = false
@@ -742,7 +757,8 @@ export class GameSurfaceOverlay {
     const snapshot =
       this.floatingBallLastSnapshot ??
       this.floatingBallPendingSnapshot ??
-      this.buildFloatingBallSnapshotFromLastLayout(this.floatingBallVisible)
+      this.buildFloatingBallSnapshotFromLastLayout(this.floatingBallVisible)?.snapshot ??
+      null
     if (!snapshot) return false
     const minOffset = process.platform === 'darwin' ? -1 : 0
     return snapshot.balls.some((b) => {
@@ -788,11 +804,33 @@ export class GameSurfaceOverlay {
     }
   }
 
+  private attachImagesToSnapshot(
+    snapshot: FloatingBallOverlaySnapshot,
+    imagePool: ReadonlyMap<string, string>,
+  ): FloatingBallOverlaySnapshot {
+    if (snapshot.overlayVisible === false || snapshot.balls.length === 0) {
+      return snapshot
+    }
+    const iconImages: Record<string, string> = {}
+    let hasImage = false
+    for (const ball of snapshot.balls) {
+      const key = ball.iconImageKey
+      if (!key || key in iconImages) continue
+      const dataUrl = imagePool.get(key)
+      if (dataUrl) {
+        iconImages[key] = dataUrl
+        hasImage = true
+      }
+    }
+    return hasImage ? { ...snapshot, iconImages } : snapshot
+  }
+
   private getCurrentFloatingBallSnapshot(): FloatingBallOverlaySnapshot | null {
-    return (
-      this.floatingBallPendingSnapshot ??
-      this.buildFloatingBallSnapshotFromLastLayout(this.floatingBallVisible)
-    )
+    if (this.floatingBallPendingSnapshot) {
+      return this.attachImagesToSnapshot(this.floatingBallPendingSnapshot, this.floatingBallImagePool)
+    }
+    const built = this.buildFloatingBallSnapshotFromLastLayout(this.floatingBallVisible)
+    return built ? this.attachImagesToSnapshot(built.snapshot, built.imagePool) : null
   }
 
   private syncFloatingBallLayout(params: FloatingBallLayoutParams): void {
@@ -811,7 +849,7 @@ export class GameSurfaceOverlay {
     const { visible, clipBounds, state, theme, language } = params
     const activeBalls = state.balls.filter((b) => b.enabled && b.displayMode === 'overlay')
     if (!state.enabled || activeBalls.length === 0) {
-      this.hideFloatingBallLayer()
+      this.hideFloatingBallLayer({ clearImages: true })
       this.maybeRecycleIfIdleAndUnneeded()
       return
     }
@@ -841,8 +879,8 @@ export class GameSurfaceOverlay {
     }
     this.updateHostBounds(targetBounds)
 
-    const snapshot = this.buildFloatingBallSnapshot(targetBounds, state, theme, language, true)
-    this.sendFloatingBallSnapshot(snapshot)
+    const built = this.buildFloatingBallSnapshot(targetBounds, state, theme, language, true)
+    this.sendFloatingBallSnapshot(built.snapshot, built.imagePool)
 
     if (!wasVisible) {
       this.floatingBallInteractive = false
@@ -854,8 +892,11 @@ export class GameSurfaceOverlay {
     }
   }
 
-  private hideFloatingBallLayer(): void {
+  private hideFloatingBallLayer(options?: { clearImages?: boolean }): void {
+    const clearImages = options?.clearImages === true
     const wasVisible = this.floatingBallVisible
+    const hadCachedImages =
+      this.floatingBallImagePool.size > 0 || this.sentOverlayImageKeys.size > 0
     this.clearFloatingBallFeedbackTimer()
     this.floatingBallActiveFeedback = null
     this.stopMacDragTracking()
@@ -863,14 +904,19 @@ export class GameSurfaceOverlay {
     this.floatingBallInteractive = false
     this.floatingBallInteractionActive = false
     this.floatingBallLastSnapshot = null
+    if (clearImages) {
+      this.floatingBallImagePool.clear()
+      this.floatingBallImageHashCache.clear()
+      this.sentOverlayImageKeys.clear()
+    }
     if (this.floatingBallLastLayoutParams) {
       this.floatingBallLastLayoutParams.visible = false
     }
     if (this.host.isAlive()) {
-      if (wasVisible && this.floatingBallLastLayoutParams) {
-        const hiddenSnapshot = this.buildFloatingBallSnapshotFromLastLayout(false)
-        if (hiddenSnapshot) {
-          this.sendFloatingBallSnapshot(hiddenSnapshot)
+      if ((wasVisible || (clearImages && hadCachedImages)) && this.floatingBallLastLayoutParams) {
+        const built = this.buildFloatingBallSnapshotFromLastLayout(false, clearImages)
+        if (built) {
+          this.sendFloatingBallSnapshot(built.snapshot, built.imagePool)
         } else {
           this.floatingBallPendingSnapshot = null
         }
@@ -941,69 +987,161 @@ export class GameSurfaceOverlay {
     }
   }
 
+  private resolveCachedBallImage(
+    ballId: string,
+    rawIconImage: string | undefined,
+  ): { clean: string; key: string } | null {
+    if (!rawIconImage) {
+      this.floatingBallImageHashCache.delete(ballId)
+      return null
+    }
+    const cached = this.floatingBallImageHashCache.get(ballId)
+    if (cached && cached.raw === rawIconImage) {
+      return cached.clean && cached.key ? { clean: cached.clean, key: cached.key } : null
+    }
+    const clean = sanitizeFloatingBallIconImage(rawIconImage)
+    const key = clean ? hashFloatingBallIconImage(clean) : ''
+    this.floatingBallImageHashCache.set(ballId, { raw: rawIconImage, clean, key })
+    return clean && key ? { clean, key } : null
+  }
+
   private buildFloatingBallSnapshot(
     clipBounds: Rectangle,
     state: FloatingBallState,
     theme: AppTheme,
     language: AppLanguage,
     overlayVisible: boolean,
-  ): FloatingBallOverlaySnapshot {
+    clearImageCache = false,
+  ): { snapshot: FloatingBallOverlaySnapshot; imagePool: Map<string, string> } {
+    const imagePool = new Map<string, string>()
+    const activeIds = new Set<string>()
     const balls: FloatingBallOverlayBallSnapshot[] = overlayVisible
       ? state.balls
           .filter((item) => item.enabled && item.displayMode === 'overlay')
-          .map((item) => ({
-            item: { ...item, position: { ...item.position } },
-            pixelPos: computeFloatingBallPixelPos(
-              { width: clipBounds.width, height: clipBounds.height },
-              item.position,
-              resolveFloatingBallSize(item.size),
-            ),
-          }))
+          .map((item) => {
+            activeIds.add(item.id)
+            const { iconImage, ...restItem } = item
+            const resolved = this.resolveCachedBallImage(item.id, iconImage)
+            let iconImageKey: string | undefined
+            if (resolved) {
+              iconImageKey = resolved.key
+              imagePool.set(resolved.key, resolved.clean)
+            }
+            return {
+              item: { ...restItem, position: { ...item.position } },
+              pixelPos: computeFloatingBallPixelPos(
+                { width: clipBounds.width, height: clipBounds.height },
+                item.position,
+                resolveFloatingBallSize(item.size),
+              ),
+              ...(iconImageKey ? { iconImageKey } : {}),
+            }
+          })
       : []
 
+    if (overlayVisible) {
+      for (const cachedId of this.floatingBallImageHashCache.keys()) {
+        if (!activeIds.has(cachedId)) {
+          this.floatingBallImageHashCache.delete(cachedId)
+        }
+      }
+    }
+
     return {
-      state: {
-        enabled: state.enabled,
-        reloadOnSameUrl: state.reloadOnSameUrl,
-        balls: state.balls.map((b) => ({ ...b, position: { ...b.position } })),
+      snapshot: {
+        theme,
+        language,
+        viewportWidth: clipBounds.width,
+        viewportHeight: clipBounds.height,
+        balls,
+        feedback:
+          overlayVisible && this.floatingBallActiveFeedback
+            ? { ...this.floatingBallActiveFeedback }
+            : null,
+        overlayVisible,
+        ...(clearImageCache ? { clearImageCache: true } : {}),
       },
-      theme,
-      language,
-      viewportWidth: clipBounds.width,
-      viewportHeight: clipBounds.height,
-      balls,
-      feedback: overlayVisible && this.floatingBallActiveFeedback
-        ? { ...this.floatingBallActiveFeedback }
-        : null,
-      overlayVisible,
+      imagePool,
     }
   }
 
   private buildFloatingBallSnapshotFromLastLayout(
     overlayVisible: boolean,
-  ): FloatingBallOverlaySnapshot | null {
+    clearImageCache = false,
+  ): { snapshot: FloatingBallOverlaySnapshot; imagePool: Map<string, string> } | null {
     const p = this.floatingBallLastLayoutParams
     if (!p) return null
     const bounds =
       p.clipBounds ??
       (overlayVisible ? null : this.lastHostBounds ?? { x: 0, y: 0, width: 0, height: 0 })
     if (!bounds) return null
-    return this.buildFloatingBallSnapshot(bounds, p.state, p.theme, p.language, overlayVisible)
+    return this.buildFloatingBallSnapshot(
+      bounds,
+      p.state,
+      p.theme,
+      p.language,
+      overlayVisible,
+      clearImageCache,
+    )
   }
 
-  private sendFloatingBallSnapshot(snapshot: FloatingBallOverlaySnapshot, force = false): void {
+  private sendFloatingBallSnapshot(
+    snapshot: FloatingBallOverlaySnapshot,
+    imagePool: ReadonlyMap<string, string>,
+    force = false,
+  ): void {
     if (!this.host.isAlive()) return
     this.floatingBallLastSnapshot = snapshot
+    if (snapshot.overlayVisible !== false) {
+      this.floatingBallImagePool = new Map(imagePool)
+    }
     if (!this.host.isReady()) {
       this.floatingBallPendingSnapshot = snapshot
       return
     }
     const serialized = JSON.stringify(snapshot)
-    if (!force && serialized === this.floatingBallLastSerializedSnapshot) {
+    const hasUnsentImage =
+      snapshot.overlayVisible !== false &&
+      snapshot.balls.some((ball) =>
+        Boolean(
+          ball.iconImageKey &&
+            !this.sentOverlayImageKeys.has(ball.iconImageKey) &&
+            imagePool.has(ball.iconImageKey),
+        ),
+      )
+    if (!force && !hasUnsentImage && serialized === this.floatingBallLastSerializedSnapshot) {
       return
     }
+
+    let wireSnapshot = snapshot
+    if (snapshot.overlayVisible !== false) {
+      const deltaImages: Record<string, string> = {}
+      let hasDelta = false
+      const activeKeys = new Set<string>()
+      for (const ball of snapshot.balls) {
+        const key = ball.iconImageKey
+        if (!key) continue
+        if (this.sentOverlayImageKeys.has(key)) {
+          activeKeys.add(key)
+          continue
+        }
+        const dataUrl = imagePool.get(key)
+        if (dataUrl) {
+          deltaImages[key] = dataUrl
+          hasDelta = true
+          activeKeys.add(key)
+        }
+      }
+      if (hasDelta) {
+        wireSnapshot = { ...snapshot, iconImages: deltaImages }
+      }
+      // Lockstep eviction with the overlay renderer: drop keys no longer referenced by any
+      // active overlay ball so re-enabling a ball later always re-sends its image cleanly.
+      this.sentOverlayImageKeys = activeKeys
+    }
+
     this.floatingBallLastSerializedSnapshot = serialized
-    this.host.send(IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT, snapshot)
+    this.host.send(IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT, wireSnapshot)
   }
 
   // ---------------------------------------------------------------------------

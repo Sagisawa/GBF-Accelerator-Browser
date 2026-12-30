@@ -7,6 +7,23 @@ vi.mock('electron', () => ({
   Menu: {
     buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
   },
+  nativeImage: {
+    createFromBuffer: vi.fn((buf: Buffer) => {
+      const width = buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR' ? buf.readUInt32BE(16) : 64
+      const height = buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR' ? buf.readUInt32BE(20) : 64
+      const makeImg = (w: number, h: number) => ({
+        isEmpty: () => buf.length === 0 || w <= 0 || h <= 0,
+        getSize: () => ({ width: w, height: h }),
+        crop: (rect: { width: number; height: number }) => makeImg(rect.width, rect.height),
+        resize: (opts: { width?: number; height?: number }) =>
+          makeImg(opts.width ?? w, opts.height ?? h),
+        toBitmap: () => Buffer.alloc(w * h * 4, 255),
+        toPNG: () => buf,
+        toJPEG: () => buf,
+      })
+      return makeImg(width, height)
+    }),
+  },
 }))
 
 import { Menu } from 'electron'
@@ -14,6 +31,8 @@ import { FloatingBallManager, type FloatingBallRuntimeHandlers } from '../../src
 import type { FloatingBallOverlayPort } from '../../src/main/gameSurfaceOverlay'
 import {
   assignFloatingBallKeymap,
+  clampFloatingBallDragPos,
+  computeFloatingBallMaxHorizontalTuckPx,
   computeFloatingBallPixelPos,
   createDefaultFloatingBallState,
   DEFAULT_FLOATING_BALL_COLOR,
@@ -35,6 +54,7 @@ import {
   sanitizeFloatingBallColor,
   sanitizeFloatingBallDisplayMode,
   sanitizeFloatingBallIcon,
+  sanitizeFloatingBallIconImage,
   sanitizeFloatingBallIconText,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallOpacity,
@@ -146,8 +166,81 @@ describe('floatingBall shared helpers', () => {
     expect(ratio).toEqual({ xRatio: 1, yRatio: 1 })
 
     expect(sanitizeFloatingBallPosition({ xRatio: 2.5, yRatio: -1 })).toEqual({
-      xRatio: 1,
+      xRatio: 2,
       yRatio: 0,
+    })
+    expect(sanitizeFloatingBallPosition({ xRatio: -2.5, yRatio: 2 })).toEqual({
+      xRatio: -1,
+      yRatio: 1,
+    })
+
+    // Default horizontal margin is 0px (flush left/right), vertical margin stays 10px
+    expect(computeFloatingBallPixelPos(viewport, { xRatio: 0, yRatio: 0 }, 46)).toEqual({
+      x: 0,
+      y: 10,
+    })
+    expect(computeFloatingBallPixelPos(viewport, { xRatio: 1, yRatio: 1 }, 46)).toEqual({
+      x: 434,
+      y: 744,
+    })
+    expect(pixelPosToFloatingBallRatio(viewport, 0, 10, 46)).toEqual({ xRatio: 0, yRatio: 0 })
+    expect(pixelPosToFloatingBallRatio(viewport, 434, 744, 46)).toEqual({ xRatio: 1, yRatio: 1 })
+
+    // Horizontal edge tuck: up to 40% of ballSize while keeping at least 24px exposed
+    expect(computeFloatingBallMaxHorizontalTuckPx(24)).toBe(0)
+    expect(computeFloatingBallMaxHorizontalTuckPx(46)).toBe(18)
+    expect(computeFloatingBallMaxHorizontalTuckPx(64)).toBe(25)
+    expect(computeFloatingBallMaxHorizontalTuckPx(128)).toBe(51)
+
+    // Left/right tuck round-trips cleanly and stays resize-invariant
+    expect(computeFloatingBallPixelPos(viewport, { xRatio: -1, yRatio: 0.5 }, 64)).toEqual({
+      x: -25,
+      y: 368,
+    })
+    expect(computeFloatingBallPixelPos(viewport, { xRatio: 2, yRatio: 0.5 }, 64)).toEqual({
+      x: 441,
+      y: 368,
+    })
+    expect(pixelPosToFloatingBallRatio(viewport, -25, 368, 64)).toEqual({
+      xRatio: -1,
+      yRatio: 0.5,
+    })
+    expect(pixelPosToFloatingBallRatio(viewport, 441, 368, 64)).toEqual({
+      xRatio: 2,
+      yRatio: 0.5,
+    })
+    // Resizing viewport from 480px to 960px preserves exact 25px right tuck
+    expect(
+      computeFloatingBallPixelPos({ width: 960, height: 800 }, { xRatio: 2, yRatio: 0.5 }, 64).x,
+    ).toBe(960 - 64 + 25)
+    // Shrinking a tucked 128px ball down to 24px snaps flush so >= 24px remains grabbable
+    expect(computeFloatingBallPixelPos(viewport, { xRatio: -1, yRatio: 0.5 }, 24).x).toBe(0)
+
+    // Drag clamping applies 10px flush-edge resistance when entering from inside,
+    // then smoothly tucks up to maxTuck, with zero jump when pulling an already-tucked ball back out
+    expect(clampFloatingBallDragPos(-6, 300, viewport, 64, { startX: 40 })).toEqual({
+      x: 0,
+      y: 300,
+    })
+    expect(clampFloatingBallDragPos(-18, 300, viewport, 64, { startX: 40 })).toEqual({
+      x: -8,
+      y: 300,
+    })
+    expect(clampFloatingBallDragPos(-90, 300, viewport, 64, { startX: 40 })).toEqual({
+      x: -25,
+      y: 300,
+    })
+    expect(clampFloatingBallDragPos(-15, 300, viewport, 64, { startX: -25 })).toEqual({
+      x: -15,
+      y: 300,
+    })
+    expect(clampFloatingBallDragPos(422, 300, viewport, 64, { startX: 360 })).toEqual({
+      x: 416,
+      y: 300,
+    })
+    expect(clampFloatingBallDragPos(480, 300, viewport, 64, { startX: 360 })).toEqual({
+      x: 441,
+      y: 300,
     })
   })
 
@@ -965,8 +1058,11 @@ describe('FloatingBallManager', () => {
 
   it('sanitizes per-ball size, preset icons, and short text/emoji badges and persists cleanly across reloads', () => {
     // Size clamping and even-step rounding
+    expect(FLOATING_BALL_MAX_SIZE_PX).toBe(128)
     expect(sanitizeFloatingBallSize(10)).toBe(FLOATING_BALL_MIN_SIZE_PX)
-    expect(sanitizeFloatingBallSize(99)).toBe(FLOATING_BALL_MAX_SIZE_PX)
+    expect(sanitizeFloatingBallSize(99)).toBe(100)
+    expect(sanitizeFloatingBallSize(128)).toBe(128)
+    expect(sanitizeFloatingBallSize(999)).toBe(FLOATING_BALL_MAX_SIZE_PX)
     expect(sanitizeFloatingBallSize(45)).toBe(46)
     expect(sanitizeFloatingBallSize(52)).toBe(52)
     expect(sanitizeFloatingBallSize(Number.NaN)).toBe(FLOATING_BALL_SIZE_PX)
@@ -1067,6 +1163,115 @@ describe('FloatingBallManager', () => {
     const reloaded = new FloatingBallManager({ profileDataDir: dir })
     expect(reloaded.getState().balls[1]?.size).toBe(36)
     expect(reloaded.getState().balls[1]?.icon).toBe('star')
+    reloaded.dispose()
+  })
+
+  it('sanitizes custom iconImage, enforces image > text > icon > default precedence, and persists safely', () => {
+    const validPng = Buffer.alloc(48, 0)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(validPng, 0)
+    validPng.writeUInt32BE(13, 8)
+    validPng.write('IHDR', 12, 'ascii')
+    validPng.writeUInt32BE(64, 16)
+    validPng.writeUInt32BE(64, 20)
+    const validDataUrl = `data:image/png;base64,${validPng.toString('base64')}`
+
+    // Strict data URL allowlist
+    expect(sanitizeFloatingBallIconImage(validDataUrl)).toBe(validDataUrl)
+    expect(sanitizeFloatingBallIconImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')).toBe('')
+    expect(sanitizeFloatingBallIconImage('https://example.com/icon.png')).toBe('')
+    expect(sanitizeFloatingBallIconImage('file:///C:/icon.png')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/png;base64,===')).toBe('')
+    expect(sanitizeFloatingBallIconImage(`data:image/png;base64,${'A'.repeat(70_004)}`)).toBe('')
+
+    // Precedence: image > text > icon > default (and JPEG sets isOpaque: true)
+    expect(
+      resolveFloatingBallVisual({
+        icon: 'flame',
+        iconText: 'FA',
+        iconImage: validDataUrl,
+      }),
+    ).toEqual({ kind: 'image', imageUrl: validDataUrl, isOpaque: false })
+    expect(resolveFloatingBallVisual({ icon: 'flame' }, validDataUrl)).toEqual({
+      kind: 'image',
+      imageUrl: validDataUrl,
+      isOpaque: false,
+    })
+    const validJpegUrl = `data:image/jpeg;base64,${Buffer.alloc(24, 0xff).toString('base64')}`
+    expect(resolveFloatingBallVisual({ iconImage: validJpegUrl })).toEqual({
+      kind: 'image',
+      imageUrl: validJpegUrl,
+      isOpaque: true,
+    })
+
+    // Manager setBallIconImage / updateBall mutual exclusivity & persistence
+    const dir = makeTempDir('floating-ball-icon-image-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+    const ballId = mgr.getState().balls[0]!.id
+
+    // Reject missing ball
+    expect(mgr.setBallIconImage('missing-ball', validPng)).toMatchObject({
+      ok: false,
+      errorCode: 'notFound',
+    })
+    // Reject unsupported payload
+    expect(
+      mgr.setBallIconImage(ballId, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')),
+    ).toMatchObject({
+      ok: false,
+      errorCode: 'unsupportedFormat',
+    })
+
+    // Set preset icon first, then upload image -> image replaces preset icon
+    mgr.updateBall(ballId, { icon: 'flame' })
+    const setRes = mgr.setBallIconImage(ballId, validPng)
+    expect(setRes.ok).toBe(true)
+    expect(setRes.state.balls[0]?.iconImage).toBe(validDataUrl)
+    expect(setRes.state.balls[0]?.icon).toBeUndefined()
+    expect(setRes.state.balls[0]?.iconText).toBeUndefined()
+
+    // Updating unrelated fields preserves iconImage
+    const renamed = mgr.updateBall(ballId, { name: '角色图', color: '#38bdf8', size: 54 })
+    expect(renamed.balls[0]?.iconImage).toBe(validDataUrl)
+    expect(renamed.balls[0]?.name).toBe('角色图')
+    expect(renamed.balls[0]?.size).toBe(54)
+
+    // Persists across reload and rejects tampered on-disk base64 headers
+    mgr.flush()
+    mgr.dispose()
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().balls[0]?.iconImage).toBe(validDataUrl)
+
+    // Setting iconText clears iconImage
+    const withText = reloaded.updateBall(ballId, { iconText: '古' })
+    expect(withText.balls[0]?.iconText).toBe('古')
+    expect(withText.balls[0]?.iconImage).toBeUndefined()
+
+    // Re-set image, then clearing via iconImage: '' falls back to default orb
+    reloaded.setBallIconImage(ballId, validPng)
+    const cleared = reloaded.updateBall(ballId, { iconImage: '' })
+    expect(cleared.balls[0]?.iconImage).toBeUndefined()
+    expect(cleared.balls[0]?.icon).toBeUndefined()
+    expect(cleared.balls[0]?.iconText).toBeUndefined()
+
+    // Re-set image, then selecting preset icon clears iconImage
+    reloaded.setBallIconImage(ballId, validPng)
+    const withPreset = reloaded.updateBall(ballId, { icon: 'star' })
+    expect(withPreset.balls[0]?.icon).toBe('star')
+    expect(withPreset.balls[0]?.iconImage).toBeUndefined()
+
+    // replaceState purifies tampered iconImage while keeping valid ones
+    const tampered = `data:image/png;base64,${Buffer.from('not-actually-a-png-payload-1234').toString('base64')}`
+    const replaced = reloaded.replaceState({
+      enabled: true,
+      balls: [
+        { id: 'b-valid', name: 'Valid', iconImage: validDataUrl },
+        { id: 'b-bad', name: 'Bad', iconImage: tampered },
+      ],
+    })
+    expect(replaced.balls[0]?.iconImage).toBe(validDataUrl)
+    expect(replaced.balls[1]?.iconImage).toBeUndefined()
+
     reloaded.dispose()
   })
 })

@@ -1,15 +1,15 @@
 import { formatBookmarkKeymapLabel } from '@shared/bookmarks'
 import {
+  clampFloatingBallDragPos,
   FLOATING_BALL_DRAG_THRESHOLD_PX,
   FLOATING_BALL_LONG_PRESS_MS,
-  FLOATING_BALL_MARGIN_PX,
-  FLOATING_BALL_SIZE_PX,
   formatFloatingBallUrlLabel,
   getFloatingBallIconSvgShapes,
   hexToRgb,
   pixelPosToFloatingBallRatio,
   resolveFloatingBallSize,
   resolveFloatingBallVisual,
+  sanitizeFloatingBallIconImage,
   type FloatingBallItem,
   type FloatingBallNativeDragEvent,
   type FloatingBallNavigateResult,
@@ -19,6 +19,7 @@ import {
   type FloatingBallVisual,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
+import { resolveOpaqueBallImageFit } from './floatingBallImageFit'
 
 export interface FloatingBallOverlayControllerDeps {
   rootEl: HTMLDivElement
@@ -32,11 +33,13 @@ export interface FloatingBallOverlayControllerDeps {
   setInteractionActive: (active: boolean) => void
   openContextMenu: (ballId: string) => void
   onInteractionStateChanged?: (active: boolean) => void
+  onMissingIconImage?: () => void
   elementFromPoint?: (x: number, y: number) => Element | null
 }
 
 export interface FloatingBallOverlayController {
   applySnapshot: (snapshot: FloatingBallOverlaySnapshot) => void
+  mergeIconImages: (iconImages?: Record<string, string>) => void
   handlePointerAt: (clientX: number, clientY: number, buttons?: number) => void
   handlePointerLeave: () => void
   handleBlurOrHidden: () => void
@@ -60,7 +63,10 @@ interface BallDomEntry {
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
-function buildVisualKey(visual: FloatingBallVisual): string {
+function buildVisualKey(visual: FloatingBallVisual, iconImageKey?: string): string {
+  if (visual.kind === 'image') {
+    return iconImageKey ? `image:${iconImageKey}` : `image:${visual.imageUrl}`
+  }
   if (visual.kind === 'text') return `text:${visual.isCompactTwoChar ? '2' : '1'}:${visual.text}`
   if (visual.kind === 'icon') return `icon:${visual.icon}`
   return 'default'
@@ -77,6 +83,31 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
     midRing.appendChild(core)
     outerRing.appendChild(midRing)
     return outerRing
+  }
+
+  if (visual.kind === 'image') {
+    const frame = document.createElement('div')
+    frame.className = 'ball-image-frame'
+    const img = document.createElement('img')
+    img.className = 'ball-image-el'
+    img.alt = ''
+    img.draggable = false
+    if (visual.isOpaque) {
+      img.dataset.opaque = 'true'
+      const syncFit = () => {
+        const fit = resolveOpaqueBallImageFit(img)
+        if (fit) {
+          img.dataset.fit = fit
+        }
+      }
+      img.addEventListener('load', syncFit)
+      img.src = visual.imageUrl
+      if (img.complete) syncFit()
+    } else {
+      img.src = visual.imageUrl
+    }
+    frame.appendChild(img)
+    return frame
   }
 
   const plate = document.createElement('div')
@@ -132,29 +163,6 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
   return plate
 }
 
-function clampBallPos(
-  x: number,
-  y: number,
-  viewportW: number,
-  viewportH: number,
-  ballSize = FLOATING_BALL_SIZE_PX,
-): { x: number; y: number } {
-  const minX =
-    viewportW > ballSize + FLOATING_BALL_MARGIN_PX * 2
-      ? FLOATING_BALL_MARGIN_PX
-      : Math.max(0, Math.floor((viewportW - ballSize) / 2))
-  const minY =
-    viewportH > ballSize + FLOATING_BALL_MARGIN_PX * 2
-      ? FLOATING_BALL_MARGIN_PX
-      : Math.max(0, Math.floor((viewportH - ballSize) / 2))
-  const maxX = Math.max(minX, viewportW - ballSize - FLOATING_BALL_MARGIN_PX)
-  const maxY = Math.max(minY, viewportH - ballSize - FLOATING_BALL_MARGIN_PX)
-  return {
-    x: Math.round(Math.min(maxX, Math.max(minX, x))),
-    y: Math.round(Math.min(maxY, Math.max(minY, y))),
-  }
-}
-
 export function createFloatingBallOverlayController(
   deps: FloatingBallOverlayControllerDeps,
 ): FloatingBallOverlayController {
@@ -163,6 +171,7 @@ export function createFloatingBallOverlayController(
     deps.elementFromPoint ?? ((x: number, y: number) => document.elementFromPoint(x, y))
 
   const ballEntries = new Map<string, BallDomEntry>()
+  const imageCache = new Map<string, string>()
   let currentSnapshot: FloatingBallOverlaySnapshot | null = null
   let layerVisible = false
   let lastInteractive = false
@@ -335,12 +344,15 @@ export function createFloatingBallOverlayController(
     }
 
     if (isDragging) {
-      const clamped = clampBallPos(
+      const clamped = clampFloatingBallDragPos(
         dragStartBallX + dx,
         dragStartBallY + dy,
-        currentSnapshot.viewportWidth,
-        currentSnapshot.viewportHeight,
+        {
+          width: currentSnapshot.viewportWidth,
+          height: currentSnapshot.viewportHeight,
+        },
         resolveFloatingBallSize(entry.item.size),
+        { startX: dragStartBallX },
       )
       liveBallX = clamped.x
       liveBallY = clamped.y
@@ -519,21 +531,42 @@ export function createFloatingBallOverlayController(
     toastEl.style.transform = `translate3d(${toastX}px, ${toastY}px, 0)`
   }
 
+  function ingestIconImages(iconImages?: Record<string, string>): boolean {
+    if (!iconImages || typeof iconImages !== 'object') return false
+    let added = false
+    for (const [key, rawUrl] of Object.entries(iconImages)) {
+      if (!key) continue
+      const clean = sanitizeFloatingBallIconImage(rawUrl)
+      if (!clean) continue
+      if (imageCache.get(key) !== clean) {
+        imageCache.set(key, clean)
+        added = true
+      }
+    }
+    return added
+  }
+
   function applySnapshot(snapshot: FloatingBallOverlaySnapshot): void {
     currentSnapshot = snapshot
     rootEl.dataset.theme = snapshot.theme
+    ingestIconImages(snapshot.iconImages)
 
     if (snapshot.overlayVisible === false || snapshot.balls.length === 0) {
       layerVisible = false
       toastEl.classList.remove('is-visible')
       cancelActiveInteraction()
       rootEl.style.display = 'none'
+      if (snapshot.overlayVisible !== false || snapshot.clearImageCache) {
+        imageCache.clear()
+      }
       return
     }
 
     layerVisible = true
     rootEl.style.display = ''
     const activeIds = new Set(snapshot.balls.map((b) => b.item.id))
+    const activeImageKeys = new Set<string>()
+    let hasMissingImageKey = false
 
     for (const [id, entry] of ballEntries.entries()) {
       if (!activeIds.has(id)) {
@@ -570,8 +603,18 @@ export function createFloatingBallOverlayController(
       entry.btn.dataset.saved = b.item.savedUrl ? 'true' : 'false'
       entry.btn.setAttribute('aria-label', b.item.name)
 
-      const visual = resolveFloatingBallVisual(b.item)
-      const nextVisualKey = buildVisualKey(visual)
+      let resolvedImageUrl: string | undefined
+      if (b.iconImageKey) {
+        activeImageKeys.add(b.iconImageKey)
+        const cached = imageCache.get(b.iconImageKey)
+        if (cached) {
+          resolvedImageUrl = cached
+        } else {
+          hasMissingImageKey = true
+        }
+      }
+      const visual = resolveFloatingBallVisual(b.item, resolvedImageUrl)
+      const nextVisualKey = buildVisualKey(visual, b.iconImageKey)
       if (entry.visualKey !== nextVisualKey) {
         entry.visualKey = nextVisualKey
         entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind
@@ -602,11 +645,41 @@ export function createFloatingBallOverlayController(
       applyEntryTransform(entry)
     }
 
+    for (const key of imageCache.keys()) {
+      if (!activeImageKeys.has(key)) {
+        imageCache.delete(key)
+      }
+    }
+
     renderToast()
+    if (hasMissingImageKey) {
+      deps.onMissingIconImage?.()
+    }
+  }
+
+  function mergeIconImages(iconImages?: Record<string, string>): void {
+    if (!currentSnapshot || !layerVisible || !iconImages) return
+    const neededKeys = new Set<string>()
+    for (const ball of currentSnapshot.balls) {
+      if (ball.iconImageKey) {
+        neededKeys.add(ball.iconImageKey)
+      }
+    }
+    if (neededKeys.size === 0) return
+    const filtered: Record<string, string> = {}
+    let hasNeeded = false
+    for (const [key, rawUrl] of Object.entries(iconImages)) {
+      if (!neededKeys.has(key)) continue
+      filtered[key] = rawUrl
+      hasNeeded = true
+    }
+    if (!hasNeeded || !ingestIconImages(filtered)) return
+    applySnapshot(currentSnapshot)
   }
 
   return {
     applySnapshot,
+    mergeIconImages,
     handlePointerAt: (clientX, clientY, buttons = 0) => {
       if (!layerVisible) {
         if (activeBallId !== null || isDragging) {
@@ -673,6 +746,7 @@ export function createFloatingBallOverlayController(
     isInteracting: () => activeBallId !== null || isDragging,
     dispose: () => {
       clearLongPressTimers()
+      imageCache.clear()
       activeBallId = null
       activePointerId = null
       isDragging = false

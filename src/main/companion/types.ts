@@ -161,6 +161,7 @@ export interface CompanionWindowEntry {
   resolvedTopChromeTier: TopChromeTier
   topChromeMotion: TopChromeMotionController
   lastPushedBookmarksVersion: number
+  lastPushedFloatingBallsVersion: number
   win: BrowserWindow
   gameClipView: View
   gameView: WebContentsView

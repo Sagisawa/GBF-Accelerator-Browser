@@ -278,6 +278,7 @@ export const IPC_CHANNELS = {
   FLOATING_BALL_UPDATE_CONFIG: 'floatingBall:updateConfig',
   FLOATING_BALL_ADD_BALL: 'floatingBall:addBall',
   FLOATING_BALL_UPDATE_BALL: 'floatingBall:updateBall',
+  FLOATING_BALL_SET_ICON_IMAGE: 'floatingBall:setIconImage',
   FLOATING_BALL_REMOVE_BALL: 'floatingBall:removeBall',
   FLOATING_BALL_SAVE_CURRENT_URL: 'floatingBall:saveCurrentUrl',
   FLOATING_BALL_NAVIGATE_SAVED: 'floatingBall:navigateSaved',

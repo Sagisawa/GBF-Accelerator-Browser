@@ -1,3 +1,9 @@
+import {
+  PNG_SIGNATURE_BYTES,
+  readJpegHeaderDimensions,
+  readPngHeaderDimensions,
+} from '@shared/imageHeaderBytes'
+
 /**
  * Pure (Electron-free) favicon byte inspection and ICO decoding.
  *
@@ -19,8 +25,44 @@ export type FaviconSourceFormat =
 /** Hard cap on a single favicon payload; anything larger is treated as a shield page. */
 export const MAX_FAVICON_SOURCE_BYTES = 512 * 1024
 
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+/** Hard cap accepted from an image header before any decoder sees the bytes. */
+export const MAX_FAVICON_DIMENSION = 2048
+export const MAX_FAVICON_PIXELS = 4_194_304
+
+const PNG_SIGNATURE = Buffer.from(PNG_SIGNATURE_BYTES)
 const ICO_SIGNATURE = Buffer.from([0x00, 0x00, 0x01, 0x00])
+
+/**
+ * Reads the dimensions from a PNG `IHDR` chunk in pure JS. Returns null when the file is not a
+ * well-formed PNG header, so callers can fail closed before `nativeImage.createFromBuffer`.
+ */
+export function readPngDimensions(buf: Buffer): { width: number; height: number } | null {
+  return readPngHeaderDimensions(buf)
+}
+
+/**
+ * Scans JPEG markers for a `SOFn` frame header and reads its dimensions. Every segment length
+ * is bounds-checked, and standalone markers (SOI/EOI/RST/TEM) are skipped without consuming a
+ * length field.
+ */
+export function readJpegDimensions(buf: Buffer): { width: number; height: number } | null {
+  return readJpegHeaderDimensions(buf)
+}
+
+/** Rejects missing, zero, oversized or bomb-sized dimensions. */
+export function isSafeFaviconDimensions(
+  dimensions: { width: number; height: number } | null,
+  limits?: { maxDimension?: number; maxPixels?: number },
+): dimensions is { width: number; height: number } {
+  if (!dimensions) return false
+  const { width, height } = dimensions
+  const maxDimension = limits?.maxDimension ?? MAX_FAVICON_DIMENSION
+  const maxPixels = limits?.maxPixels ?? MAX_FAVICON_PIXELS
+  if (!Number.isInteger(width) || !Number.isInteger(height)) return false
+  if (width <= 0 || height <= 0) return false
+  if (width > maxDimension || height > maxDimension) return false
+  return width * height <= maxPixels
+}
 
 /** Largest ICO frame edge we are willing to decode (guards against hostile headers). */
 const MAX_ICO_EDGE = 512

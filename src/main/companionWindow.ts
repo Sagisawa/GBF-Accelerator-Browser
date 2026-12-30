@@ -278,6 +278,7 @@ export class CompanionWindowManager {
   >()
   private bookmarksVersion = 1
   private lastEnsuredFaviconsVersion = 0
+  private floatingBallsVersion = 1
 
   constructor(options: CompanionWindowManagerOptions) {
     this.profile = options.profile
@@ -776,6 +777,7 @@ export class CompanionWindowManager {
   }
 
   syncFloatingBalls(): void {
+    this.floatingBallsVersion += 1
     for (const entry of this.windows.values()) {
       if (!entry.win.isDestroyed() && entry.windowKind === 'game') {
         this.pushEntryTitlebarState(entry)
@@ -1118,6 +1120,7 @@ export class CompanionWindowManager {
       resolvedTopChromeTier: initialResolvedTier,
       topChromeMotion,
       lastPushedBookmarksVersion: 0,
+      lastPushedFloatingBallsVersion: 0,
       win,
       gameClipView,
       gameView,
@@ -2742,9 +2745,24 @@ export class CompanionWindowManager {
     entry.win.setMenuBarVisibility(false)
   }
 
+  private buildCompanionFloatingBallState() {
+    if (!this.floatingBallManager) return undefined
+    const raw = this.floatingBallManager.getState()
+    return {
+      ...raw,
+      balls: raw.balls.map((ball) => {
+        if (ball.enabled && ball.displayMode === 'toolbar') {
+          return ball
+        }
+        const { iconImage: _omitOverlayImage, ...rest } = ball
+        return rest
+      }),
+    }
+  }
+
   private buildEntryTitlebarState(
     entry: CompanionWindowEntry,
-    options?: { includeBookmarks?: boolean },
+    options?: { includeBookmarks?: boolean; includeFloatingBalls?: boolean },
   ): CompanionTitlebarState {
     const rawCurrentUrl = this.getEntryCurrentUrl(entry)
     const currentUrl =
@@ -2804,8 +2822,8 @@ export class CompanionWindowManager {
         : {
             topChromeTier: entry.resolvedTopChromeTier,
             topChromeOrder: this.getEntryTopChromeOrder(entry),
-            ...(this.floatingBallManager
-              ? { floatingBallState: this.floatingBallManager.getState() }
+            ...(options?.includeFloatingBalls && this.floatingBallManager
+              ? { floatingBallState: this.buildCompanionFloatingBallState() }
               : {}),
             ...(options?.includeBookmarks
               ? (() => {
@@ -2871,12 +2889,19 @@ export class CompanionWindowManager {
     if (includeBookmarks) {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
     }
+    const includeFloatingBalls =
+      entry.windowKind === 'game' &&
+      !isStillLoading &&
+      entry.lastPushedFloatingBallsVersion !== this.floatingBallsVersion
+    if (includeFloatingBalls) {
+      entry.lastPushedFloatingBallsVersion = this.floatingBallsVersion
+    }
     if (!isStillLoading) {
       this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
     wc.send(
       IPC_CHANNELS.COMPANION_TITLEBAR_STATE,
-      this.buildEntryTitlebarState(entry, { includeBookmarks }),
+      this.buildEntryTitlebarState(entry, { includeBookmarks, includeFloatingBalls }),
     )
   }
 
@@ -2902,9 +2927,13 @@ export class CompanionWindowManager {
     if (!entry) return null
     if (entry.windowKind === 'game') {
       entry.lastPushedBookmarksVersion = this.bookmarksVersion
+      entry.lastPushedFloatingBallsVersion = this.floatingBallsVersion
       this.ensureVisibleTopBarFaviconsForEntry(entry)
     }
-    return this.buildEntryTitlebarState(entry, { includeBookmarks: entry.windowKind === 'game' })
+    return this.buildEntryTitlebarState(entry, {
+      includeBookmarks: entry.windowKind === 'game',
+      includeFloatingBalls: entry.windowKind === 'game',
+    })
   }
 
   private focusEntryAddressBar(entry: CompanionWindowEntry): void {

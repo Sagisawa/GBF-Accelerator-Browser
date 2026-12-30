@@ -19,10 +19,20 @@ export {
 
 export const FLOATING_BALL_SIZE_PX = 46
 export const FLOATING_BALL_MIN_SIZE_PX = 24
-export const FLOATING_BALL_MAX_SIZE_PX = 64
+export const FLOATING_BALL_MAX_SIZE_PX = 128
 export const FLOATING_BALL_SIZE_STEP_PX = 2
 export const FLOATING_BALL_ICON_TEXT_MAX_WIDTH = 2
+export const FLOATING_BALL_ICON_IMAGE_SIZE_PX = 128
+export const FLOATING_BALL_ICON_IMAGE_MAX_BYTES = 48 * 1024
+export const FLOATING_BALL_ICON_IMAGE_MAX_CHARS = 70_000
+export const FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES = 512 * 1024
 export const FLOATING_BALL_MARGIN_PX = 10
+export const FLOATING_BALL_HORIZONTAL_MARGIN_PX = 0
+export const FLOATING_BALL_EDGE_TUCK_MAX_RATIO = 0.4
+export const FLOATING_BALL_MIN_EXPOSED_PX = 24
+export const FLOATING_BALL_EDGE_SNAP_RESISTANCE_PX = 10
+export const FLOATING_BALL_MIN_X_RATIO = -1
+export const FLOATING_BALL_MAX_X_RATIO = 2
 export const FLOATING_BALL_LONG_PRESS_MS = 550
 export const FLOATING_BALL_DRAG_THRESHOLD_PX = 5
 export const FLOATING_BALL_MAX_COUNT = 12
@@ -57,12 +67,14 @@ export interface FloatingBallItem {
   displayMode: FloatingBallDisplayMode
   color: string
   opacity: number
-  /** Optional diameter in px for overlay mode (24..64, step 2). Omitted when equal to default 46. */
+  /** Optional diameter in px for overlay mode (24..128, step 2). Omitted when equal to default 46. */
   size?: number
   /** Optional preset vector icon id. Omitted when equal to `'default'`. */
   icon?: FloatingBallIconId
   /** Optional short text or emoji badge (visual width <= 2: 1 CJK/emoji or 2 ASCII chars). Omitted when empty. */
   iconText?: string
+  /** Optional normalized inline static raster icon (`data:image/png|jpeg;base64,...`). Omitted when empty. */
+  iconImage?: string
   keymap: string
   savedUrl: string | null
   savedAt: number | null
@@ -73,6 +85,25 @@ export type FloatingBallVisual =
   | { kind: 'default' }
   | { kind: 'icon'; icon: CustomFloatingBallIconId }
   | { kind: 'text'; text: string; isCompactTwoChar: boolean }
+  | { kind: 'image'; imageUrl: string; isOpaque: boolean }
+
+export type FloatingBallIconImageErrorCode =
+  | 'tooLarge'
+  | 'unsupportedFormat'
+  | 'invalidImage'
+  | 'encodeFailed'
+  | 'notFound'
+
+export interface FloatingBallSetIconImageOptions {
+  /** Keep source aspect ratio instead of forcing 1:1 crop; also enables lossless raw PNG pass-through when already within bounds. */
+  preserveAspect?: boolean
+}
+
+export interface FloatingBallSetIconImageResult {
+  ok: boolean
+  state: FloatingBallState
+  errorCode?: FloatingBallIconImageErrorCode
+}
 
 export interface FloatingBallState {
   enabled: boolean
@@ -106,6 +137,8 @@ export interface FloatingBallItemPatch {
   size?: number
   icon?: FloatingBallIconId
   iconText?: string
+  /** Only clearing (`''`) is permitted via `updateBall`; setting an image goes through `FLOATING_BALL_SET_ICON_IMAGE`. */
+  iconImage?: ''
   keymap?: string
 }
 
@@ -121,17 +154,22 @@ export interface FloatingBallFeedback {
 export interface FloatingBallOverlayBallSnapshot {
   item: FloatingBallItem
   pixelPos: { x: number; y: number }
+  /** Short content hash referencing `FloatingBallOverlaySnapshot.iconImages` when this ball uses a custom image. */
+  iconImageKey?: string
 }
 
 export interface FloatingBallOverlaySnapshot {
-  state: FloatingBallState
   theme: AppTheme
   language: AppLanguage
   viewportWidth: number
   viewportHeight: number
   balls: FloatingBallOverlayBallSnapshot[]
+  /** Incremental or full map of `iconImageKey -> data:image/...` for overlay balls. */
+  iconImages?: Record<string, string>
   feedback: FloatingBallFeedback | null
   overlayVisible?: boolean
+  /** Signals the overlay renderer to evict cached custom images when no overlay balls remain active. */
+  clearImageCache?: boolean
 }
 
 export interface FloatingBallNavigateResult {
@@ -210,6 +248,16 @@ function clampRatio(raw: unknown, fallback: number): number {
     return fallback
   }
   return Math.min(1, Math.max(0, Math.round(raw * 10000) / 10000))
+}
+
+function clampXRatio(raw: unknown, fallback: number): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return fallback
+  }
+  return Math.min(
+    FLOATING_BALL_MAX_X_RATIO,
+    Math.max(FLOATING_BALL_MIN_X_RATIO, Math.round(raw * 10000) / 10000),
+  )
 }
 
 export function sanitizeFloatingBallColor(
@@ -369,9 +417,34 @@ export function sanitizeFloatingBallIconText(raw: unknown): string {
   return out
 }
 
+const FLOATING_BALL_ICON_IMAGE_RE =
+  /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]{16,}={0,2})$/
+
+export function sanitizeFloatingBallIconImage(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > FLOATING_BALL_ICON_IMAGE_MAX_CHARS) return ''
+  const match = FLOATING_BALL_ICON_IMAGE_RE.exec(trimmed)
+  if (!match) return ''
+  const base64Body = match[2]
+  if (!base64Body || base64Body.length % 4 !== 0) return ''
+  return trimmed
+}
+
 export function resolveFloatingBallVisual(
-  item: Pick<FloatingBallItem, 'icon' | 'iconText'>,
+  item: Pick<FloatingBallItem, 'icon' | 'iconText' | 'iconImage'>,
+  resolvedImageUrl?: string,
 ): FloatingBallVisual {
+  const imageUrl = sanitizeFloatingBallIconImage(
+    resolvedImageUrl !== undefined ? resolvedImageUrl : item.iconImage,
+  )
+  if (imageUrl) {
+    return {
+      kind: 'image',
+      imageUrl,
+      isOpaque: imageUrl.startsWith('data:image/jpeg;'),
+    }
+  }
   const text = sanitizeFloatingBallIconText(item.iconText)
   if (text) {
     // Since max visual width is 2 and non-ASCII graphemes have width 2, a 2-grapheme badge
@@ -410,7 +483,7 @@ export function sanitizeFloatingBallPosition(raw: unknown): FloatingBallPosition
   }
   const obj = raw as Record<string, unknown>
   return {
-    xRatio: clampRatio(obj.xRatio, DEFAULT_FLOATING_BALL_POSITION.xRatio),
+    xRatio: clampXRatio(obj.xRatio, DEFAULT_FLOATING_BALL_POSITION.xRatio),
     yRatio: clampRatio(obj.yRatio, DEFAULT_FLOATING_BALL_POSITION.yRatio),
   }
 }
@@ -494,8 +567,9 @@ export function sanitizeFloatingBallItem(
       : null
 
   const size = sanitizeFloatingBallSize(obj.size)
-  const iconText = sanitizeFloatingBallIconText(obj.iconText)
-  const icon = iconText ? DEFAULT_FLOATING_BALL_ICON : sanitizeFloatingBallIcon(obj.icon)
+  const iconImage = sanitizeFloatingBallIconImage(obj.iconImage)
+  const iconText = iconImage ? '' : sanitizeFloatingBallIconText(obj.iconText)
+  const icon = iconImage || iconText ? DEFAULT_FLOATING_BALL_ICON : sanitizeFloatingBallIcon(obj.icon)
 
   return {
     id,
@@ -507,6 +581,7 @@ export function sanitizeFloatingBallItem(
     ...(size !== FLOATING_BALL_SIZE_PX ? { size } : {}),
     ...(icon !== DEFAULT_FLOATING_BALL_ICON ? { icon } : {}),
     ...(iconText ? { iconText } : {}),
+    ...(iconImage ? { iconImage } : {}),
     keymap: sanitizeFloatingBallKeymap(obj.keymap),
     savedUrl,
     savedAt: savedUrl ? rawSavedAt : null,
@@ -589,25 +664,150 @@ export function formatFloatingBallUrlLabel(url: string | null): string {
   }
 }
 
+export interface FloatingBallDragBounds {
+  flushMinX: number
+  flushMaxX: number
+  minX: number
+  maxX: number
+  maxTuckX: number
+  minY: number
+  maxY: number
+}
+
+export function computeFloatingBallMaxHorizontalTuckPx(
+  ballSize = FLOATING_BALL_SIZE_PX,
+): number {
+  const safeSize = resolveFloatingBallSize(ballSize)
+  const byRatio = Math.floor(safeSize * FLOATING_BALL_EDGE_TUCK_MAX_RATIO)
+  const byMinExposed = Math.max(0, safeSize - FLOATING_BALL_MIN_EXPOSED_PX)
+  return Math.max(0, Math.min(byRatio, byMinExposed))
+}
+
+function resolveFloatingBallMargins(
+  margin?: number | { x?: number; y?: number },
+): { marginX: number; marginY: number } {
+  if (typeof margin === 'number') {
+    if (Number.isFinite(margin)) {
+      const safe = Math.max(0, margin)
+      return { marginX: safe, marginY: safe }
+    }
+    return {
+      marginX: FLOATING_BALL_HORIZONTAL_MARGIN_PX,
+      marginY: FLOATING_BALL_MARGIN_PX,
+    }
+  }
+  return {
+    marginX:
+      typeof margin?.x === 'number' && Number.isFinite(margin.x)
+        ? Math.max(0, margin.x)
+        : FLOATING_BALL_HORIZONTAL_MARGIN_PX,
+    marginY:
+      typeof margin?.y === 'number' && Number.isFinite(margin.y)
+        ? Math.max(0, margin.y)
+        : FLOATING_BALL_MARGIN_PX,
+  }
+}
+
+export function computeFloatingBallBounds(
+  viewport: { width: number; height: number },
+  ballSize = FLOATING_BALL_SIZE_PX,
+  margin?: number | { x?: number; y?: number },
+): FloatingBallDragBounds {
+  const safeWidth = Math.max(0, Math.round(viewport.width))
+  const safeHeight = Math.max(0, Math.round(viewport.height))
+  const { marginX, marginY } = resolveFloatingBallMargins(margin)
+
+  const flushMinX =
+    safeWidth >= ballSize + marginX * 2
+      ? marginX
+      : Math.max(0, Math.floor((safeWidth - ballSize) / 2))
+  const flushMaxX = Math.max(flushMinX, safeWidth - ballSize - marginX)
+
+  const minY =
+    safeHeight > ballSize + marginY * 2
+      ? marginY
+      : Math.max(0, Math.floor((safeHeight - ballSize) / 2))
+  const maxY = Math.max(minY, safeHeight - ballSize - marginY)
+
+  const maxTuckX =
+    marginX === 0 && safeWidth >= ballSize
+      ? computeFloatingBallMaxHorizontalTuckPx(ballSize)
+      : 0
+
+  return {
+    flushMinX,
+    flushMaxX,
+    minX: flushMinX - maxTuckX,
+    maxX: flushMaxX + maxTuckX,
+    maxTuckX,
+    minY,
+    maxY,
+  }
+}
+
+export function clampFloatingBallDragPos(
+  rawX: number,
+  rawY: number,
+  viewport: { width: number; height: number },
+  ballSize = FLOATING_BALL_SIZE_PX,
+  options?: { startX?: number; edgeSnapResistancePx?: number },
+): { x: number; y: number } {
+  const { flushMinX, flushMaxX, maxTuckX, minY, maxY } = computeFloatingBallBounds(
+    viewport,
+    ballSize,
+  )
+  const resistance = Math.max(
+    0,
+    options?.edgeSnapResistancePx ?? FLOATING_BALL_EDGE_SNAP_RESISTANCE_PX,
+  )
+  const startX = options?.startX
+  const resistLeft = resistance > 0 && (startX === undefined || startX >= flushMinX)
+  const resistRight = resistance > 0 && (startX === undefined || startX <= flushMaxX)
+
+  let x: number
+  if (rawX < flushMinX) {
+    const overshoot = flushMinX - rawX
+    const effective = resistLeft ? Math.max(0, overshoot - resistance) : overshoot
+    x = flushMinX - Math.min(maxTuckX, effective)
+  } else if (rawX > flushMaxX) {
+    const overshoot = rawX - flushMaxX
+    const effective = resistRight ? Math.max(0, overshoot - resistance) : overshoot
+    x = flushMaxX + Math.min(maxTuckX, effective)
+  } else {
+    x = rawX
+  }
+
+  return {
+    x: Math.round(x),
+    y: Math.round(Math.min(maxY, Math.max(minY, rawY))),
+  }
+}
+
 export function computeFloatingBallPixelPos(
   viewport: { width: number; height: number },
   position: FloatingBallPosition,
   ballSize = FLOATING_BALL_SIZE_PX,
-  margin = FLOATING_BALL_MARGIN_PX,
+  margin?: number | { x?: number; y?: number },
 ): { x: number; y: number } {
-  const safeWidth = Math.max(0, Math.round(viewport.width))
-  const safeHeight = Math.max(0, Math.round(viewport.height))
-  const minX =
-    safeWidth > ballSize + margin * 2 ? margin : Math.max(0, Math.floor((safeWidth - ballSize) / 2))
-  const minY =
-    safeHeight > ballSize + margin * 2 ? margin : Math.max(0, Math.floor((safeHeight - ballSize) / 2))
-  const maxX = Math.max(minX, safeWidth - ballSize - margin)
-  const maxY = Math.max(minY, safeHeight - ballSize - margin)
-  const xRatio = clampRatio(position.xRatio, DEFAULT_FLOATING_BALL_POSITION.xRatio)
+  const { flushMinX, flushMaxX, maxTuckX, minY, maxY } = computeFloatingBallBounds(
+    viewport,
+    ballSize,
+    margin,
+  )
+  const xRatio = clampXRatio(position.xRatio, DEFAULT_FLOATING_BALL_POSITION.xRatio)
   const yRatio = clampRatio(position.yRatio, DEFAULT_FLOATING_BALL_POSITION.yRatio)
 
+  let x: number
+  if (xRatio < 0) {
+    x = flushMinX + xRatio * maxTuckX
+  } else if (xRatio > 1) {
+    x = flushMaxX + (xRatio - 1) * maxTuckX
+  } else {
+    x = flushMinX + (flushMaxX - flushMinX) * xRatio
+  }
+
   return {
-    x: Math.round(minX + (maxX - minX) * xRatio),
+    x: Math.round(x),
     y: Math.round(minY + (maxY - minY) * yRatio),
   }
 }
@@ -617,21 +817,28 @@ export function pixelPosToFloatingBallRatio(
   x: number,
   y: number,
   ballSize = FLOATING_BALL_SIZE_PX,
-  margin = FLOATING_BALL_MARGIN_PX,
+  margin?: number | { x?: number; y?: number },
 ): FloatingBallPosition {
-  const safeWidth = Math.max(0, Math.round(viewport.width))
-  const safeHeight = Math.max(0, Math.round(viewport.height))
-  const minX =
-    safeWidth > ballSize + margin * 2 ? margin : Math.max(0, Math.floor((safeWidth - ballSize) / 2))
-  const minY =
-    safeHeight > ballSize + margin * 2 ? margin : Math.max(0, Math.floor((safeHeight - ballSize) / 2))
-  const maxX = Math.max(minX, safeWidth - ballSize - margin)
-  const maxY = Math.max(minY, safeHeight - ballSize - margin)
-
-  const xSpan = maxX - minX
+  const { flushMinX, flushMaxX, maxTuckX, minY, maxY } = computeFloatingBallBounds(
+    viewport,
+    ballSize,
+    margin,
+  )
+  const xSpan = flushMaxX - flushMinX
   const ySpan = maxY - minY
-  const xRatio =
-    xSpan > 0 ? clampRatio((x - minX) / xSpan, DEFAULT_FLOATING_BALL_POSITION.xRatio) : 0.5
+
+  let xRatio: number
+  if (x < flushMinX) {
+    xRatio = maxTuckX > 0 ? clampXRatio((x - flushMinX) / maxTuckX, 0) : 0
+  } else if (x > flushMaxX) {
+    xRatio = maxTuckX > 0 ? clampXRatio(1 + (x - flushMaxX) / maxTuckX, 1) : 1
+  } else {
+    xRatio =
+      xSpan > 0
+        ? clampRatio((x - flushMinX) / xSpan, DEFAULT_FLOATING_BALL_POSITION.xRatio)
+        : 0.5
+  }
+
   const yRatio =
     ySpan > 0 ? clampRatio((y - minY) / ySpan, DEFAULT_FLOATING_BALL_POSITION.yRatio) : 0.5
   return { xRatio, yRatio }

@@ -87,7 +87,6 @@ describe('gameSurfaceOverlay renderer visibilitychange & single-layer hide clean
 
     const ballState = createDefaultFloatingBallState()
     const ballSnapshot: FloatingBallOverlaySnapshot = {
-      state: ballState,
       theme: 'dark',
       language: 'zh',
       viewportWidth: 400,

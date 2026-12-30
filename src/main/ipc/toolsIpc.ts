@@ -3,6 +3,7 @@ import { clipboard, dialog, type MenuItemConstructorOptions } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { describeMouseButton } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
+import { FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES } from '@shared/floatingBall'
 import { setModifierGestureInputFocused } from '../macModifierGesture'
 import type { ProfileRuntime } from '../profileRuntime'
 import { isPlainTextOnlyClipboardItems } from '../raidIdAutoPaste'
@@ -362,6 +363,36 @@ export function registerToolsIpc(ctx: IpcContext): void {
     if (!runtime) throw new Error('No active profile runtime')
     return runtime.floatingBallManager.updateBall(ballId, patch)
   })
+  handleTypedIpc(
+    ctx,
+    IPC_CHANNELS.FLOATING_BALL_SET_ICON_IMAGE,
+    (event, ballId, imageBytes, options) => {
+      const runtime = ctx.resolveShellRuntime(event.sender)
+      if (!runtime) throw new Error('No active profile runtime')
+      if (typeof ballId !== 'string' || !ballId.trim()) {
+        return { ok: false, state: runtime.floatingBallManager.getState(), errorCode: 'notFound' }
+      }
+      if (!(imageBytes instanceof Uint8Array) || imageBytes.byteLength === 0) {
+        return {
+          ok: false,
+          state: runtime.floatingBallManager.getState(),
+          errorCode: 'invalidImage',
+        }
+      }
+      if (imageBytes.byteLength > FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES) {
+        return { ok: false, state: runtime.floatingBallManager.getState(), errorCode: 'tooLarge' }
+      }
+      const preserveAspect = Boolean(
+        options && typeof options === 'object' && options.preserveAspect === true,
+      )
+      if (preserveAspect) {
+        return runtime.floatingBallManager.setBallIconImage(ballId, imageBytes, {
+          preserveAspect: true,
+        })
+      }
+      return runtime.floatingBallManager.setBallIconImage(ballId, imageBytes)
+    },
+  )
   handleTypedIpc(ctx, IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, (event, ballId) => {
     const runtime = ctx.resolveRuntime(event.sender)
     if (!runtime) throw new Error('No active profile runtime')

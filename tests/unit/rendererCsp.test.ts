@@ -97,6 +97,21 @@ describe('renderer entry Content-Security-Policy', () => {
     }
   })
 
+  it('allows strictly self/data img-src in gameSurfaceOverlay and shell surfaces without remote or blob origins', () => {
+    for (const htmlFile of [
+      'gameSurfaceOverlay.html',
+      'index.html',
+      'toolPanel.html',
+      'companionTitlebar.html',
+    ]) {
+      const csp = readCsp(htmlFile)
+      expect(csp, htmlFile).toContain("img-src 'self' data:")
+      expect(csp, htmlFile).not.toMatch(/img-src[^;]*https?:/i)
+      expect(csp, htmlFile).not.toMatch(/img-src[^;]*blob:/i)
+      expect(csp, htmlFile).not.toMatch(/img-src[^;]*\*/i)
+    }
+  })
+
   it('keeps HarmonyOS Sans CJK fallback in Windows monospace, en UI, and diagnostics stacks', () => {
     const mainCss = readCssWithImports(path.join(rendererDir, 'assets', 'main.css'))
     const winRootBlock = /html\.platform-win\s*\{([\s\S]*?)\}/.exec(mainCss)?.[1] ?? ''

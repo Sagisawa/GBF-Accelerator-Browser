@@ -1,3 +1,4 @@
+import crypto from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const {
@@ -1361,11 +1362,11 @@ describe('GameSurfaceOverlay', () => {
       const smallPos = snapshot.balls.find((b) => b.item.id === 'ball-small')!.pixelPos
       const largePos = snapshot.balls.find((b) => b.item.id === 'ball-large')!.pixelPos
 
-      // 24px ball at top-left (margin=10) -> (10, 10)
-      expect(smallPos).toEqual({ x: 10, y: 10 })
-      // 64px ball at bottom-right of CLIP_BOUNDS (margin=10)
+      // 24px ball at top-left (horizontal flush 0px, vertical margin 10px) -> (0, 10)
+      expect(smallPos).toEqual({ x: 0, y: 10 })
+      // 64px ball at bottom-right of CLIP_BOUNDS (horizontal flush 0px, vertical margin 10px)
       expect(largePos).toEqual({
-        x: CLIP_BOUNDS.width - 64 - 10,
+        x: CLIP_BOUNDS.width - 64,
         y: CLIP_BOUNDS.height - 64 - 10,
       })
 
@@ -1386,9 +1387,223 @@ describe('GameSurfaceOverlay', () => {
       cursorState.y = CLIP_BOUNDS.y + largePos.y + 58
       winCursorWatchState.emit(parent)
       expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      // Left-tucked 64px ball (xRatio = -1 -> x = -25, 39px exposed inside [0, 39)) remains hit-testable
+      const tuckedBall = {
+        ...largeBall,
+        id: 'ball-tucked',
+        position: { xRatio: -1, yRatio: 0.5 },
+      }
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: { ...baseState, balls: [tuckedBall] },
+        theme: 'dark',
+        language: 'zh',
+      })
+      const tuckedPos = surface.floatingBall.getCurrentSnapshot()!.balls[0]!.pixelPos
+      expect(tuckedPos.x).toBe(-25)
+      cursorState.x = CLIP_BOUNDS.x + 12
+      cursorState.y = CLIP_BOUNDS.y + tuckedPos.y + 20
+      winCursorWatchState.emit(parent)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      cursorState.x = CLIP_BOUNDS.x + 48
+      cursorState.y = CLIP_BOUNDS.y + tuckedPos.y + 20
+      winCursorWatchState.emit(win)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
     } finally {
       surface.dispose()
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('omits unused state, sends floating-ball iconImages incrementally with lockstep eviction, and re-sends on host rebuild', async () => {
+    const parent = new MockOverlayBrowserWindow({})
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+
+    const fakePngBase64 = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+      0, 0, 0, 32, 0, 0, 0, 32,
+    ]).toString('base64')
+    const iconImage = `data:image/png;base64,${fakePngBase64}`
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const baseState = createDefaultFloatingBallState()
+      const imageBall = {
+        ...baseState.balls[0]!,
+        id: 'ball-img',
+        iconImage,
+      }
+      const toolbarImageBall = {
+        ...baseState.balls[0]!,
+        id: 'ball-toolbar',
+        displayMode: 'toolbar' as const,
+        iconImage: `data:image/png;base64,${Buffer.from('toolbar-only-placeholder-bytes-1234').toString('base64')}`,
+      }
+      const stateWithImage = {
+        ...baseState,
+        balls: [imageBall, toolbarImageBall],
+      }
+
+      // Sync twice BEFORE did-finish-load (e.g. initial + resize); pending snapshot must still deliver image on ready
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 420 },
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      // getCurrentSnapshot is self-contained even before host is ready
+      const preReadySnap = surface.floatingBall.getCurrentSnapshot()!
+      expect('state' in preReadySnap).toBe(false)
+      expect(preReadySnap.balls).toHaveLength(1)
+      expect(preReadySnap.balls[0]!.item.iconImage).toBeUndefined()
+      const imgKey = preReadySnap.balls[0]!.iconImageKey!
+      expect(imgKey).toMatch(/^[0-9a-f]{16}$/)
+      expect(preReadySnap.iconImages).toEqual({ [imgKey]: iconImage })
+
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      // First wire snapshot carries delta iconImages and omits raw item.iconImage & unused state
+      const ballSends = () =>
+        win.webContents.send.mock.calls
+          .filter(([channel]) => channel === 'floatingBall:overlaySnapshot')
+          .map(([, payload]) => payload)
+
+      const firstPayload = ballSends()[0]!
+      expect('state' in firstPayload).toBe(false)
+      expect(firstPayload.balls[0].item.iconImage).toBeUndefined()
+      expect(firstPayload.balls[0].iconImageKey).toBe(imgKey)
+      expect(firstPayload.iconImages).toEqual({ [imgKey]: iconImage })
+
+      // Subsequent resize or feedback toast does NOT resend base64 iconImages or recompute SHA-256
+      win.webContents.send.mockClear()
+      const hashSpy = vi.spyOn(crypto, 'createHash')
+      try {
+        surface.floatingBall.syncLayout({
+          visible: true,
+          clipBounds: { ...CLIP_BOUNDS, width: 460 },
+          state: stateWithImage,
+          theme: 'dark',
+          language: 'zh',
+        })
+        surface.floatingBall.showFeedback({ id: 1, ballId: 'ball-img', kind: 'saved', text: 'OK' })
+        expect(hashSpy).not.toHaveBeenCalled()
+      } finally {
+        hashSpy.mockRestore()
+      }
+      expect(ballSends()).toHaveLength(2)
+      for (const deltaPayload of ballSends()) {
+        expect(deltaPayload.iconImages).toBeUndefined()
+        expect(deltaPayload.balls[0].iconImageKey).toBe(imgKey)
+      }
+
+      // Modal hide (overlayVisible: false) -> re-show keeps cache warm (zero base64 resend)
+      win.webContents.send.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: false,
+        clipBounds: null,
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(ballSends()[0]?.overlayVisible).toBe(false)
+      expect(ballSends()[0]?.clearImageCache).toBeUndefined()
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(ballSends().at(-1)?.iconImages).toBeUndefined()
+
+      // Moving all overlay balls to toolbar while bookmarks keep the overlay alive emits
+      // clearImageCache: true and evicts main's sentOverlayImageKeys so returning to overlay resends cleanly
+      surface.bookmarks.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: {
+          list: DEFAULT_BOOKMARK_LIST,
+          config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true },
+        },
+      })
+      win.webContents.send.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: {
+          ...baseState,
+          balls: [{ ...imageBall, displayMode: 'toolbar' as const }],
+        },
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(ballSends()).toHaveLength(1)
+      expect(ballSends()[0]).toMatchObject({
+        overlayVisible: false,
+        balls: [],
+        clearImageCache: true,
+      })
+      win.webContents.send.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(ballSends().at(-1)?.iconImages).toEqual({ [imgKey]: iconImage })
+
+      // Lockstep eviction: switching imageBall to preset icon evicts imgKey on main too,
+      // so restoring iconImage later cleanly re-sends iconImages!
+      const withoutImageState = {
+        ...baseState,
+        balls: [{ ...imageBall, iconImage: undefined, icon: 'flame' as const }],
+      }
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: withoutImageState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      win.webContents.send.mockClear()
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: { ...CLIP_BOUNDS, width: 460 },
+        state: stateWithImage,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(ballSends().at(-1)?.iconImages).toEqual({ [imgKey]: iconImage })
+
+      // Renderer crash/rebuild resets sentOverlayImageKeys so recreated host receives full iconImages
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      const rebuiltWin = createdWindows[createdWindows.length - 1]!
+      rebuiltWin.webContents.emit('did-finish-load')
+      await Promise.resolve()
+      const rebuiltPayload = rebuiltWin.webContents.send.mock.calls.find(
+        ([channel]) => channel === 'floatingBall:overlaySnapshot',
+      )?.[1]
+      expect(rebuiltPayload?.iconImages).toEqual({ [imgKey]: iconImage })
+    } finally {
+      surface.dispose()
     }
   })
 })

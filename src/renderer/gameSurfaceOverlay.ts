@@ -105,6 +105,8 @@ const bookmarkController = bookmarkRootEl
     })
   : null
 
+let recoveringMissingFloatingBallImages = false
+
 const floatingBallController =
   ballRootEl && ballLayerEl && ballToastEl
     ? createFloatingBallOverlayController({
@@ -123,6 +125,21 @@ const floatingBallController =
             // Suppress bookmark hover/expansion while pressing or dragging a ball near the edge.
             bookmarkController?.handlePointerLeave()
           }
+        },
+        onMissingIconImage: () => {
+          if (recoveringMissingFloatingBallImages) return
+          recoveringMissingFloatingBallImages = true
+          void api?.floatingBall
+            .getSnapshot()
+            .then((full) => {
+              if (full?.iconImages) {
+                floatingBallController?.mergeIconImages(full.iconImages)
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              recoveringMissingFloatingBallImages = false
+            })
         },
       })
     : null
@@ -241,8 +258,11 @@ if (floatingBallController) {
     floatingBallController.applySnapshot(snapshot)
   })
   void api?.floatingBall.getSnapshot().then((snapshot) => {
-    if (!receivedPushSnapshot && snapshot?.overlayVisible === true) {
+    if (!snapshot) return
+    if (!receivedPushSnapshot && snapshot.overlayVisible === true) {
       floatingBallController.applySnapshot(snapshot)
+    } else if (receivedPushSnapshot && snapshot.iconImages) {
+      floatingBallController.mergeIconImages(snapshot.iconImages)
     }
   })
 }

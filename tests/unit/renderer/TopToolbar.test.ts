@@ -1297,11 +1297,13 @@ describe('TopToolbar.vue', () => {
     }
   })
 
-  it('renders default, custom vector icon, and custom short-text badges for toolbar-pinned floating balls', () => {
+  it('renders default, custom vector icon, custom image, and custom short-text badges for toolbar-pinned floating balls', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    const imgUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
     store.floatingBallState = reactive({
       enabled: true,
       reloadOnSameUrl: false,
@@ -1332,6 +1334,19 @@ describe('TopToolbar.vue', () => {
           position: { xRatio: 0.96, yRatio: 0.58 },
         },
         {
+          id: 'ball-image',
+          name: '贴图',
+          enabled: true,
+          displayMode: 'toolbar',
+          color: '#a78bfa',
+          opacity: 0.78,
+          iconImage: imgUrl,
+          keymap: '',
+          savedUrl: 'https://game.granbluefantasy.jp/#quest',
+          savedAt: 1000,
+          position: { xRatio: 0.96, yRatio: 0.5 },
+        },
+        {
           id: 'ball-text',
           name: 'FA',
           enabled: true,
@@ -1356,6 +1371,12 @@ describe('TopToolbar.vue', () => {
     const iconBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-icon"]')
     expect(iconBtn.attributes('data-icon-kind')).toBe('flame')
     expect(iconBtn.find('[data-testid="toolbar-floating-ball-custom-icon"]').exists()).toBe(true)
+
+    const imageBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-image"]')
+    expect(imageBtn.attributes('data-icon-kind')).toBe('image')
+    const imageSlot = imageBtn.get('[data-testid="toolbar-floating-ball-custom-image"]')
+    expect(imageSlot.classes()).not.toContain('border')
+    expect(imageSlot.get('img').attributes('src')).toBe(imgUrl)
 
     const textBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-text"]')
     expect(textBtn.attributes('data-icon-kind')).toBe('text')

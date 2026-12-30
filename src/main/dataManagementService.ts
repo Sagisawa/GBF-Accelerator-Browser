@@ -60,6 +60,8 @@ import {
   type AppSettingsManager,
 } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
+import { sanitizeFloatingBallStateIconBytes } from './floatingBallImageBytes'
+import { normalizeFloatingBallStateImages } from './floatingBallImageNormalizer'
 import type { GestureManager } from './gestureManager'
 import type { ProfileManager } from './profileManager'
 import { cleanStagedDirectorySafely } from './tarouExtensionHost'
@@ -441,8 +443,10 @@ export class DataManagementService {
     if (defaultRuntime) {
       return defaultRuntime.floatingBallManager.getState()
     }
-    return sanitizeFloatingBallState(
-      readJsonFileSafe(path.join(this.userDataDir, 'floating-ball.json')),
+    return sanitizeFloatingBallStateIconBytes(
+      sanitizeFloatingBallState(
+        readJsonFileSafe(path.join(this.userDataDir, 'floating-ball.json')),
+      ),
     )
   }
 
@@ -489,7 +493,9 @@ export class DataManagementService {
 
       const floatingBall = running
         ? running.floatingBallManager.getState()
-        : sanitizeFloatingBallState(readJsonFileSafe(path.join(dataDir, 'floating-ball.json')))
+        : sanitizeFloatingBallStateIconBytes(
+            sanitizeFloatingBallState(readJsonFileSafe(path.join(dataDir, 'floating-ball.json'))),
+          )
 
       const rawTarou = readJsonFileSafe<{ soundEnabled?: unknown; autoScaleEnabled?: unknown }>(
         path.join(dataDir, 'tarou-host.json'),
@@ -579,7 +585,10 @@ export class DataManagementService {
         if (running) {
           running.floatingBallManager.replaceState(nextBall)
         } else {
-          writeJsonFileSafe(path.join(dataDir, 'floating-ball.json'), nextBall)
+          writeJsonFileSafe(
+            path.join(dataDir, 'floating-ball.json'),
+            normalizeFloatingBallStateImages(nextBall),
+          )
         }
       }
 
@@ -999,7 +1008,10 @@ export class DataManagementService {
       if (defaultRuntime) {
         defaultRuntime.floatingBallManager.replaceState(nextBalls)
       } else {
-        writeJsonFileSafe(path.join(this.userDataDir, 'floating-ball.json'), nextBalls)
+        writeJsonFileSafe(
+          path.join(this.userDataDir, 'floating-ball.json'),
+          normalizeFloatingBallStateImages(nextBalls),
+        )
       }
     }
 

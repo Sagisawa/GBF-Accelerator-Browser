@@ -23,6 +23,25 @@ vi.mock('electron', () => ({
   Menu: {
     buildFromTemplate: vi.fn(() => ({ popup: vi.fn() })),
   },
+  nativeImage: {
+    createFromBuffer: vi.fn((buf: Buffer) => {
+      const width =
+        buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR' ? buf.readUInt32BE(16) : 64
+      const height =
+        buf.length >= 24 && buf.toString('ascii', 12, 16) === 'IHDR' ? buf.readUInt32BE(20) : 64
+      const makeImg = (w: number, h: number) => ({
+        isEmpty: () => buf.length === 0 || w <= 0 || h <= 0,
+        getSize: () => ({ width: w, height: h }),
+        crop: (rect: { width: number; height: number }) => makeImg(rect.width, rect.height),
+        resize: (opts: { width?: number; height?: number }) =>
+          makeImg(opts.width ?? w, opts.height ?? h),
+        toBitmap: () => Buffer.alloc(w * h * 4, 255),
+        toPNG: () => buf,
+        toJPEG: () => buf,
+      })
+      return makeImg(width, height)
+    }),
+  },
   screen: {
     getCursorScreenPoint: vi.fn(() => ({ x: 0, y: 0 })),
     getDisplayNearestPoint: vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } })),
@@ -1354,5 +1373,146 @@ describe('DataManagementService Wave 2 safety', () => {
     })
     expect(importRes.ok).toBe(true)
     expect(dockCalls).toContainEqual({ profileId: DEFAULT_PROFILE_ID, dockSide: 'right' })
+  })
+
+  it('normalizes and strips tampered floating-ball iconImage payloads on offline profile imports', async () => {
+    const dir = makeTempDir('data-mgmt-ball-img-')
+    const h = createTestHarness(dir)
+    const service = new DataManagementService({
+      userDataDir: dir,
+      appSettingsManager: h.appSettingsManager,
+      bookmarkManager: h.bookmarkManager,
+      gestureManager: h.gestureManager,
+      profileManager: h.profileManager,
+      managedProxyManager: {
+        getState: () => ({ followSystemProxy: true }),
+        setFollowSystemProxy: async (enabled) => ({
+          state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+      },
+      engineManager: {
+        getInfo: () => ({
+          mode: 'unavailable',
+          proxyPort: 0,
+          controlPort: 0,
+          binaryPath: null,
+          baseDir: path.join(dir, 'engine'),
+          detectedCacheDir: '',
+          cacheSource: '',
+          caFingerprint256: null,
+          error: null,
+        }),
+      },
+      coordinator: {
+        getPrimaryRuntime: () => null,
+        getRuntime: () => null,
+        listRuntimes: () => [],
+        setProfileDockMode: () => ({
+          toolPanelMode: 'none',
+          tarouPopupMode: 'none',
+          profileWindowMode: 'none',
+          companionMode: 'none',
+          placements: {},
+        }),
+      },
+    })
+
+    const validPng = Buffer.alloc(48, 0)
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(validPng, 0)
+    validPng.writeUInt32BE(13, 8)
+    validPng.write('IHDR', 12, 'ascii')
+    validPng.writeUInt32BE(64, 16)
+    validPng.writeUInt32BE(64, 20)
+    const validDataUrl = `data:image/png;base64,${validPng.toString('base64')}`
+    const tamperedDataUrl = `data:image/png;base64,${Buffer.from('fake-png-payload-12345678').toString('base64')}`
+
+    const bundle = {
+      format: BROWSER_CONFIG_BUNDLE_FORMAT,
+      version: DATA_BUNDLE_VERSION,
+      exportedAt: new Date().toISOString(),
+      floatingBall: {
+        enabled: true,
+        reloadOnSameUrl: false,
+        balls: [
+          { id: 'ball-ok', name: 'OK', iconImage: validDataUrl },
+          { id: 'ball-bad', name: 'Bad', iconImage: tamperedDataUrl },
+        ],
+      },
+      accounts: [
+        {
+          id: 'alt-offline',
+          isDefault: false,
+          name: 'Offline Alt',
+          color: '#34d399',
+          floatingBall: {
+            enabled: true,
+            reloadOnSameUrl: false,
+            balls: [
+              { id: 'alt-ok', name: 'OK', iconImage: validDataUrl },
+              { id: 'alt-bad', name: 'Bad', iconImage: tamperedDataUrl },
+            ],
+          },
+        },
+      ],
+    }
+
+    const res = await service.importBrowserConfigFromJsonText(JSON.stringify(bundle), {
+      includeAccounts: true,
+    })
+    expect(res.ok).toBe(true)
+
+    const defaultDisk = JSON.parse(
+      fs.readFileSync(path.join(dir, 'floating-ball.json'), 'utf8'),
+    ) as { balls: Array<{ id: string; iconImage?: string }> }
+    expect(defaultDisk.balls.find((b) => b.id === 'ball-ok')?.iconImage).toBe(validDataUrl)
+    expect(defaultDisk.balls.find((b) => b.id === 'ball-bad')?.iconImage).toBeUndefined()
+
+    const altDir = h.profileManager.resolveProfileDataDir('alt-offline')
+    const altDisk = JSON.parse(
+      fs.readFileSync(path.join(altDir, 'floating-ball.json'), 'utf8'),
+    ) as { balls: Array<{ id: string; iconImage?: string }> }
+    expect(altDisk.balls.find((b) => b.id === 'alt-ok')?.iconImage).toBe(validDataUrl)
+    expect(altDisk.balls.find((b) => b.id === 'alt-bad')?.iconImage).toBeUndefined()
+
+    // Exporting offline profiles also strips tampered on-disk PNG headers
+    fs.writeFileSync(
+      path.join(dir, 'floating-ball.json'),
+      JSON.stringify({
+        enabled: true,
+        reloadOnSameUrl: false,
+        balls: [
+          { id: 'ball-ok', name: 'OK', iconImage: validDataUrl },
+          { id: 'ball-tampered', name: 'Tampered', iconImage: tamperedDataUrl },
+        ],
+      }),
+      'utf8',
+    )
+    fs.writeFileSync(
+      path.join(altDir, 'floating-ball.json'),
+      JSON.stringify({
+        enabled: true,
+        reloadOnSameUrl: false,
+        balls: [
+          { id: 'alt-ok', name: 'OK', iconImage: validDataUrl },
+          { id: 'alt-tampered', name: 'Tampered', iconImage: tamperedDataUrl },
+        ],
+      }),
+      'utf8',
+    )
+    const exported = await service.exportBrowserConfig({ includeAccounts: true })
+    expect(exported.floatingBall?.balls.find((b) => b.id === 'ball-ok')?.iconImage).toBe(
+      validDataUrl,
+    )
+    expect(
+      exported.floatingBall?.balls.find((b) => b.id === 'ball-tampered')?.iconImage,
+    ).toBeUndefined()
+    const exportedAlt = exported.accounts?.find((a) => a.id === 'alt-offline')
+    expect(exportedAlt?.floatingBall?.balls.find((b) => b.id === 'alt-ok')?.iconImage).toBe(
+      validDataUrl,
+    )
+    expect(
+      exportedAlt?.floatingBall?.balls.find((b) => b.id === 'alt-tampered')?.iconImage,
+    ).toBeUndefined()
   })
 })

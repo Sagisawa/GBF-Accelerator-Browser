@@ -21,11 +21,6 @@ function makeSnapshot(overrides: Partial<FloatingBallOverlaySnapshot> = {}): Flo
     position: { xRatio: 0.9, yRatio: 0.5 },
   }
   return {
-    state: {
-      ...createDefaultFloatingBallState(),
-      enabled: true,
-      balls: [ballItem],
-    },
     overlayVisible: true,
     theme: 'dark',
     language: 'en',
@@ -42,7 +37,7 @@ function makeSnapshot(overrides: Partial<FloatingBallOverlaySnapshot> = {}): Flo
   }
 }
 
-function makeController(options?: { isDarwin?: boolean }) {
+function makeController(options?: { isDarwin?: boolean; onMissingIconImage?: () => void }) {
   document.body.innerHTML = ''
   const rootEl = document.createElement('div')
   const layerEl = document.createElement('div')
@@ -72,6 +67,7 @@ function makeController(options?: { isDarwin?: boolean }) {
     setInteractionActive,
     openContextMenu,
     onInteractionStateChanged,
+    onMissingIconImage: options?.onMissingIconImage,
     elementFromPoint: () => hitTarget,
   })
 
@@ -181,8 +177,8 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     expect(h.mocks.commitPosition).toHaveBeenCalledTimes(1)
     const [ballId, ratio] = h.mocks.commitPosition.mock.calls[0]
     expect(ballId).toBe('ball-1')
-    expect(ratio.xRatio).toBeGreaterThanOrEqual(0)
-    expect(ratio.yRatio).toBeLessThanOrEqual(1)
+    expect(ratio.xRatio).toBe(-1)
+    expect(ratio.yRatio).toBe(1)
     expect(h.mocks.navigateSaved).not.toHaveBeenCalled()
   })
 
@@ -235,11 +231,17 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     expect(btn.querySelector('.ball-glyph-svg')).not.toBeNull()
     expect(btn.querySelector('.ios-ring-outer')).toBeNull()
 
-    // Drag to far bottom-right clamps against 60px ball width (480 - 60 - 10 = 410, 800 - 60 - 10 = 730)
+    // Dragging slightly past the right edge (overshoot <= 10px resistance) stops cleanly flush at xRatio=1
+    btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 430, clientY: 750 }))
+    h.controller.handleWindowPointerMove(makePointerEvent('pointermove', { clientX: 446, clientY: 950 }))
+    h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 446, clientY: 950 }))
+    expect(h.mocks.commitPosition).toHaveBeenLastCalledWith('ball-1', { xRatio: 1, yRatio: 1 })
+
+    // Dragging far past the right edge smoothly tucks into the right edge (xRatio=2, yRatio=1)
     btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 430, clientY: 750 }))
     h.controller.handleWindowPointerMove(makePointerEvent('pointermove', { clientX: 700, clientY: 950 }))
     h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 700, clientY: 950 }))
-    expect(h.mocks.commitPosition).toHaveBeenCalledWith('ball-1', { xRatio: 1, yRatio: 1 })
+    expect(h.mocks.commitPosition).toHaveBeenLastCalledWith('ball-1', { xRatio: 2, yRatio: 1 })
 
     // Switch to 2-char custom text badge
     const textSnap = makeSnapshot()
@@ -257,5 +259,110 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     expect(btn.style.getPropertyValue('--ball-size')).toBe('46px')
     expect(btn.dataset.iconKind).toBe('default')
     expect(btn.querySelector('.ios-ring-outer')).not.toBeNull()
+  })
+
+  it('renders custom image visuals via imageCache, avoids rebuilding <img> on position delta, and self-heals cache misses', () => {
+    const onMissingIconImage = vi.fn()
+    const h = makeController({ isDarwin: false, onMissingIconImage })
+    const imgUrlA = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+    const keyA = '0123456789abcdef'
+
+    // First snapshot carries iconImages table
+    const firstSnap = makeSnapshot({
+      iconImages: { [keyA]: imgUrlA },
+    })
+    firstSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(firstSnap)
+
+    const btn = h.layerEl.querySelector<HTMLButtonElement>('.floating-ball-btn')!
+    const imgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')
+    expect(btn.dataset.iconKind).toBe('image')
+    expect(imgEl).not.toBeNull()
+    expect(imgEl?.src).toBe(imgUrlA)
+    expect(imgEl?.dataset.opaque).toBeUndefined()
+    expect(onMissingIconImage).not.toHaveBeenCalled()
+
+    // JPEG images receive data-opaque="true" for subtle frameless rounding
+    const jpegUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAEBAQEBAQEBAQEBAQ=='
+    const jpegKey = 'fedcba9876543210'
+    const jpegSnap = makeSnapshot({ iconImages: { [jpegKey]: jpegUrl } })
+    jpegSnap.balls[0]!.iconImageKey = jpegKey
+    h.controller.applySnapshot(jpegSnap)
+    const jpegImg = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
+    expect(jpegImg.dataset.opaque).toBe('true')
+    Object.defineProperty(jpegImg, 'naturalWidth', { configurable: true, value: 80 })
+    Object.defineProperty(jpegImg, 'naturalHeight', { configurable: true, value: 128 })
+    jpegImg.dispatchEvent(new Event('load'))
+    expect(jpegImg.dataset.fit).toBe('portrait')
+
+    // Restore PNG keyA for delta test
+    const restoreSnap = makeSnapshot({ iconImages: { [keyA]: imgUrlA } })
+    restoreSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(restoreSnap)
+    const restoredImgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
+
+    // Temporary hide (overlayVisible: false without clearImageCache) keeps imageCache warm
+    h.controller.applySnapshot(makeSnapshot({ overlayVisible: false, balls: [] }))
+    const reshowSnap = makeSnapshot()
+    reshowSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(reshowSnap)
+    expect(onMissingIconImage).not.toHaveBeenCalled()
+    expect(btn.querySelector('img.ball-image-el')).toBe(restoredImgEl)
+
+    // Hide with clearImageCache: true evicts imageCache even while overlay host stays alive
+    h.controller.applySnapshot(
+      makeSnapshot({ overlayVisible: false, balls: [], clearImageCache: true }),
+    )
+    const afterClearSnap = makeSnapshot()
+    afterClearSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(afterClearSnap)
+    expect(onMissingIconImage).toHaveBeenCalledTimes(1)
+    h.controller.mergeIconImages({ [keyA]: imgUrlA })
+    expect(btn.dataset.iconKind).toBe('image')
+    onMissingIconImage.mockClear()
+
+    // Position-only delta snapshot without iconImages reuses cached image & keeps exact same <img> node
+    const currentImgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
+    const deltaSnap = makeSnapshot()
+    deltaSnap.balls[0]!.iconImageKey = keyA
+    deltaSnap.balls[0]!.pixelPos = { x: 120, y: 240 }
+    h.controller.applySnapshot(deltaSnap)
+    expect(btn.querySelector('img.ball-image-el')).toBe(currentImgEl)
+    expect(btn.dataset.iconKind).toBe('image')
+
+    // Switching away from image evicts keyA from imageCache
+    const iconSnap = makeSnapshot()
+    iconSnap.balls[0]!.item = { ...iconSnap.balls[0]!.item, icon: 'star' }
+    h.controller.applySnapshot(iconSnap)
+    expect(btn.dataset.iconKind).toBe('star')
+
+    // Receiving a snapshot referencing uncached key triggers onMissingIconImage and recovers via mergeIconImages
+    const missSnap = makeSnapshot()
+    missSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(missSnap)
+    expect(onMissingIconImage).toHaveBeenCalledTimes(1)
+
+    // Unrelated stale keys in mergeIconImages are ignored and never pollute imageCache
+    const staleKey = 'deadbeefcafebabe'
+    h.controller.mergeIconImages({ [keyA]: imgUrlA, [staleKey]: imgUrlA })
+    expect(btn.dataset.iconKind).toBe('image')
+    expect(btn.querySelector<HTMLImageElement>('img.ball-image-el')?.src).toBe(imgUrlA)
+
+    onMissingIconImage.mockClear()
+    const staleCheckSnap = makeSnapshot()
+    staleCheckSnap.balls[0]!.iconImageKey = staleKey
+    h.controller.applySnapshot(staleCheckSnap)
+    expect(onMissingIconImage).toHaveBeenCalledTimes(1)
+
+    // mergeIconImages is ignored while layer is hidden
+    onMissingIconImage.mockClear()
+    h.controller.applySnapshot(
+      makeSnapshot({ overlayVisible: false, balls: [], clearImageCache: true }),
+    )
+    h.controller.mergeIconImages({ [keyA]: imgUrlA })
+    const hiddenMissSnap = makeSnapshot()
+    hiddenMissSnap.balls[0]!.iconImageKey = keyA
+    h.controller.applySnapshot(hiddenMissSnap)
+    expect(onMissingIconImage).toHaveBeenCalledTimes(1)
   })
 })

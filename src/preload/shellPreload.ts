@@ -68,6 +68,8 @@ import type {
   FloatingBallItemPatch,
   FloatingBallNavigateResult,
   FloatingBallSaveResult,
+  FloatingBallSetIconImageOptions,
+  FloatingBallSetIconImageResult,
   FloatingBallState,
 } from '@shared/floatingBall'
 import type {
@@ -333,6 +335,11 @@ export interface GbfShellApi {
   updateFloatingBallConfig(patch: FloatingBallConfigPatch): Promise<FloatingBallState>
   addFloatingBall(input?: FloatingBallCreateInput): Promise<FloatingBallState>
   updateFloatingBall(ballId: string, patch: FloatingBallItemPatch): Promise<FloatingBallState>
+  setFloatingBallIconImage(
+    ballId: string,
+    imageBytes: Uint8Array,
+    options?: FloatingBallSetIconImageOptions,
+  ): Promise<FloatingBallSetIconImageResult>
   removeFloatingBall(ballId: string): Promise<FloatingBallState>
   saveCurrentFloatingBallUrl(ballId: string): Promise<FloatingBallSaveResult>
   navigateFloatingBall(ballId: string): Promise<FloatingBallNavigateResult>
@@ -684,6 +691,12 @@ const api: GbfShellApi = {
   addFloatingBall: (input) => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_ADD_BALL, input),
   updateFloatingBall: (ballId, patch) =>
     ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL, ballId, patch),
+  setFloatingBallIconImage: (ballId, imageBytes, options) =>
+    options?.preserveAspect === true
+      ? ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_SET_ICON_IMAGE, ballId, imageBytes, {
+          preserveAspect: true,
+        })
+      : ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_SET_ICON_IMAGE, ballId, imageBytes),
   removeFloatingBall: (ballId) => ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL, ballId),
   saveCurrentFloatingBallUrl: (ballId) =>
     ipcRenderer.invoke(IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL, ballId),

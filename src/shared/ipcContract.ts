@@ -37,6 +37,8 @@ import type {
   FloatingBallOverlaySnapshot,
   FloatingBallPosition,
   FloatingBallSaveResult,
+  FloatingBallSetIconImageOptions,
+  FloatingBallSetIconImageResult,
   FloatingBallState,
 } from './floatingBall'
 import type { GestureConfig, GestureOverlayFrame, GesturePointerPhase } from './gestures'
@@ -543,6 +545,10 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.FLOATING_BALL_UPDATE_BALL]: {
     args: [ballId: string, patch: FloatingBallItemPatch]
     result: FloatingBallState
+  }
+  [IPC_CHANNELS.FLOATING_BALL_SET_ICON_IMAGE]: {
+    args: [ballId: string, imageBytes: Uint8Array, options?: FloatingBallSetIconImageOptions]
+    result: FloatingBallSetIconImageResult
   }
   [IPC_CHANNELS.FLOATING_BALL_REMOVE_BALL]: { args: [ballId: string]; result: FloatingBallState }
   [IPC_CHANNELS.FLOATING_BALL_SAVE_CURRENT_URL]: {

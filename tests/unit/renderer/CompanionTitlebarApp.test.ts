@@ -1030,4 +1030,105 @@ describe('CompanionTitlebarApp.vue', () => {
       document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
     }
   })
+
+  it('hydrates floatingBallState from initial getState when an early push omits it and renders custom image balls', async () => {
+    const imgUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+    let resolveInitial!: (state: CompanionTitlebarState) => void
+    const initialPromise = new Promise<CompanionTitlebarState>((resolve) => {
+      resolveInitial = resolve
+    })
+    let onStateListener: ((state: CompanionTitlebarState) => void) | null = null
+
+    const basePush: CompanionTitlebarState = {
+      platform: 'win32',
+      theme: 'dark',
+      language: 'zh',
+      title: '伴随窗',
+      profileColor: '#38bdf8',
+      isMuted: false,
+      alwaysOnTop: false,
+      isMaximized: false,
+      isFullScreen: false,
+      hasDesktopPageBarActive: false,
+      currentUrl: 'https://game.granbluefantasy.jp/#mypage',
+      gameEntry: 'web',
+      addressBarVisible: false,
+      addressBarSearchEngine: 'google',
+      isCurrentUrlQuickSite: false,
+    }
+
+    const previousApi = window.companionTitlebar
+    Object.defineProperty(window, 'companionTitlebar', {
+      configurable: true,
+      writable: true,
+      value: {
+        platform: 'win32',
+        getState: vi.fn(() => initialPromise),
+        onState: vi.fn((cb: (state: CompanionTitlebarState) => void) => {
+          onStateListener = cb
+          return vi.fn()
+        }),
+        onMaxButtonState: vi.fn(() => vi.fn()),
+        onFocusAddressBar: vi.fn(() => vi.fn()),
+        sendAction: vi.fn(),
+      },
+    })
+
+    try {
+      const wrapper = mount(CompanionTitlebarApp)
+      // An early version-gated push arrives without floatingBallState
+      onStateListener!({ ...basePush, isMuted: true })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-strip"]').exists()).toBe(false)
+
+      // Initial getState resolves with floatingBallState -> hydrates without clobbering live isMuted
+      resolveInitial({
+        ...basePush,
+        isMuted: false,
+        floatingBallState: {
+          enabled: true,
+          reloadOnSameUrl: false,
+          balls: [
+            {
+              id: 'ball-img',
+              name: '贴图',
+              enabled: true,
+              displayMode: 'toolbar',
+              color: '#38bdf8',
+              opacity: 0.78,
+              iconImage: imgUrl,
+              keymap: '',
+              savedUrl: 'https://game.granbluefantasy.jp/#quest',
+              savedAt: 1000,
+              position: { xRatio: 0.96, yRatio: 0.72 },
+            },
+          ],
+        },
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      await wrapper.vm.$nextTick()
+
+      const imgBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-img"]')
+      expect(imgBtn.attributes('data-icon-kind')).toBe('image')
+      expect(
+        imgBtn.get('[data-testid="toolbar-floating-ball-custom-image"] img').attributes('src'),
+      ).toBe(imgUrl)
+
+      // Subsequent push omitting floatingBallState keeps the hydrated toolbar image ball intact
+      onStateListener!({ ...basePush, isMuted: false })
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="toolbar-floating-ball-btn-ball-img"]').exists()).toBe(true)
+
+      wrapper.unmount()
+    } finally {
+      Object.defineProperty(window, 'companionTitlebar', {
+        configurable: true,
+        writable: true,
+        value: previousApi,
+      })
+      document.documentElement.classList.remove('dark', 'platform-mac', 'platform-win')
+    }
+  })
 })

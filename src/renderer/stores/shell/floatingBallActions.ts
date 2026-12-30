@@ -5,6 +5,8 @@ import type {
   FloatingBallItemPatch,
   FloatingBallNavigateResult,
   FloatingBallSaveResult,
+  FloatingBallSetIconImageOptions,
+  FloatingBallSetIconImageResult,
   FloatingBallState,
 } from '@shared/floatingBall'
 
@@ -70,11 +72,29 @@ export function createFloatingBallActions(ctx: FloatingBallActionsContext) {
       ...(patch.size !== undefined ? { size: Number(patch.size) } : {}),
       ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
       ...(patch.iconText !== undefined ? { iconText: String(patch.iconText) } : {}),
+      ...(patch.iconImage === '' ? { iconImage: '' as const } : {}),
       ...(patch.keymap !== undefined ? { keymap: String(patch.keymap) } : {}),
     }
     const next = await window.gbfShell.updateFloatingBall(String(ballId), plainPatch)
     floatingBallState.value = next
     return next
+  }
+
+  async function setFloatingBallIconImage(
+    ballId: string,
+    imageBytes: Uint8Array,
+    options?: FloatingBallSetIconImageOptions,
+  ): Promise<FloatingBallSetIconImageResult> {
+    const res =
+      options?.preserveAspect === true
+        ? await window.gbfShell.setFloatingBallIconImage(String(ballId), imageBytes, {
+            preserveAspect: true,
+          })
+        : await window.gbfShell.setFloatingBallIconImage(String(ballId), imageBytes)
+    if (res?.state) {
+      floatingBallState.value = res.state
+    }
+    return res
   }
 
   async function removeFloatingBall(ballId: string): Promise<FloatingBallState> {
@@ -127,6 +147,7 @@ export function createFloatingBallActions(ctx: FloatingBallActionsContext) {
     setFloatingBallReloadOnSameUrl,
     addFloatingBall,
     updateFloatingBall,
+    setFloatingBallIconImage,
     removeFloatingBall,
     saveCurrentFloatingBallUrl,
     navigateFloatingBall,

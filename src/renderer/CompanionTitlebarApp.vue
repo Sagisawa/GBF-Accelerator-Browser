@@ -382,6 +382,7 @@ let unsubscribeMaxBtn: (() => void) | null = null
 let unsubscribeFocusAddressBar: (() => void) | null = null
 let receivedPushState = false
 let receivedBookmarksFromPush = false
+let receivedFloatingBallsFromPush = false
 let isUnmounted = false
 
 watch(
@@ -411,6 +412,9 @@ onMounted(() => {
       if (Array.isArray(next?.bookmarks)) {
         receivedBookmarksFromPush = true
       }
+      if (next?.floatingBallState !== undefined) {
+        receivedFloatingBallsFromPush = true
+      }
       applyState(next)
     }) ?? null
   unsubscribeMaxBtn =
@@ -428,21 +432,34 @@ onMounted(() => {
       if (isUnmounted || !initial) return
       if (!receivedPushState) {
         applyState(initial)
-      } else if (!receivedBookmarksFromPush && Array.isArray(initial.bookmarks)) {
-        state.value = {
-          ...state.value,
-          bookmarks: initial.bookmarks,
-          bookmarkTopBarOrder: Array.isArray(initial.bookmarkTopBarOrder)
+      } else {
+        const patch: Partial<CompanionTitlebarState> = {}
+        if (!receivedBookmarksFromPush && Array.isArray(initial.bookmarks)) {
+          patch.bookmarks = initial.bookmarks
+          patch.bookmarkTopBarOrder = Array.isArray(initial.bookmarkTopBarOrder)
             ? initial.bookmarkTopBarOrder
-            : [],
-          bookmarkTopBarOverflowMode:
+            : []
+          patch.bookmarkTopBarOverflowMode =
             initial.bookmarkTopBarOverflowMode !== undefined
               ? sanitizeTopBarOverflowMode(initial.bookmarkTopBarOverflowMode)
-              : (state.value.bookmarkTopBarOverflowMode ?? DEFAULT_TOP_BAR_OVERFLOW_MODE),
-          bookmarkFavicons:
+              : (state.value.bookmarkTopBarOverflowMode ?? DEFAULT_TOP_BAR_OVERFLOW_MODE)
+          patch.bookmarkFavicons =
             initial.bookmarkFavicons && typeof initial.bookmarkFavicons === 'object'
               ? initial.bookmarkFavicons
-              : (state.value.bookmarkFavicons ?? {}),
+              : (state.value.bookmarkFavicons ?? {})
+        }
+        if (
+          !receivedFloatingBallsFromPush &&
+          state.value.windowKind !== 'external' &&
+          initial.floatingBallState !== undefined
+        ) {
+          patch.floatingBallState = initial.floatingBallState
+        }
+        if (Object.keys(patch).length > 0) {
+          state.value = {
+            ...state.value,
+            ...patch,
+          }
         }
       }
     })

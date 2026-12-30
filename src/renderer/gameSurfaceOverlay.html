@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:;"
     />
     <title>Game Surface Overlay</title>
     <style>
@@ -597,6 +597,71 @@
         text-shadow:
           0 1px 4px rgba(0, 0, 0, 0.32),
           0 0 8px rgba(255, 255, 255, 0.4);
+      }
+
+      .floating-ball-btn[data-icon-kind="image"],
+      .floating-ball-btn[data-icon-kind="image"][data-saved="true"] {
+        border: none;
+        background: transparent;
+        box-shadow: none;
+        border-radius: 0;
+        overflow: visible;
+      }
+
+      .floating-ball-btn[data-icon-kind="image"] .ball-progress-svg {
+        inset: 0;
+      }
+
+      .ball-image-frame {
+        box-sizing: border-box;
+        width: 100%;
+        height: 100%;
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        overflow: visible;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      }
+
+      .ball-image-el {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        opacity: 0.62;
+        filter: saturate(0.65) drop-shadow(0 2px 5px rgba(0, 0, 0, 0.34));
+        transition: opacity 0.18s ease, filter 0.18s ease;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .ball-image-el[data-opaque="true"] {
+        width: auto;
+        height: auto;
+        max-width: 100%;
+        max-height: 100%;
+        border-radius: calc(var(--ball-size) * 0.22);
+      }
+
+      .ball-image-el[data-opaque="true"][data-fit="landscape"] {
+        width: 100%;
+        height: auto;
+      }
+
+      .ball-image-el[data-opaque="true"][data-fit="portrait"] {
+        width: auto;
+        height: 100%;
+      }
+
+      .floating-ball-btn[data-saved="true"] .ball-image-el {
+        opacity: 1;
+        filter:
+          drop-shadow(0 2px 6px rgba(0, 0, 0, 0.38))
+          drop-shadow(0 0 6px rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.72));
       }
 
       .ball-progress-svg {

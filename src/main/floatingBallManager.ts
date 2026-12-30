@@ -28,6 +28,7 @@ import {
   sanitizeFloatingBallColor,
   sanitizeFloatingBallDisplayMode,
   sanitizeFloatingBallIcon,
+  sanitizeFloatingBallIconImage,
   sanitizeFloatingBallIconText,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallName,
@@ -45,6 +46,8 @@ import {
   type FloatingBallOverlaySnapshot,
   type FloatingBallPosition,
   type FloatingBallSaveResult,
+  type FloatingBallSetIconImageOptions,
+  type FloatingBallSetIconImageResult,
   type FloatingBallState,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
@@ -55,6 +58,11 @@ import {
   readJsonFileWithQuarantine,
   type CorruptJsonFileReport,
 } from './atomicFile'
+import { sanitizeFloatingBallStateIconBytes } from './floatingBallImageBytes'
+import {
+  normalizeFloatingBallImageBuffer,
+  normalizeFloatingBallStateImages,
+} from './floatingBallImageNormalizer'
 import type { FloatingBallOverlayPort } from './gameSurfaceOverlay'
 import {
   consumeSuppressedMouseUp,
@@ -91,7 +99,11 @@ function isRightClickEligibleGameUrl(rawUrl: string): boolean {
   }
 }
 
-export type { FloatingBallNavigateResult, FloatingBallSaveResult }
+export type {
+  FloatingBallNavigateResult,
+  FloatingBallSaveResult,
+  FloatingBallSetIconImageResult,
+}
 
 export interface FloatingBallRuntimeHandlers {
   getHostWindow: () => BaseWindow | null
@@ -198,7 +210,7 @@ export class FloatingBallManager {
       this.onCorruptStorage?.(result.report)
     } else if (result.status === 'ok') {
       try {
-        return sanitizeFloatingBallState(result.value)
+        return sanitizeFloatingBallStateIconBytes(sanitizeFloatingBallState(result.value))
       } catch {
         // Ignore unserializable floating ball payloads
       }
@@ -334,7 +346,7 @@ export class FloatingBallManager {
   }
 
   replaceState(raw: unknown): FloatingBallState {
-    this.state = sanitizeFloatingBallState(raw)
+    this.state = normalizeFloatingBallStateImages(sanitizeFloatingBallState(raw))
     this.saveState(true)
     this.broadcastState()
     return this.getState()
@@ -392,6 +404,7 @@ export class FloatingBallManager {
         ? sanitizeFloatingBallSize(patch.size, resolveFloatingBallSize(current.size))
         : resolveFloatingBallSize(current.size)
 
+    let nextIconImage = sanitizeFloatingBallIconImage(current.iconImage)
     let nextIconText =
       patch.iconText !== undefined
         ? sanitizeFloatingBallIconText(patch.iconText)
@@ -401,10 +414,22 @@ export class FloatingBallManager {
         ? sanitizeFloatingBallIcon(patch.icon, resolveFloatingBallIcon(current.icon))
         : resolveFloatingBallIcon(current.icon)
 
+    if (patch.iconImage === '') {
+      nextIconImage = ''
+    }
     if (patch.icon !== undefined && patch.iconText === undefined) {
       nextIconText = ''
+      nextIconImage = ''
     } else if (patch.iconText !== undefined && nextIconText) {
       nextIcon = DEFAULT_FLOATING_BALL_ICON
+      nextIconImage = ''
+    } else if (patch.icon !== undefined) {
+      nextIconImage = ''
+    }
+
+    if (nextIconImage) {
+      nextIcon = DEFAULT_FLOATING_BALL_ICON
+      nextIconText = ''
     }
 
     const next: FloatingBallItem = {
@@ -429,6 +454,7 @@ export class FloatingBallManager {
       ...(nextSize !== FLOATING_BALL_SIZE_PX ? { size: nextSize } : {}),
       ...(nextIcon !== DEFAULT_FLOATING_BALL_ICON ? { icon: nextIcon } : {}),
       ...(nextIconText ? { iconText: nextIconText } : {}),
+      ...(nextIconImage ? { iconImage: nextIconImage } : {}),
       keymap: nextKeymap,
       savedUrl: current.savedUrl,
       savedAt: current.savedAt,
@@ -448,6 +474,32 @@ export class FloatingBallManager {
     }
 
     return this.replaceBallAt(idx, next)
+  }
+
+  setBallIconImage(
+    ballId: string,
+    rawBytes: Uint8Array,
+    options?: FloatingBallSetIconImageOptions,
+  ): FloatingBallSetIconImageResult {
+    const idx = this.findBallIndex(ballId)
+    if (idx < 0) {
+      return { ok: false, state: this.getState(), errorCode: 'notFound' }
+    }
+    const normalized = normalizeFloatingBallImageBuffer(rawBytes, options)
+    if (!normalized.ok) {
+      return { ok: false, state: this.getState(), errorCode: normalized.reason }
+    }
+    const current = this.state.balls[idx]
+    const { icon: _dropIcon, iconText: _dropText, ...rest } = current
+    const updated: FloatingBallItem = {
+      ...rest,
+      iconImage: normalized.dataUrl,
+      position: { ...current.position },
+    }
+    return {
+      ok: true,
+      state: this.replaceBallAt(idx, updated),
+    }
   }
 
   removeBall(ballId: string): FloatingBallState {

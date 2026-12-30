@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 import { createDefaultFloatingBallState } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
+import * as floatingBallImagePrep from '@renderer/lib/floatingBallImagePrep'
 import { useShellStore } from '@renderer/stores/shellStore'
 import FloatingBallSettingsPanel from '@renderer/views/FloatingBallSettingsPanel.vue'
 
@@ -294,13 +295,14 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('46px')
     expect(wrapper.find('[data-testid="floating-ball-size-reset-ball-1"]').exists()).toBe(false)
 
-    // Update size via range input -> shows reset button -> reset restores 46px
+    // Update size via range input (up to 128px max) -> shows reset button -> reset restores 46px
     const sizeRange = wrapper.get('[data-testid="floating-ball-size-range-ball-1"]')
-    await sizeRange.setValue('56')
+    expect(sizeRange.attributes('max')).toBe('128')
+    await sizeRange.setValue('128')
     await Promise.resolve()
     await wrapper.vm.$nextTick()
-    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 56 })
-    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('56px')
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 128 })
+    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('128px')
 
     await wrapper.get('[data-testid="floating-ball-size-reset-ball-1"]').trigger('click')
     await Promise.resolve()
@@ -410,5 +412,321 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     expect(wrapper.find('[data-testid="floating-ball-icon-editor-ball-1"]').exists()).toBe(false)
 
     wrapper.unmount()
+  })
+
+  it('uploads custom local images through interactive crop modal, surfaces errors, supports clearing/resetting, and stays mutually exclusive with icon/text', async () => {
+    const imgUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive(createDefaultFloatingBallState())
+
+    const updateSpy = vi.fn(
+      async (
+        ballId: string,
+        patch: { icon?: string; iconText?: string; iconImage?: '' },
+      ) => {
+        store.floatingBallState = {
+          ...store.floatingBallState,
+          balls: store.floatingBallState.balls.map((ball) => {
+            if (ball.id !== ballId) return ball
+            const next = { ...ball }
+            if (patch.iconImage === '' || patch.icon !== undefined || patch.iconText) {
+              delete next.iconImage
+            }
+            if (patch.icon !== undefined) {
+              if (patch.icon === 'default') delete next.icon
+              else next.icon = patch.icon as typeof ball.icon
+            }
+            if (patch.iconText !== undefined) {
+              if (patch.iconText) next.iconText = patch.iconText
+              else delete next.iconText
+            }
+            return next
+          }),
+        }
+        return store.floatingBallState
+      },
+    )
+    const setIconImageSpy = vi.fn(
+      async (ballId: string, _bytes: Uint8Array, _options?: { preserveAspect?: boolean }) => {
+        store.floatingBallState = {
+          ...store.floatingBallState,
+          balls: store.floatingBallState.balls.map((ball) =>
+            ball.id === ballId
+              ? { ...ball, icon: undefined, iconText: undefined, iconImage: imgUrl }
+              : ball,
+          ),
+        }
+        return { ok: true, state: store.floatingBallState }
+      },
+    )
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setEngineLogStreamActive: vi.fn(),
+        updateFloatingBall: updateSpy,
+        setFloatingBallIconImage: setIconImageSpy,
+      },
+    })
+
+    const inspectDirectSpy = vi.spyOn(floatingBallImagePrep, 'inspectDirectPngUpload')
+    const decodeSpy = vi.spyOn(floatingBallImagePrep, 'decodeFloatingBallUploadBitmap')
+    const exportSpy = vi.spyOn(floatingBallImagePrep, 'exportCropBoxFloatingBallPng')
+    const exportOriginalSpy = vi.spyOn(floatingBallImagePrep, 'exportOriginalFloatingBallPng')
+    const wrapper = mount(FloatingBallSettingsPanel, {
+      global: { plugins: [pinia] },
+    })
+
+    try {
+      await wrapper.get('[data-testid="floating-ball-icon-toggle-ball-1"]').trigger('click')
+      await wrapper.vm.$nextTick()
+
+      const fileInput = wrapper.get('[data-testid="floating-ball-icon-file-input"]')
+        .element as HTMLInputElement
+      const selectFile = async (file: File) => {
+        Object.defineProperty(fileInput, 'files', { configurable: true, value: [file] })
+        fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+        await flushPromises()
+        await wrapper.vm.$nextTick()
+      }
+
+      // 1. Oversize / unsupported upload error renders inline alert without opening crop modal
+      decodeSpy.mockResolvedValueOnce({ ok: false, errorCode: 'tooLarge' })
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File(['x'], 'big.webp', { type: 'image/webp' }))
+      expect(setIconImageSpy).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="floating-ball-icon-image-error-ball-1"]').text()).toContain(
+        '8 MB',
+      )
+
+      // 2. Selecting a valid file opens the crop modal; cancelling closes modal & frees bitmap without IPC
+      const cancelBitmapClose = vi.fn()
+      decodeSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 400, height: 200, close: cancelBitmapClose },
+      })
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File(['x'], 'char.webp', { type: 'image/webp' }))
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(true)
+      // Crop modal backdrop must live outside .panel-scroll so .panel-scroll > * max-width never clips it
+      expect(
+        wrapper.get('[data-testid="floating-ball-crop-backdrop"]').element.closest('.panel-scroll'),
+      ).toBeNull()
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+
+      await wrapper.get('[data-testid="floating-ball-crop-cancel"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(cancelBitmapClose).toHaveBeenCalledTimes(1)
+      expect(setIconImageSpy).not.toHaveBeenCalled()
+
+      // 3. Switching to 1:1 -> reset -> dragging right border inward exports exact rectangular crop with preserveAspect
+      const confirmBitmapClose = vi.fn()
+      const preparedBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+      decodeSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 400, height: 200, close: confirmBitmapClose },
+      })
+      exportSpy.mockResolvedValueOnce({ ok: true, bytes: preparedBytes })
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File(['x'], 'char.webp', { type: 'image/webp' }))
+
+      // Toggle 1:1 -> Reset -> Drag right border (x=218) left by 102px to 200x200
+      await wrapper
+        .get('[data-testid="floating-ball-crop-aspect-mode"] button[data-label="1:1"]')
+        .trigger('click')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+      await wrapper.get('[data-testid="floating-ball-crop-reset"]').trigger('click')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+
+      const cropStage = wrapper.get('[data-testid="floating-ball-crop-stage"]').element
+      const makePtr = (type: string, x: number, y: number) => {
+        const ev = new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: y,
+        }) as unknown as PointerEvent
+        Object.defineProperty(ev, 'pointerId', { value: 1 })
+        return ev
+      }
+      cropStage.dispatchEvent(makePtr('pointerdown', 218, 116))
+      cropStage.dispatchEvent(makePtr('pointermove', 116, 116))
+      cropStage.dispatchEvent(makePtr('pointerup', 116, 116))
+      await wrapper.vm.$nextTick()
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+
+      await wrapper.get('[data-testid="floating-ball-crop-confirm"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+
+      expect(exportSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ width: 400, height: 200 }),
+        { sx: 0, sy: 0, sWidth: 200, sHeight: 200, targetWidth: 128, targetHeight: 128 },
+      )
+      expect(setIconImageSpy).toHaveBeenCalledWith('ball-1', preparedBytes, {
+        preserveAspect: true,
+      })
+      expect(confirmBitmapClose).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="floating-ball-icon-image-error-ball-1"]').exists()).toBe(
+        false,
+      )
+      expect(
+        wrapper.get('[data-testid="floating-ball-preview-image-ball-1"] img').attributes('src'),
+      ).toBe(imgUrl)
+      expect(
+        wrapper.get('[data-testid="floating-ball-icon-thumb-ball-1"] img').attributes('src'),
+      ).toBe(imgUrl)
+
+      // 4. Clear button removes custom image via iconImage: ''
+      await wrapper.get('[data-testid="floating-ball-icon-image-clear-ball-1"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      expect(updateSpy).toHaveBeenCalledWith('ball-1', { iconImage: '' })
+      expect(wrapper.find('[data-testid="floating-ball-preview-image-ball-1"]').exists()).toBe(false)
+
+      // 5. Main-process errorCode surfaces translated error message and still closes crop modal & bitmap
+      const errBitmapClose = vi.fn()
+      decodeSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 128, height: 128, close: errBitmapClose },
+      })
+      exportSpy.mockResolvedValueOnce({ ok: true, bytes: preparedBytes })
+      setIconImageSpy.mockResolvedValueOnce({
+        ok: false,
+        state: store.floatingBallState,
+        errorCode: 'encodeFailed',
+      } as never)
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File(['x'], 'noisy.png', { type: 'image/png' }))
+      await wrapper.get('[data-testid="floating-ball-crop-confirm"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+
+      expect(errBitmapClose).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(wrapper.get('[data-testid="floating-ball-icon-image-error-ball-1"]').text()).toContain(
+        translate('zh', 'settings.floatingBall.iconImageErrEncode'),
+      )
+
+      // 6. Picking preset icon clears error and switches cleanly
+      await wrapper.get('[data-testid="floating-ball-icon-option-ball-1-star"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.find('[data-testid="floating-ball-icon-image-error-ball-1"]').exists()).toBe(
+        false,
+      )
+
+      // 7. Ready <= 128px static PNG applies directly without opening crop modal or calling decodeBitmap
+      const rawSmallPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
+      inspectDirectSpy.mockResolvedValueOnce({
+        eligible: true,
+        bytes: rawSmallPng,
+        dims: { width: 96, height: 72 },
+      })
+      decodeSpy.mockClear()
+      setIconImageSpy.mockClear()
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File([rawSmallPng], 'chibi.png', { type: 'image/png' }))
+      expect(decodeSpy).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(setIconImageSpy).toHaveBeenCalledWith('ball-1', rawSmallPng, { preserveAspect: true })
+      // Custom image preview renders frameless (no outer glass border)
+      expect(wrapper.get('[data-testid="floating-ball-preview-ball-1"]').classes()).not.toContain(
+        'border',
+      )
+
+      // 8. Larger image opened in crop modal supports "Use Original" preserving aspect ratio
+      const originalBitmapClose = vi.fn()
+      const originalExportBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7])
+      inspectDirectSpy.mockResolvedValueOnce({ eligible: false })
+      decodeSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 400, height: 200, close: originalBitmapClose },
+      })
+      exportOriginalSpy.mockResolvedValueOnce({ ok: true, bytes: originalExportBytes })
+      setIconImageSpy.mockClear()
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File(['x'], 'wide-stamp.png', { type: 'image/png' }))
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(true)
+      await wrapper.get('[data-testid="floating-ball-crop-use-original"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      expect(exportOriginalSpy).toHaveBeenCalledTimes(1)
+      expect(setIconImageSpy).toHaveBeenCalledWith('ball-1', originalExportBytes, {
+        preserveAspect: true,
+      })
+      expect(originalBitmapClose).toHaveBeenCalledTimes(1)
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+    } finally {
+      inspectDirectSpy.mockRestore()
+      decodeSpy.mockRestore()
+      exportSpy.mockRestore()
+      exportOriginalSpy.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('closes decoded ImageBitmap if panel unmounts while async decode is still in flight', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive(createDefaultFloatingBallState())
+
+    const pendingDecode: {
+      resolve?: (val: { ok: true; bitmap: { width: number; height: number; close: () => void } }) => void
+    } = {}
+    const inspectDirectSpy = vi
+      .spyOn(floatingBallImagePrep, 'inspectDirectPngUpload')
+      .mockResolvedValueOnce({ eligible: false })
+    const decodeSpy = vi
+      .spyOn(floatingBallImagePrep, 'decodeFloatingBallUploadBitmap')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            pendingDecode.resolve = resolve
+          }),
+      )
+
+    const wrapper = mount(FloatingBallSettingsPanel, {
+      global: { plugins: [pinia] },
+    })
+
+    try {
+      await wrapper.get('[data-testid="floating-ball-icon-toggle-ball-1"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+
+      const fileInput = wrapper.get('[data-testid="floating-ball-icon-file-input"]')
+        .element as HTMLInputElement
+      Object.defineProperty(fileInput, 'files', {
+        configurable: true,
+        value: [new File(['x'], 'late.webp', { type: 'image/webp' })],
+      })
+      fileInput.dispatchEvent(new Event('change', { bubbles: true }))
+      await flushPromises()
+
+      // Unmount while decode is still pending
+      wrapper.unmount()
+      const leakedBitmapClose = vi.fn()
+      pendingDecode.resolve?.({
+        ok: true,
+        bitmap: { width: 256, height: 256, close: leakedBitmapClose },
+      })
+      await flushPromises()
+
+      expect(leakedBitmapClose).toHaveBeenCalledTimes(1)
+    } finally {
+      inspectDirectSpy.mockRestore()
+      decodeSpy.mockRestore()
+    }
   })
 })

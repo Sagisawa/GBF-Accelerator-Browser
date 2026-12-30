@@ -133,6 +133,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       updateConfig: vi.fn(() => ({ ok: true })),
       addBall: vi.fn(() => ({ ok: true })),
       updateBall: vi.fn(() => ({ ok: true })),
+      setBallIconImage: vi.fn(() => ({ ok: true, state: { balls: [] } })),
       removeBall: vi.fn(() => ({ ok: true })),
       saveCurrentUrl: vi.fn(() => ({ ok: true })),
       navigateSaved: vi.fn(() => ({ ok: true, navigated: true })),
@@ -1302,6 +1303,53 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     toolbarOverflowHandler(shellEvent, ['ball-2'], 120)
     expect(floatingBallManager.showToolbarOverflowMenu).toHaveBeenCalledWith(['ball-2'], 'default', {
       anchorX: 120,
+    })
+
+    // FLOATING_BALL_SET_ICON_IMAGE is shell-only and validates payload bounds
+    const setIconImageHandler = ipcHandlers.get(IPC_CHANNELS.FLOATING_BALL_SET_ICON_IMAGE)!
+    const validBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
+    for (const badEvent of [
+      gameEvent,
+      handleOverlayEvent,
+      topToastOverlayEvent,
+      gameSurfaceOverlayEvent,
+      unknownEvent,
+    ]) {
+      expect(() => setIconImageHandler(badEvent, 'ball-1', validBytes)).toThrow(
+        'Unauthorized IPC sender',
+      )
+    }
+    expect(floatingBallManager.setBallIconImage).not.toHaveBeenCalled()
+
+    expect(setIconImageHandler(shellEvent, '', validBytes)).toMatchObject({
+      ok: false,
+      errorCode: 'notFound',
+    })
+    expect(setIconImageHandler(shellEvent, 'ball-1', new Uint8Array(0))).toMatchObject({
+      ok: false,
+      errorCode: 'invalidImage',
+    })
+    expect(setIconImageHandler(shellEvent, 'ball-1', new Uint8Array(512 * 1024 + 1))).toMatchObject(
+      {
+        ok: false,
+        errorCode: 'tooLarge',
+      },
+    )
+    expect(setIconImageHandler(shellEvent, 'ball-1', validBytes)).toEqual({
+      ok: true,
+      state: { balls: [] },
+    })
+    expect(floatingBallManager.setBallIconImage).toHaveBeenCalledWith('ball-1', validBytes)
+
+    // Optional preserveAspect flag is sanitized and forwarded only when true
+    expect(
+      setIconImageHandler(shellEvent, 'ball-1', validBytes, { preserveAspect: true }),
+    ).toEqual({
+      ok: true,
+      state: { balls: [] },
+    })
+    expect(floatingBallManager.setBallIconImage).toHaveBeenLastCalledWith('ball-1', validBytes, {
+      preserveAspect: true,
     })
 
     bridge.dispose()

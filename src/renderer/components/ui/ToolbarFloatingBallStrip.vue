@@ -15,6 +15,7 @@ import {
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
+import { applyOpaqueBallImageInlineFit } from '../../lib/floatingBallImageFit'
 import VectorShapeSvg from './VectorShapeSvg.vue'
 
 const CANCEL_MOVE_THRESHOLD_PX = 12
@@ -149,12 +150,27 @@ function buildCustomBadgeStyle(ball: FloatingBallItem): Record<string, string> {
   }
 }
 
+function buildCustomImageStyle(ball: FloatingBallItem): Record<string, string> {
+  const { r, g, b } = hexToRgb(ball.color)
+  if (ball.savedUrl) {
+    return {
+      opacity: '1',
+      filter: `drop-shadow(0 0 2px rgba(${r}, ${g}, ${b}, 0.55))`,
+    }
+  }
+  return {
+    opacity: '0.62',
+    filter: 'saturate(0.65)',
+  }
+}
+
 interface DirectBallRenderEntry {
   ball: FloatingBallItem
   visual: FloatingBallVisual
   iconKindAttr: string
   iconShapes: readonly BookmarkIconSvgShape[]
   customBadgeStyle: Record<string, string>
+  customImageStyle: Record<string, string>
   savedTintFill: string
   tooltip: string
 }
@@ -168,6 +184,7 @@ const directBallEntries = computed<DirectBallRenderEntry[]>(() =>
       iconKindAttr: visual.kind === 'icon' ? visual.icon : visual.kind,
       iconShapes: visual.kind === 'icon' ? (getFloatingBallIconSvgShapes(visual.icon) ?? []) : [],
       customBadgeStyle: buildCustomBadgeStyle(ball),
+      customImageStyle: buildCustomImageStyle(ball),
       savedTintFill: buildSavedTintFill(ball),
       tooltip: formatTooltip(ball),
     }
@@ -451,7 +468,7 @@ onBeforeUnmount(() => {
     />
 
     <button
-      v-for="{ ball, visual, iconKindAttr, iconShapes, customBadgeStyle, savedTintFill, tooltip } in directBallEntries"
+      v-for="{ ball, visual, iconKindAttr, iconShapes, customBadgeStyle, customImageStyle, savedTintFill, tooltip } in directBallEntries"
       :key="ball.id"
       type="button"
       :data-testid="`toolbar-floating-ball-btn-${ball.id}`"
@@ -552,6 +569,27 @@ onBeforeUnmount(() => {
           :shapes="iconShapes"
           stroke-width="2"
           class="w-2.5 h-2.5 min-[360px]:w-3 min-[360px]:h-3 shrink-0"
+        />
+      </span>
+      <span
+        v-else-if="visual.kind === 'image'"
+        data-testid="toolbar-floating-ball-custom-image"
+        class="w-4 h-4 min-[360px]:w-[18px] min-[360px]:h-[18px] flex items-center justify-center shrink-0 pointer-events-none transition-all"
+        :style="customImageStyle"
+        aria-hidden="true"
+      >
+        <img
+          :key="visual.imageUrl"
+          :src="visual.imageUrl"
+          alt=""
+          draggable="false"
+          class="object-contain block pointer-events-none select-none"
+          :class="
+            visual.isOpaque
+              ? 'max-w-full max-h-full w-auto h-auto rounded-[3px]'
+              : 'w-full h-full'
+          "
+          @load="applyOpaqueBallImageInlineFit($event, visual.isOpaque)"
         />
       </span>
       <span
