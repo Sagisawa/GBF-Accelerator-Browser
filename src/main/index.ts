@@ -48,6 +48,7 @@ import { BookmarkManager } from './bookmarkManager'
 import { CacheDirMigrationService } from './cacheDirMigration'
 import { assessCacheDirRisk } from './cacheDirSafety'
 import { CaPinningRecoveryController } from './caPinningRecovery'
+import { isCrashDumpTriggerReason, LocalCrashDumpController } from './crashDumps'
 import { DataManagementService } from './dataManagementService'
 import { DiagnosticsController } from './diagnostics'
 import {
@@ -108,9 +109,24 @@ app.commandLine.appendSwitch(
   'FedCm,FedCmWithStorageAccessAPI,ThirdPartyStoragePartitioning,TrackingProtection3pcd,BlockThirdPartyCookies,CookieDeprecationFacilitatedTesting,CalculateNativeWinOcclusion',
 )
 
+const crashDumpController = new LocalCrashDumpController({
+  isPackaged: app.isPackaged,
+  getUserDataDir: () => app.getPath('userData'),
+  appVersion: app.getVersion(),
+  productName: APP_DISPLAY_NAME,
+  platform: process.platform,
+  arch: process.arch,
+  isPortable: Boolean(portableDataDir),
+  onStartFailed: (error) => {
+    console.warn(`[CrashDumps] Failed to start local crash reporter: ${error}`)
+  },
+})
+
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
+} else {
+  crashDumpController.start()
 }
 
 let engineManager: EngineManager | null = null
@@ -196,16 +212,29 @@ function refreshBasicGpuInfo(): void {
     })
 }
 
+function redactHomePrefix(targetPath: string | null, homePath: string): string | null {
+  if (!targetPath) return targetPath
+  const normalizedHome = homePath.replace(/[\\/]+$/, '')
+  if (!normalizedHome) return targetPath
+  if (targetPath === normalizedHome) return '<home>'
+  if (targetPath.startsWith(normalizedHome)) {
+    const nextChar = targetPath[normalizedHome.length]
+    if (nextChar === '/' || nextChar === '\\') {
+      return `<home>${targetPath.slice(normalizedHome.length)}`
+    }
+  }
+  return targetPath
+}
+
 function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
   const engineInfo = engineManager?.getInfo() ?? null
   const proxyState = managedProxyManager?.getState() ?? null
   const settings = appSettingsManager?.getSettings() ?? null
   const runtime = getPrimaryRuntime()
-  const userDataPath = app.getPath('userData')
   const homePath = app.getPath('home')
-  const safeUserDataPath = userDataPath.startsWith(homePath)
-    ? `<home>${userDataPath.slice(homePath.length)}`
-    : userDataPath
+  const safeUserDataPath = redactHomePrefix(app.getPath('userData'), homePath)
+  const crashDumpSummary = crashDumpController.getDiagnosticsSummary()
+  const safeCrashDumpsPath = redactHomePrefix(crashDumpSummary.dirPath, homePath)
   return {
     appVersion: app.getVersion(),
     platform: process.platform,
@@ -245,6 +274,10 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     trackpadSwipeBackDirection: settings?.trackpadSwipeBackDirection ?? null,
     swipeMonitorActive: isMacScrollSwipeMonitorActive(),
     systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(),
+    crashReporterEnabled: crashDumpSummary.enabled,
+    crashDumpsPath: safeCrashDumpsPath,
+    crashDumpCount: crashDumpSummary.count,
+    crashReporterError: crashDumpSummary.startError,
   }
 }
 
@@ -300,6 +333,9 @@ app.on('child-process-gone', (_event, details) => {
     // Allow the next post-restart `gpu-info-update` to be recorded even if feature flags match.
     lastRecordedGpuFeatureStatusJson = null
   }
+  if (isCrashDumpTriggerReason(details.reason)) {
+    crashDumpController.notifyChildProcessCrashed()
+  }
   diagnostics.record({
     category: 'error',
     event: 'child-process-gone',
@@ -311,6 +347,11 @@ app.on('child-process-gone', (_event, details) => {
       ...(details.serviceName ? { serviceName: details.serviceName } : {}),
     },
   })
+})
+app.on('render-process-gone', (_event, _webContents, details) => {
+  if (isCrashDumpTriggerReason(details.reason)) {
+    crashDumpController.notifyChildProcessCrashed()
+  }
 })
 app.on('gpu-info-update', () => {
   gpuStatusCollector.onGpuInfoUpdated()
@@ -1664,6 +1705,7 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
     }
     backgroundPowerBlocker?.dispose()
     backgroundPowerBlocker = null
+    crashDumpController.dispose()
     windowOpacityController?.dispose()
     windowOpacityController = null
     appOverlayPool.disposeAll()
@@ -1686,6 +1728,7 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
 if (gotLock) {
   void app.whenReady().then(async () => {
     if (!gotLock) return
+    crashDumpController.schedulePruning()
     applyMacDockIcon()
     void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)
 
@@ -1718,6 +1761,7 @@ if (gotLock) {
     updaterManager = null
     backgroundPowerBlocker?.dispose()
     backgroundPowerBlocker = null
+    crashDumpController.dispose()
     windowOpacityController?.dispose()
     windowOpacityController = null
     appSettingsManager?.dispose()

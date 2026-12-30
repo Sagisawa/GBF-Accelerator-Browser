@@ -104,6 +104,16 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
     ...(snapshot.recentCrashEvents && snapshot.recentCrashEvents.length > 0
       ? [`crashes=${snapshot.recentCrashEvents.length}`]
       : []),
+    ...(env.crashDumpsPath
+      ? [
+          ...(typeof env.crashDumpCount === 'number' ? [`dumps=${env.crashDumpCount}`] : []),
+          `dumpsDir=${env.crashDumpsPath}`,
+        ]
+      : env.crashReporterError
+        ? ['dumps=error']
+        : env.crashReporterEnabled === false
+          ? ['dumps=off']
+          : []),
     `logs=${snapshot.entries.length}`,
   ]
   envEl.textContent = parts.join(' · ')

@@ -276,6 +276,10 @@ function emptyEnvironment(): DiagnosticsEnvironment {
     trackpadSwipeBackDirection: null,
     swipeMonitorActive: null,
     systemSwipeBetweenPages: null,
+    crashReporterEnabled: false,
+    crashDumpsPath: null,
+    crashDumpCount: null,
+    crashReporterError: null,
   }
 }
 
