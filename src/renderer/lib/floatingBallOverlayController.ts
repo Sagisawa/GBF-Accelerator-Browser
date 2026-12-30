@@ -70,6 +70,7 @@ interface BallDomEntry {
   isImageVisual: boolean
   iconImageKey?: string
   isOpaqueImage: boolean
+  isAnimatedImage: boolean
   item: FloatingBallItem
   pixelPos: { x: number; y: number }
 }
@@ -126,6 +127,9 @@ function createBallContentNode(visual: FloatingBallVisual): BallContentNodeResul
       img.src = visual.imageUrl
       if (img.complete) syncFit()
     } else {
+      if (visual.isAnimated) {
+        img.dataset.animated = 'true'
+      }
       img.src = visual.imageUrl
     }
     frame.appendChild(img)
@@ -341,6 +345,7 @@ export function createFloatingBallOverlayController(
     if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
       const computed = buildFloatingBallImageProgressPath(img, {
         isOpaque: entry.isOpaqueImage,
+        isAnimated: entry.isAnimatedImage,
       })
       progressPathCache.set(cacheKey, computed)
       applyProgressShape(entry, '0 0 100 100', computed, cacheKey)
@@ -548,6 +553,7 @@ export function createFloatingBallOverlayController(
       visualKey: 'default',
       isImageVisual: false,
       isOpaqueImage: false,
+      isAnimatedImage: false,
       item: {
         id,
         name: id,
@@ -698,6 +704,7 @@ export function createFloatingBallOverlayController(
       entry.iconImageKey = b.iconImageKey
       entry.isImageVisual = visual.kind === 'image'
       entry.isOpaqueImage = visual.kind === 'image' && visual.isOpaque
+      entry.isAnimatedImage = visual.kind === 'image' && visual.isAnimated
       if (entry.visualKey !== nextVisualKey) {
         entry.visualKey = nextVisualKey
         entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind

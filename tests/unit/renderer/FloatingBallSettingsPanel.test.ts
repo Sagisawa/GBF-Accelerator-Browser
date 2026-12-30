@@ -473,6 +473,9 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
       },
     })
 
+    const inspectDirectGifSpy = vi
+      .spyOn(floatingBallImagePrep, 'inspectDirectGifUpload')
+      .mockResolvedValue({ kind: 'notGif' })
     const inspectDirectSpy = vi.spyOn(floatingBallImagePrep, 'inspectDirectPngUpload')
     const decodeSpy = vi.spyOn(floatingBallImagePrep, 'decodeFloatingBallUploadBitmap')
     const exportSpy = vi.spyOn(floatingBallImagePrep, 'exportCropBoxFloatingBallPng')
@@ -665,7 +668,72 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
       })
       expect(originalBitmapClose).toHaveBeenCalledTimes(1)
       expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+
+      // 9. Multi-frame animated GIF applies directly without crop modal and shows inline performance notice
+      const gifDataUrl =
+        'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+      const rawGif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+      inspectDirectGifSpy.mockResolvedValueOnce({
+        kind: 'directGif',
+        bytes: rawGif,
+        dims: { width: 128, height: 128 },
+        frameCount: 12,
+      })
+      setIconImageSpy.mockImplementationOnce(async (ballId: string) => {
+        store.floatingBallState = {
+          ...store.floatingBallState,
+          balls: store.floatingBallState.balls.map((ball) =>
+            ball.id === ballId
+              ? { ...ball, icon: undefined, iconText: undefined, iconImage: gifDataUrl }
+              : ball,
+          ),
+        }
+        return { ok: true, state: store.floatingBallState }
+      })
+      decodeSpy.mockClear()
+      setIconImageSpy.mockClear()
+      expect(
+        wrapper.find('[data-testid="floating-ball-icon-gif-perf-hint-ball-1"]').exists(),
+      ).toBe(false)
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File([rawGif], 'dance.gif', { type: 'image/gif' }))
+      expect(decodeSpy).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(false)
+      expect(setIconImageSpy).toHaveBeenCalledWith('ball-1', rawGif, { preserveAspect: true })
+      expect(
+        wrapper.get('[data-testid="floating-ball-icon-gif-perf-hint-ball-1"]').text(),
+      ).toContain(translate('zh', 'settings.floatingBall.iconImageGifPerfHint'))
+
+      // 10. Oversized animated GIF displays dedicated GIF limit error
+      inspectDirectGifSpy.mockResolvedValueOnce({ kind: 'error', errorCode: 'gifLimitExceeded' })
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File([rawGif], 'huge.gif', { type: 'image/gif' }))
+      expect(wrapper.get('[data-testid="floating-ball-icon-image-error-ball-1"]').text()).toContain(
+        translate('zh', 'settings.floatingBall.iconImageErrGifLimit'),
+      )
+
+      // 11. Single-frame static GIF routes into normal crop modal; clearing image hides GIF performance notice
+      const staticGifClose = vi.fn()
+      inspectDirectGifSpy.mockResolvedValueOnce({ kind: 'staticGif' })
+      decodeSpy.mockResolvedValueOnce({
+        ok: true,
+        bitmap: { width: 200, height: 200, close: staticGifClose },
+      })
+      await wrapper.get('[data-testid="floating-ball-icon-image-upload-ball-1"]').trigger('click')
+      await selectFile(new File([rawGif], 'still.gif', { type: 'image/gif' }))
+      expect(wrapper.find('[data-testid="floating-ball-crop-modal"]').exists()).toBe(true)
+      await wrapper.get('[data-testid="floating-ball-crop-cancel"]').trigger('click')
+      await wrapper.vm.$nextTick()
+      expect(staticGifClose).toHaveBeenCalledTimes(1)
+
+      await wrapper.get('[data-testid="floating-ball-icon-image-clear-ball-1"]').trigger('click')
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      expect(
+        wrapper.find('[data-testid="floating-ball-icon-gif-perf-hint-ball-1"]').exists(),
+      ).toBe(false)
     } finally {
+      inspectDirectGifSpy.mockRestore()
       inspectDirectSpy.mockRestore()
       decodeSpy.mockRestore()
       exportSpy.mockRestore()

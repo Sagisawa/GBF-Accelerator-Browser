@@ -26,6 +26,23 @@ export type ScanStaticPngResult =
     }
   | { ok: false }
 
+export interface ScanGifOptions {
+  maxDimension?: number
+  maxFrames?: number
+}
+
+export type ScanGifResult =
+  | {
+      ok: true
+      dims: ImageDimensions
+      maxExtentWidth: number
+      maxExtentHeight: number
+      frameCount: number
+      isAnimated: boolean
+      essentialBlockRanges: ByteRange[]
+    }
+  | { ok: false; reason: 'invalid' | 'dimensionsExceeded' | 'tooManyFrames' }
+
 export const PNG_SIGNATURE_BYTES: readonly number[] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
 
 const ESSENTIAL_STATIC_PNG_CHUNKS = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND'])
@@ -88,6 +105,25 @@ export function hasJpegSignature(bytes: Uint8Array): boolean {
 
 export function hasWebpSignature(bytes: Uint8Array): boolean {
   return Boolean(bytes && bytes.length >= 12 && matchAscii(bytes, 0, 'RIFF') && matchAscii(bytes, 8, 'WEBP'))
+}
+
+export function hasGifSignature(bytes: Uint8Array): boolean {
+  return Boolean(
+    bytes &&
+      bytes.length >= 6 &&
+      (matchAscii(bytes, 0, 'GIF89a') || matchAscii(bytes, 0, 'GIF87a')),
+  )
+}
+
+/**
+ * Reads logical screen dimensions from a GIF87a/GIF89a header in pure JS.
+ */
+export function readGifHeaderDimensions(bytes: Uint8Array): ImageDimensions | null {
+  if (!bytes || bytes.length < 10 || !hasGifSignature(bytes)) return null
+  return {
+    width: readUInt16LE(bytes, 6),
+    height: readUInt16LE(bytes, 8),
+  }
 }
 
 /**
@@ -249,5 +285,203 @@ export function scanStaticPngChunks(bytes: Uint8Array): ScanStaticPngResult {
     dims,
     isAnimated,
     essentialChunkRanges,
+  }
+}
+
+/**
+ * Strictly walks a GIF87a/GIF89a stream block-by-block to its `0x3B` trailer, validates
+ * logical-screen and per-frame dimensions, color tables, LZW code sizes, sub-block framing,
+ * and frame count, and records byte ranges of essential blocks (header + LSD + GCT, image
+ * descriptors + LZW data, valid Graphic Control Extensions tied to image frames, and
+ * `NETSCAPE2.0`/`ANIMEXTS1.0` loop Application Extensions) while stripping comments, plain-text
+ * extensions, unknown application metadata (e.g. XMP/Adobe), and trailing bytes after `0x3B`.
+ */
+export function scanGifStructure(
+  bytes: Uint8Array,
+  options?: ScanGifOptions,
+): ScanGifResult {
+  if (!bytes || bytes.length < 14 || !hasGifSignature(bytes)) {
+    return { ok: false, reason: 'invalid' }
+  }
+
+  const width = readUInt16LE(bytes, 6)
+  const height = readUInt16LE(bytes, 8)
+  if (width <= 0 || height <= 0) {
+    return { ok: false, reason: 'invalid' }
+  }
+  const maxDim = options?.maxDimension
+  if (maxDim !== undefined && (width > maxDim || height > maxDim)) {
+    return { ok: false, reason: 'dimensionsExceeded' }
+  }
+
+  const packed = bytes[10]!
+  const gctFlag = (packed & 0x80) !== 0
+  const gctBytes = gctFlag ? 3 * (1 << ((packed & 0x07) + 1)) : 0
+  const headerEnd = 13 + gctBytes
+  if (headerEnd >= bytes.length) {
+    return { ok: false, reason: 'invalid' }
+  }
+
+  const essentialBlockRanges: ByteRange[] = [{ start: 0, end: headerEnd }]
+  const pushRange = (start: number, end: number): void => {
+    const prev = essentialBlockRanges[essentialBlockRanges.length - 1]
+    if (prev && prev.end === start) {
+      prev.end = end
+      return
+    }
+    essentialBlockRanges.push({ start, end })
+  }
+
+  let offset = headerEnd
+  let frameCount = 0
+  let maxExtentWidth = width
+  let maxExtentHeight = height
+  let hasTrailer = false
+  let pendingGceRange: ByteRange | null = null
+
+  while (offset < bytes.length) {
+    const introducer = bytes[offset]!
+
+    if (introducer === 0x3b) {
+      pendingGceRange = null
+      pushRange(offset, offset + 1)
+      hasTrailer = true
+      break
+    }
+
+    if (introducer === 0x2c) {
+      const blockStart = offset
+      if (offset + 10 > bytes.length) {
+        return { ok: false, reason: 'invalid' }
+      }
+      const frameW = readUInt16LE(bytes, offset + 5)
+      const frameH = readUInt16LE(bytes, offset + 7)
+      if (frameW <= 0 || frameH <= 0) {
+        return { ok: false, reason: 'invalid' }
+      }
+      if (maxDim !== undefined && (frameW > maxDim || frameH > maxDim)) {
+        return { ok: false, reason: 'dimensionsExceeded' }
+      }
+      if (frameW > maxExtentWidth) maxExtentWidth = frameW
+      if (frameH > maxExtentHeight) maxExtentHeight = frameH
+
+      frameCount += 1
+      if (options?.maxFrames !== undefined && frameCount > options.maxFrames) {
+        return { ok: false, reason: 'tooManyFrames' }
+      }
+
+      const imgPacked = bytes[offset + 9]!
+      const lctFlag = (imgPacked & 0x80) !== 0
+      const lctBytes = lctFlag ? 3 * (1 << ((imgPacked & 0x07) + 1)) : 0
+      let pos = offset + 10 + lctBytes
+      if (pos >= bytes.length) {
+        return { ok: false, reason: 'invalid' }
+      }
+
+      const lzwMinCodeSize = bytes[pos]!
+      if (lzwMinCodeSize < 2 || lzwMinCodeSize > 8) {
+        return { ok: false, reason: 'invalid' }
+      }
+      pos += 1
+
+      let sawTerminator = false
+      while (pos < bytes.length) {
+        const subLen = bytes[pos]!
+        pos += 1
+        if (subLen === 0) {
+          sawTerminator = true
+          break
+        }
+        if (pos + subLen > bytes.length) {
+          return { ok: false, reason: 'invalid' }
+        }
+        pos += subLen
+      }
+      if (!sawTerminator) {
+        return { ok: false, reason: 'invalid' }
+      }
+
+      if (pendingGceRange) {
+        pushRange(pendingGceRange.start, pendingGceRange.end)
+        pendingGceRange = null
+      }
+      pushRange(blockStart, pos)
+      offset = pos
+      continue
+    }
+
+    if (introducer === 0x21) {
+      const blockStart = offset
+      if (offset + 2 > bytes.length) {
+        return { ok: false, reason: 'invalid' }
+      }
+      const label = bytes[offset + 1]!
+      let pos = offset + 2
+      const firstSubLen = pos < bytes.length ? bytes[pos]! : -1
+      const firstSubStart = pos + 1
+      let subBlockCount = 0
+      let sawTerminator = false
+
+      while (pos < bytes.length) {
+        const subLen = bytes[pos]!
+        pos += 1
+        if (subLen === 0) {
+          sawTerminator = true
+          break
+        }
+        if (pos + subLen > bytes.length) {
+          return { ok: false, reason: 'invalid' }
+        }
+        subBlockCount += 1
+        pos += subLen
+      }
+      if (!sawTerminator) {
+        return { ok: false, reason: 'invalid' }
+      }
+
+      if (label === 0xf9) {
+        if (subBlockCount !== 1 || firstSubLen !== 4) {
+          return { ok: false, reason: 'invalid' }
+        }
+        pendingGceRange = { start: blockStart, end: pos }
+      } else if (label === 0xff) {
+        // Keep only strict 19-byte Netscape/AnimExts looping extensions (`03 01 <lo> <hi> 00`)
+        // so spoofed headers cannot smuggle arbitrary data sub-blocks through sanitization.
+        const secondSubOffset = firstSubStart + 11
+        if (
+          subBlockCount === 2 &&
+          pos - blockStart === 19 &&
+          firstSubLen === 11 &&
+          (matchAscii(bytes, firstSubStart, 'NETSCAPE2.0') ||
+            matchAscii(bytes, firstSubStart, 'ANIMEXTS1.0')) &&
+          bytes[secondSubOffset] === 3 &&
+          bytes[secondSubOffset + 1] === 1
+        ) {
+          pushRange(blockStart, pos)
+        }
+      } else if (label === 0x01) {
+        // Plain Text Extensions are stripped; drop any Graphic Control Extension bound to them.
+        pendingGceRange = null
+      }
+
+      offset = pos
+      continue
+    }
+
+    return { ok: false, reason: 'invalid' }
+  }
+
+  if (!hasTrailer || frameCount === 0) {
+    return { ok: false, reason: 'invalid' }
+  }
+
+  return {
+    ok: true,
+    dims: { width, height },
+    maxExtentWidth,
+    maxExtentHeight,
+    frameCount,
+    isAnimated: frameCount > 1,
+    essentialBlockRanges,
   }
 }

@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { reactive } from 'vue'
 import { DEFAULT_APP_SETTINGS, DEFAULT_DOCK_STATE, DEFAULT_PROFILE_COLOR, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_NAME } from '@shared/types'
 import { useShellStore } from '@renderer/stores/shellStore'
 import { translate } from '@shared/i18n'
 import { getAlwaysOnTopShortcutLabel } from '@shared/platform'
+import * as floatingBallGifPoster from '@renderer/lib/floatingBallGifPoster'
 import ToolPanelApp from '@renderer/ToolPanelApp.vue'
 import TopToolbar from '@renderer/views/TopToolbar.vue'
 
@@ -1384,5 +1385,59 @@ describe('TopToolbar.vue', () => {
     expect(textBtn.get('[data-testid="toolbar-floating-ball-custom-text"]').text()).toBe('FA')
 
     wrapper.unmount()
+  })
+
+  it('freezes animated GIF toolbar floating balls to a static PNG first-frame poster', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+
+    const gifUrl =
+      'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+    const posterPng =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg=='
+
+    floatingBallGifPoster.clearGifFirstFrameCache()
+    const posterSpy = vi
+      .spyOn(floatingBallGifPoster, 'extractGifFirstFrameDataUrl')
+      .mockResolvedValueOnce(posterPng)
+
+    store.floatingBallState = reactive({
+      enabled: true,
+      reloadOnSameUrl: false,
+      balls: [
+        {
+          id: 'ball-gif',
+          name: '动图',
+          enabled: true,
+          displayMode: 'toolbar',
+          color: '#38bdf8',
+          opacity: 0.78,
+          iconImage: gifUrl,
+          keymap: '',
+          savedUrl: 'https://game.granbluefantasy.jp/#quest',
+          savedAt: 1000,
+          position: { xRatio: 0.96, yRatio: 0.5 },
+        },
+      ],
+    })
+
+    const wrapper = mount(TopToolbar, { global: { plugins: [pinia] } })
+    try {
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+
+      expect(posterSpy).toHaveBeenCalledWith(gifUrl)
+      const gifImg = wrapper.get(
+        '[data-testid="toolbar-floating-ball-btn-ball-gif"] [data-testid="toolbar-floating-ball-custom-image"] img',
+      )
+      expect(gifImg.attributes('src')).toBe(posterPng)
+      expect(gifImg.attributes('data-animated-poster')).toBe('true')
+    } finally {
+      posterSpy.mockRestore()
+      floatingBallGifPoster.clearGifFirstFrameCache()
+      wrapper.unmount()
+    }
   })
 })

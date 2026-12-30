@@ -1,12 +1,21 @@
 import crypto from 'node:crypto'
 import {
+  FLOATING_BALL_GIF_MAX_BYTES,
+  FLOATING_BALL_GIF_MAX_DIMENSION_PX,
+  FLOATING_BALL_GIF_MAX_FRAMES,
   FLOATING_BALL_ICON_IMAGE_MAX_BYTES,
   FLOATING_BALL_ICON_IMAGE_SIZE_PX,
   sanitizeFloatingBallIconImage,
   type FloatingBallItem,
   type FloatingBallState,
 } from '@shared/floatingBall'
-import { PNG_SIGNATURE_BYTES, scanStaticPngChunks } from '@shared/imageHeaderBytes'
+import {
+  PNG_SIGNATURE_BYTES,
+  scanGifStructure,
+  scanStaticPngChunks,
+  type ImageDimensions,
+  type ScanGifOptions,
+} from '@shared/imageHeaderBytes'
 import {
   isSafeFaviconDimensions,
   readJpegDimensions,
@@ -23,7 +32,7 @@ import {
  */
 
 export interface ParsedFloatingBallIconDataUrl {
-  mime: 'image/png' | 'image/jpeg'
+  mime: 'image/png' | 'image/jpeg' | 'image/gif'
   buffer: Buffer
   dataUrl: string
 }
@@ -31,6 +40,10 @@ export interface ParsedFloatingBallIconDataUrl {
 export type StripPngChunksResult =
   | { ok: true; buffer: Buffer; isAnimated: boolean }
   | { ok: false }
+
+export type StripGifBlocksResult =
+  | { ok: true; buffer: Buffer; dims: ImageDimensions; frameCount: number; isAnimated: boolean }
+  | { ok: false; reason: 'invalid' | 'dimensionsExceeded' | 'tooManyFrames' }
 
 const PNG_SIGNATURE = Buffer.from(PNG_SIGNATURE_BYTES)
 
@@ -59,18 +72,47 @@ export function stripNonEssentialPngChunks(buf: Buffer): StripPngChunksResult {
   }
 }
 
+/**
+ * Strictly walks GIF87a/GIF89a block boundaries and keeps only essential rendering/loop blocks
+ * (header + LSD + GCT, image descriptors + LZW data, Graphic Control Extensions bound to image
+ * frames, `NETSCAPE2.0`/`ANIMEXTS1.0` loop extensions, and the `0x3B` trailer), stripping
+ * comments, plain-text extensions, unknown application metadata, and trailing bytes.
+ */
+export function stripNonEssentialGifBlocks(
+  buf: Buffer,
+  options?: ScanGifOptions,
+): StripGifBlocksResult {
+  if (!buf) return { ok: false, reason: 'invalid' }
+  const scanned = scanGifStructure(buf, options)
+  if (!scanned.ok) return { ok: false, reason: scanned.reason }
+
+  const ranges = scanned.essentialBlockRanges
+  const buffer =
+    ranges.length === 1 && ranges[0]!.start === 0 && ranges[0]!.end === buf.length
+      ? buf
+      : Buffer.concat(ranges.map((range) => buf.subarray(range.start, range.end)))
+
+  return {
+    ok: true,
+    buffer,
+    dims: scanned.dims,
+    frameCount: scanned.frameCount,
+    isAnimated: scanned.isAnimated,
+  }
+}
+
 export function hashFloatingBallIconImage(dataUrl: string): string {
   return crypto.createHash('sha256').update(dataUrl).digest('hex').slice(0, 16)
 }
 
 /**
- * Parses and structurally verifies a persisted `data:image/(png|jpeg);base64,...` string without
- * invoking any native image decoder. Rejects mismatched MIME/magic bytes, oversized buffers, and
- * malformed or bomb-sized `IHDR`/`SOFn` headers.
+ * Parses and structurally verifies a persisted `data:image/(png|jpeg|gif);base64,...` string
+ * without invoking any native image decoder. Rejects mismatched MIME/magic bytes, oversized
+ * buffers, and malformed or bomb-sized headers/frames.
  */
 export function parseFloatingBallIconDataUrl(
   raw: unknown,
-  options?: { maxBytes?: number; maxDimension?: number },
+  options?: { maxBytes?: number; maxDimension?: number; maxGifDimension?: number },
 ): ParsedFloatingBallIconDataUrl | null {
   const cleaned = sanitizeFloatingBallIconImage(raw)
   if (!cleaned) return null
@@ -83,11 +125,15 @@ export function parseFloatingBallIconDataUrl(
       ? 'image/png'
       : header === 'data:image/jpeg;base64'
         ? 'image/jpeg'
-        : null
+        : header === 'data:image/gif;base64'
+          ? 'image/gif'
+          : null
   if (!mime) return null
 
   const buffer = Buffer.from(cleaned.slice(commaIdx + 1), 'base64')
-  const maxBytes = options?.maxBytes ?? FLOATING_BALL_ICON_IMAGE_MAX_BYTES
+  const maxBytes =
+    options?.maxBytes ??
+    (mime === 'image/gif' ? FLOATING_BALL_GIF_MAX_BYTES : FLOATING_BALL_ICON_IMAGE_MAX_BYTES)
   if (buffer.length === 0 || buffer.length > maxBytes) return null
 
   const dimLimits =
@@ -96,9 +142,16 @@ export function parseFloatingBallIconDataUrl(
   if (mime === 'image/png') {
     if (format !== 'png') return null
     if (!isSafeFaviconDimensions(readPngDimensions(buffer), dimLimits)) return null
-  } else {
+  } else if (mime === 'image/jpeg') {
     if (format !== 'jpeg') return null
     if (!isSafeFaviconDimensions(readJpegDimensions(buffer), dimLimits)) return null
+  } else {
+    if (format !== 'gif') return null
+    const gifScan = scanGifStructure(buffer, {
+      maxDimension: options?.maxGifDimension ?? FLOATING_BALL_GIF_MAX_DIMENSION_PX,
+      maxFrames: FLOATING_BALL_GIF_MAX_FRAMES,
+    })
+    if (!gifScan.ok || !gifScan.isAnimated) return null
   }
 
   return { mime, buffer, dataUrl: cleaned }
@@ -107,6 +160,7 @@ export function parseFloatingBallIconDataUrl(
 export function isValidFloatingBallIconDataUrlBytes(raw: unknown): boolean {
   const parsed = parseFloatingBallIconDataUrl(raw, {
     maxDimension: FLOATING_BALL_ICON_IMAGE_SIZE_PX,
+    maxGifDimension: FLOATING_BALL_GIF_MAX_DIMENSION_PX,
   })
   if (!parsed) return false
   if (parsed.mime === 'image/png') {

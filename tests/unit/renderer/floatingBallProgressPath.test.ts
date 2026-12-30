@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ANIMATED_GIF_RADIUS_UNITS,
   buildAspectRoundedRectProgressPath,
   buildFloatingBallImageProgressPath,
   buildRoundedRectProgressPath,
@@ -215,6 +216,16 @@ describe('floatingBallProgressPath', () => {
     })
     expect(createCanvasSpy).not.toHaveBeenCalled()
     expect(jpegPath).toBe(buildAspectRoundedRectProgressPath(128, 80, { isOpaque: true }))
+
+    // Animated GIFs also skip canvas sampling and use soft aspect-matched rounded corners
+    const gifPath = buildFloatingBallImageProgressPath(makeImageElement(160, 80), {
+      isOpaque: false,
+      isAnimated: true,
+      createCanvas: createCanvasSpy,
+    })
+    expect(createCanvasSpy).not.toHaveBeenCalled()
+    expect(gifPath).toBe(buildAspectRoundedRectProgressPath(160, 80, { isAnimated: true }))
+    expect(gifPath).toContain(`A ${ANIMATED_GIF_RADIUS_UNITS} ${ANIMATED_GIF_RADIUS_UNITS} 0 0 1`)
 
     // Transparent PNG with injected canvas returning an alpha blob produces a curved Q contour
     const fakeCanvas: ProgressCanvasLike = {

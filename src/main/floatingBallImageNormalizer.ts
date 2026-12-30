@@ -1,5 +1,9 @@
 import { nativeImage } from 'electron'
 import {
+  FLOATING_BALL_GIF_MAX_BYTES,
+  FLOATING_BALL_GIF_MAX_CHARS,
+  FLOATING_BALL_GIF_MAX_DIMENSION_PX,
+  FLOATING_BALL_GIF_MAX_FRAMES,
   FLOATING_BALL_ICON_IMAGE_MAX_BYTES,
   FLOATING_BALL_ICON_IMAGE_MAX_CHARS,
   FLOATING_BALL_ICON_IMAGE_SIZE_PX,
@@ -9,8 +13,10 @@ import {
   type FloatingBallSetIconImageOptions,
   type FloatingBallState,
 } from '@shared/floatingBall'
+import { hasGifSignature } from '@shared/imageHeaderBytes'
 import {
   parseFloatingBallIconDataUrl,
+  stripNonEssentialGifBlocks,
   stripNonEssentialPngChunks,
 } from './floatingBallImageBytes'
 import {
@@ -23,6 +29,7 @@ import {
 export {
   hashFloatingBallIconImage,
   parseFloatingBallIconDataUrl,
+  stripNonEssentialGifBlocks,
   stripNonEssentialPngChunks,
 } from './floatingBallImageBytes'
 
@@ -40,6 +47,14 @@ function toDataUrl(mime: 'image/png' | 'image/jpeg', buf: Buffer): string | null
   }
   const dataUrl = `data:${mime};base64,${buf.toString('base64')}`
   return dataUrl.length <= FLOATING_BALL_ICON_IMAGE_MAX_CHARS ? dataUrl : null
+}
+
+function toGifDataUrl(buf: Buffer): string | null {
+  if (!buf || buf.length === 0 || buf.length > FLOATING_BALL_GIF_MAX_BYTES) {
+    return null
+  }
+  const dataUrl = `data:image/gif;base64,${buf.toString('base64')}`
+  return dataUrl.length <= FLOATING_BALL_GIF_MAX_CHARS ? dataUrl : null
 }
 
 /**
@@ -138,13 +153,14 @@ function tryLosslessDirectPngPassThrough(
 
 /**
  * Authoritative main-process validation, optional 1:1 centered crop (or aspect-preserving
- * scaling when `options.preserveAspect` is true), size bounding (`<= 256px`, no upscaling
- * of small icons), and `<= 96 KB` convergence for custom floating-ball images.
+ * scaling when `options.preserveAspect` is true), size bounding (`<= 256px` for static
+ * images, `<= 512px / <= 512 KB / <= 120 frames` for animated GIFs), and `<= 96 KB`
+ * convergence for static custom floating-ball images.
  *
- * Accepts only PNG and JPEG payloads. When `options.preserveAspect` is enabled and a static
- * PNG already satisfies `<= 256px` and `<= 96 KB` after stripping ancillary metadata chunks,
- * preserves the exact lossless PNG bytes (keeping PNG-8 palette compactness and crisp pixels)
- * after verifying decodability via `nativeImage.createFromBuffer`.
+ * Accepts PNG, JPEG, and multi-frame animated GIF payloads. Static PNGs already within
+ * `<= 256px` and `<= 96 KB` after stripping ancillary chunks pass through losslessly when
+ * `options.preserveAspect` is enabled; animated GIFs pass through after strict block-level
+ * validation and metadata stripping.
  */
 export function normalizeFloatingBallImageBuffer(
   raw: Uint8Array | Buffer | null | undefined,
@@ -157,11 +173,31 @@ export function normalizeFloatingBallImageBuffer(
     return { ok: false, reason: 'invalidImage' }
   }
   if (raw.byteLength > FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES) {
-    return { ok: false, reason: 'tooLarge' }
+    return { ok: false, reason: hasGifSignature(raw) ? 'gifLimitExceeded' : 'tooLarge' }
   }
 
   const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
   const format = sniffFaviconFormat(buf)
+  if (format === 'gif') {
+    const stripped = stripNonEssentialGifBlocks(buf, {
+      maxDimension: FLOATING_BALL_GIF_MAX_DIMENSION_PX,
+      maxFrames: FLOATING_BALL_GIF_MAX_FRAMES,
+    })
+    if (!stripped.ok) {
+      return {
+        ok: false,
+        reason: stripped.reason === 'invalid' ? 'invalidImage' : 'gifLimitExceeded',
+      }
+    }
+    if (!stripped.isAnimated) {
+      return { ok: false, reason: 'unsupportedFormat' }
+    }
+    const gifDataUrl = toGifDataUrl(stripped.buffer)
+    if (!gifDataUrl) {
+      return { ok: false, reason: 'gifLimitExceeded' }
+    }
+    return { ok: true, dataUrl: gifDataUrl }
+  }
   if (format !== 'png' && format !== 'jpeg') {
     return { ok: false, reason: 'unsupportedFormat' }
   }
@@ -279,9 +315,9 @@ export function normalizeFloatingBallImageBuffer(
 }
 
 /**
- * Re-validates an imported `data:image/(png|jpeg);base64,...` icon through `nativeImage` while
- * preserving aspect ratio and lossless static PNG bytes. Returns `''` if the payload is
- * malformed, oversized, or fails decoding.
+ * Re-validates an imported `data:image/(png|jpeg|gif);base64,...` icon while preserving
+ * aspect ratio, lossless static PNG bytes, and sanitized animated GIF frames. Returns `''`
+ * if the payload is malformed, oversized, or fails validation.
  */
 export function normalizeFloatingBallIconDataUrl(raw: unknown): string {
   const parsed = parseFloatingBallIconDataUrl(raw, {

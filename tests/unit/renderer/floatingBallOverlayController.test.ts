@@ -364,9 +364,33 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
       expect(progressStroke.getAttribute('d')).toBe(firstPngPath)
       expect(canvasCreations).toBe(1)
       h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+
+      // Animated GIF marks data-animated="true" (no opaque rounding) and traces aspect rounded-rect without creating a canvas
+      const gifUrl =
+        'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+      const gifKey = '1122334455667788'
+      const gifSnap = makeSnapshot({ iconImages: { [gifKey]: gifUrl } })
+      gifSnap.balls[0]!.iconImageKey = gifKey
+      h.controller.applySnapshot(gifSnap)
+      const gifImgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
+      expect(gifImgEl.dataset.animated).toBe('true')
+      expect(gifImgEl.dataset.opaque).toBeUndefined()
+      Object.defineProperty(gifImgEl, 'complete', { configurable: true, value: true })
+      Object.defineProperty(gifImgEl, 'naturalWidth', { configurable: true, value: 160 })
+      Object.defineProperty(gifImgEl, 'naturalHeight', { configurable: true, value: 80 })
+
+      btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 410, clientY: 370 }))
+      expect(progressSvg.getAttribute('viewBox')).toBe('0 0 100 100')
+      expect(progressStroke.getAttribute('d')).toMatch(/^M 50 25 .*A 10 10 0 0 1/)
+      expect(canvasCreations).toBe(1)
+      h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+
+      // Restore PNG keyA before verifying cache persistence assertions below
+      h.controller.applySnapshot(restoreSnap)
     } finally {
       canvasSpy.mockRestore()
     }
+    const restoredPngImgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
 
     // Temporary hide (overlayVisible: false without clearImageCache) keeps imageCache warm
     h.controller.applySnapshot(makeSnapshot({ overlayVisible: false, balls: [] }))
@@ -374,7 +398,7 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     reshowSnap.balls[0]!.iconImageKey = keyA
     h.controller.applySnapshot(reshowSnap)
     expect(onMissingIconImage).not.toHaveBeenCalled()
-    expect(btn.querySelector('img.ball-image-el')).toBe(restoredImgEl)
+    expect(btn.querySelector('img.ball-image-el')).toBe(restoredPngImgEl)
 
     // Hide with clearImageCache: true evicts imageCache even while overlay host stays alive
     h.controller.applySnapshot(

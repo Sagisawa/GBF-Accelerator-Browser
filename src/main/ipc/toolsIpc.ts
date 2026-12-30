@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { clipboard, dialog, type MenuItemConstructorOptions } from 'electron'
+import { hasGifSignature } from '@shared/imageHeaderBytes'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { describeMouseButton } from '@shared/bookmarks'
 import { formatDownloadBytes } from '@shared/downloads'
@@ -383,7 +384,11 @@ export function registerToolsIpc(ctx: IpcContext): void {
         }
       }
       if (imageBytes.byteLength > FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES) {
-        return { ok: false, state: runtime.floatingBallManager.getState(), errorCode: 'tooLarge' }
+        return {
+          ok: false,
+          state: runtime.floatingBallManager.getState(),
+          errorCode: hasGifSignature(imageBytes) ? 'gifLimitExceeded' : 'tooLarge',
+        }
       }
       const preserveAspect = Boolean(
         options && typeof options === 'object' && options.preserveAspect === true,

@@ -1177,33 +1177,48 @@ describe('FloatingBallManager', () => {
     validPng.writeUInt32BE(64, 20)
     const validDataUrl = `data:image/png;base64,${validPng.toString('base64')}`
 
-    // Strict data URL allowlist
+    // Strict data URL allowlist (PNG/JPEG <= 135k chars, animated GIF <= 700k chars)
+    const validGifUrl =
+      'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
     expect(sanitizeFloatingBallIconImage(validDataUrl)).toBe(validDataUrl)
+    expect(sanitizeFloatingBallIconImage(validGifUrl)).toBe(validGifUrl)
     expect(sanitizeFloatingBallIconImage('data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=')).toBe('')
-    expect(sanitizeFloatingBallIconImage('data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=')).toBe('')
     expect(sanitizeFloatingBallIconImage('https://example.com/icon.png')).toBe('')
     expect(sanitizeFloatingBallIconImage('file:///C:/icon.png')).toBe('')
     expect(sanitizeFloatingBallIconImage('data:image/png;base64,===')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/png;base64,AAAAAAAAAAAAAA==')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/png;base64,AAAAAAAA=AAAAAAA')).toBe('')
+    expect(sanitizeFloatingBallIconImage('data:image/png;base64,AAAAAAAAAAAA!AAA')).toBe('')
     expect(sanitizeFloatingBallIconImage(`data:image/png;base64,${'A'.repeat(135_004)}`)).toBe('')
+    expect(sanitizeFloatingBallIconImage(`data:image/gif;base64,${'A'.repeat(700_004)}`)).toBe('')
 
-    // Precedence: image > text > icon > default (and JPEG sets isOpaque: true)
+    // Precedence: image > text > icon > default (JPEG -> isOpaque, GIF -> isAnimated)
     expect(
       resolveFloatingBallVisual({
         icon: 'flame',
         iconText: 'FA',
         iconImage: validDataUrl,
       }),
-    ).toEqual({ kind: 'image', imageUrl: validDataUrl, isOpaque: false })
+    ).toEqual({ kind: 'image', imageUrl: validDataUrl, isOpaque: false, isAnimated: false })
     expect(resolveFloatingBallVisual({ icon: 'flame' }, validDataUrl)).toEqual({
       kind: 'image',
       imageUrl: validDataUrl,
       isOpaque: false,
+      isAnimated: false,
     })
     const validJpegUrl = `data:image/jpeg;base64,${Buffer.alloc(24, 0xff).toString('base64')}`
     expect(resolveFloatingBallVisual({ iconImage: validJpegUrl })).toEqual({
       kind: 'image',
       imageUrl: validJpegUrl,
       isOpaque: true,
+      isAnimated: false,
+    })
+    expect(resolveFloatingBallVisual({ iconImage: validGifUrl })).toEqual({
+      kind: 'image',
+      imageUrl: validGifUrl,
+      isOpaque: false,
+      isAnimated: true,
     })
 
     // Manager setBallIconImage / updateBall mutual exclusivity & persistence

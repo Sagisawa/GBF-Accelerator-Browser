@@ -229,7 +229,7 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
     expect(nativeImageState.jpegQualities).toEqual([])
   })
 
-  it('rejects oversized buffers, unsupported formats (SVG/WebP/GIF), spoofed bytes, and bomb headers', () => {
+  it('rejects oversized buffers, unsupported formats (SVG/WebP), malformed GIFs, and bomb headers', () => {
     expect(normalizeFloatingBallImageBuffer(new Uint8Array(0))).toEqual({
       ok: false,
       reason: 'invalidImage',
@@ -243,7 +243,7 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
       reason: 'tooLarge',
     })
 
-    // Raw SVG, WebP, and GIF payloads are rejected before nativeImage sees them
+    // Raw SVG and WebP payloads are rejected before nativeImage sees them; truncated GIF fails closed
     expect(normalizeFloatingBallImageBuffer(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toEqual({
       ok: false,
       reason: 'unsupportedFormat',
@@ -255,7 +255,7 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
     })
     expect(normalizeFloatingBallImageBuffer(Buffer.from('GIF89a\x01\x00\x01\x00', 'binary'))).toEqual({
       ok: false,
-      reason: 'unsupportedFormat',
+      reason: 'invalidImage',
     })
 
     // PNG IHDR decompression bomb (4096x4096) rejected before nativeImage.createFromBuffer
@@ -417,5 +417,97 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
     const rectDataUrl = `data:image/png;base64,${cleanPng.toString('base64')}`
     expect(normalizeFloatingBallIconDataUrl(rectDataUrl)).toBe(rectDataUrl)
     expect(nativeImageState.cropCalls).toEqual([])
+  })
+
+  it('sanitizes multi-frame animated GIFs without nativeImage and rejects single-frame or oversized GIFs', () => {
+    const makeGif = (opts?: {
+      width?: number
+      height?: number
+      frameCount?: number
+      includeComment?: boolean
+      includeLoop?: boolean
+      trailing?: Buffer
+    }): Buffer => {
+      const width = opts?.width ?? 128
+      const height = opts?.height ?? 96
+      const frameCount = opts?.frameCount ?? 2
+      const parts: Buffer[] = [
+        Buffer.from('GIF89a', 'ascii'),
+        Buffer.from([width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0x80, 0, 0]),
+        Buffer.from([0, 0, 0, 255, 255, 255]),
+      ]
+      if (opts?.includeLoop) {
+        parts.push(
+          Buffer.from([0x21, 0xff, 0x0b]),
+          Buffer.from('NETSCAPE2.0', 'ascii'),
+          Buffer.from([0x03, 0x01, 0x00, 0x00, 0x00]),
+        )
+      }
+      if (opts?.includeComment) {
+        parts.push(Buffer.from([0x21, 0xfe, 0x04]), Buffer.from('note', 'ascii'), Buffer.from([0x00]))
+      }
+      for (let i = 0; i < frameCount; i += 1) {
+        parts.push(Buffer.from([0x21, 0xf9, 0x04, 0x04, 0x05, 0x00, 0x00, 0x00]))
+        parts.push(
+          Buffer.from([
+            0x2c, 0, 0, 0, 0, width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff,
+            0x00, 0x02, 0x02, 0x4c, 0x01, 0x00,
+          ]),
+        )
+      }
+      parts.push(Buffer.from([0x3b]))
+      if (opts?.trailing) parts.push(opts.trailing)
+      return Buffer.concat(parts)
+    }
+
+    const cleanGif = makeGif({ includeLoop: true })
+    const bloatedGif = makeGif({
+      includeLoop: true,
+      includeComment: true,
+      trailing: Buffer.from('junk'),
+    })
+
+    const okRes = normalizeFloatingBallImageBuffer(bloatedGif, { preserveAspect: true })
+    expect(okRes).toEqual({
+      ok: true,
+      dataUrl: `data:image/gif;base64,${cleanGif.toString('base64')}`,
+    })
+    expect(nativeImageMock.createFromBuffer).not.toHaveBeenCalled()
+
+    // Single-frame GIF is rejected on raw GIF pass-through (renderer converts 1-frame GIF to static PNG)
+    expect(normalizeFloatingBallImageBuffer(makeGif({ frameCount: 1 }))).toEqual({
+      ok: false,
+      reason: 'unsupportedFormat',
+    })
+
+    // Oversized dimensions (> 512px), > 120 frames, and > 512 KB GIFs return gifLimitExceeded
+    expect(normalizeFloatingBallImageBuffer(makeGif({ width: 513, height: 100 }))).toEqual({
+      ok: false,
+      reason: 'gifLimitExceeded',
+    })
+    expect(normalizeFloatingBallImageBuffer(makeGif({ frameCount: 121 }))).toEqual({
+      ok: false,
+      reason: 'gifLimitExceeded',
+    })
+    const oversizedGifBuf = Buffer.alloc(FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES + 1, 0)
+    Buffer.from('GIF89a', 'ascii').copy(oversizedGifBuf, 0)
+    expect(normalizeFloatingBallImageBuffer(oversizedGifBuf)).toEqual({
+      ok: false,
+      reason: 'gifLimitExceeded',
+    })
+
+    // Startup byte check & import normalization accept valid animated GIFs and reject single-frame/oversized GIFs
+    const cleanGifUrl = `data:image/gif;base64,${cleanGif.toString('base64')}`
+    const bloatedGifUrl = `data:image/gif;base64,${bloatedGif.toString('base64')}`
+    const singleFrameGifUrl = `data:image/gif;base64,${makeGif({ frameCount: 1 }).toString('base64')}`
+    const oversizedGifUrl = `data:image/gif;base64,${makeGif({ width: 600, height: 100 }).toString('base64')}`
+
+    expect(parseFloatingBallIconDataUrl(cleanGifUrl)?.mime).toBe('image/gif')
+    expect(isValidFloatingBallIconDataUrlBytes(cleanGifUrl)).toBe(true)
+    expect(isValidFloatingBallIconDataUrlBytes(singleFrameGifUrl)).toBe(false)
+    expect(isValidFloatingBallIconDataUrlBytes(oversizedGifUrl)).toBe(false)
+    expect(normalizeFloatingBallIconDataUrl(bloatedGifUrl)).toBe(cleanGifUrl)
+    expect(normalizeFloatingBallIconDataUrl(singleFrameGifUrl)).toBe('')
+    expect(nativeImageMock.createFromBuffer).not.toHaveBeenCalled()
   })
 })

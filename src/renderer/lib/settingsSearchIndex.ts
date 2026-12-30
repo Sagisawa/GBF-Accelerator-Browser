@@ -433,10 +433,10 @@ function buildPanelTabItems(t: TranslateFn, isMac: boolean): QuickSearchItem[] {
       keywords: [
         'floating', 'ball', 'bubble', 'orb', 'liquid', 'glass', 'shortcuts', 'keymap',
         'mouse', 'side', 'middle', 'toolbar', 'reload', 'opacity', 'color', 'size', 'icon', 'emoji', 'text',
-        'image', 'photo', 'avatar', 'upload', 'picture', 'crop',
+        'image', 'photo', 'avatar', 'upload', 'picture', 'crop', 'gif', 'animated',
         '悬浮球', '液态玻璃', '快捷键', '侧键', '中键', '固定顶栏', '同页刷新', '透明度', '浓度', '复位', '大小', '尺寸', '图标', '文字',
-        '图片', '头像', '上传', '贴图', '裁剪',
-        'フローティング', '浮遊ボタン', 'ショートカット', 'サイズ', 'アイコン', '画像', 'アップロード', 'トリミング',
+        '图片', '头像', '上传', '贴图', '裁剪', '动图', '动画',
+        'フローティング', '浮遊ボタン', 'ショートカット', 'サイズ', 'アイコン', '画像', 'アップロード', 'トリミング', 'アニメーション',
       ],
       tab: 'floatingBall',
     },

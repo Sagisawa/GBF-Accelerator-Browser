@@ -12,6 +12,7 @@ import {
   exportCropBoxFloatingBallPng,
   exportOriginalFloatingBallPng,
   FLOATING_BALL_UPLOAD_ACCEPT,
+  inspectDirectGifUpload,
   inspectDirectPngUpload,
   type DecodedBitmapLike,
   type PrepareFloatingBallImageResult,
@@ -120,6 +121,8 @@ function formatIconImageError(code?: FloatingBallIconImageErrorCode): string {
   switch (code) {
     case 'tooLarge':
       return t('settings.floatingBall.iconImageErrTooLarge')
+    case 'gifLimitExceeded':
+      return t('settings.floatingBall.iconImageErrGifLimit')
     case 'unsupportedFormat':
       return t('settings.floatingBall.iconImageErrUnsupported')
     case 'encodeFailed':
@@ -142,6 +145,20 @@ function triggerBallImageUpload(ballId: string): void {
   }
 }
 
+async function submitDirectIconImage(ballId: string, bytes: Uint8Array): Promise<void> {
+  if (!balls.value.some((b) => b.id === ballId)) {
+    iconImageError.value = { ballId, message: formatIconImageError('notFound') }
+    return
+  }
+  const res = await store.setFloatingBallIconImage(ballId, bytes, {
+    preserveAspect: true,
+  })
+  if (isUnmounted) return
+  if (!res.ok) {
+    iconImageError.value = { ballId, message: formatIconImageError(res.errorCode) }
+  }
+}
+
 async function onBallImageFileChange(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0] ?? null
@@ -155,21 +172,24 @@ async function onBallImageFileChange(event: Event): Promise<void> {
   clearIconImageError(ballId)
 
   try {
-    const directPng = await inspectDirectPngUpload(file)
+    const directGif = await inspectDirectGifUpload(file)
     if (isUnmounted) return
-    if (directPng.eligible) {
-      if (!balls.value.some((b) => b.id === ballId)) {
-        iconImageError.value = { ballId, message: formatIconImageError('notFound') }
+    if (directGif.kind === 'error') {
+      iconImageError.value = { ballId, message: formatIconImageError(directGif.errorCode) }
+      return
+    }
+    if (directGif.kind === 'directGif') {
+      await submitDirectIconImage(ballId, directGif.bytes)
+      return
+    }
+
+    if (directGif.kind === 'notGif') {
+      const directPng = await inspectDirectPngUpload(file)
+      if (isUnmounted) return
+      if (directPng.eligible) {
+        await submitDirectIconImage(ballId, directPng.bytes)
         return
       }
-      const res = await store.setFloatingBallIconImage(ballId, directPng.bytes, {
-        preserveAspect: true,
-      })
-      if (isUnmounted) return
-      if (!res.ok) {
-        iconImageError.value = { ballId, message: formatIconImageError(res.errorCode) }
-      }
-      return
     }
 
     const decoded = await decodeFloatingBallUploadBitmap(file)

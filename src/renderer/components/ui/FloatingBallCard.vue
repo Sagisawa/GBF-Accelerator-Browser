@@ -86,7 +86,16 @@ const displayModeOptions = computed(() => [
   { value: 'toolbar', label: t('settings.floatingBall.displayModeToolbar') },
 ])
 
-const visual = computed<FloatingBallVisual>(() => resolveFloatingBallVisual(props.ball))
+const ballIcon = computed(() => props.ball.icon)
+const ballIconText = computed(() => props.ball.iconText)
+const ballIconImage = computed(() => props.ball.iconImage)
+const visual = computed<FloatingBallVisual>(() =>
+  resolveFloatingBallVisual({
+    icon: ballIcon.value,
+    iconText: ballIconText.value,
+    iconImage: ballIconImage.value,
+  }),
+)
 const iconShapes = computed<readonly BookmarkIconSvgShape[]>(() =>
   visual.value.kind === 'icon' ? (getFloatingBallIconSvgShapes(visual.value.icon) ?? []) : [],
 )
@@ -813,6 +822,14 @@ function resetBallSize(): void {
             </div>
             <p class="text-fs-11 text-label-tertiary leading-snug">
               {{ t('settings.floatingBall.iconImageHint') }}
+            </p>
+            <p
+              v-if="visual.kind === 'image' && visual.isAnimated"
+              :data-testid="`floating-ball-icon-gif-perf-hint-${ball.id}`"
+              class="text-fs-11 text-amber-700 dark:text-amber-300 leading-snug flex items-start gap-1.5 rounded-lg px-2 py-1.5 bg-amber-500/10 dark:bg-amber-400/10"
+            >
+              <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>{{ t('settings.floatingBall.iconImageGifPerfHint') }}</span>
             </p>
             <p
               v-if="imageError"

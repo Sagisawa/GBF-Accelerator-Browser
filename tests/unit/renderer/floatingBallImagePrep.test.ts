@@ -20,6 +20,7 @@ import {
   exportCropBoxFloatingBallPng,
   exportOriginalFloatingBallPng,
   FLOATING_BALL_UPLOAD_MAX_FILE_BYTES,
+  inspectDirectGifUpload,
   inspectDirectPngUpload,
   isSupportedFloatingBallUploadFile,
   sniffUploadHeader,
@@ -55,17 +56,17 @@ function makeWebpVp8xHeader(width: number, height: number): Uint8Array<ArrayBuff
 }
 
 describe('floatingBallImagePrep', () => {
-  it('validates supported MIME types and Windows empty-MIME extension fallback while rejecting SVG/GIF', () => {
+  it('validates supported MIME types and Windows empty-MIME extension fallback while rejecting SVG', () => {
     expect(isSupportedFloatingBallUploadFile({ type: 'image/png', name: 'a.png' })).toBe(true)
     expect(isSupportedFloatingBallUploadFile({ type: 'image/jpeg', name: 'a.jpg' })).toBe(true)
     expect(isSupportedFloatingBallUploadFile({ type: 'image/webp', name: 'stamp.webp' })).toBe(true)
-    // Windows frequently leaves file.type empty for .webp
+    expect(isSupportedFloatingBallUploadFile({ type: 'image/gif', name: 'anim.gif' })).toBe(true)
+    // Windows frequently leaves file.type empty for .webp / .gif
     expect(isSupportedFloatingBallUploadFile({ type: '', name: 'gbf_stamp.WEBP' })).toBe(true)
+    expect(isSupportedFloatingBallUploadFile({ type: '', name: 'anim.GIF' })).toBe(true)
     expect(isSupportedFloatingBallUploadFile({ type: '', name: 'char.jpeg' })).toBe(true)
 
     expect(isSupportedFloatingBallUploadFile({ type: 'image/svg+xml', name: 'x.svg' })).toBe(false)
-    expect(isSupportedFloatingBallUploadFile({ type: 'image/gif', name: 'anim.gif' })).toBe(false)
-    expect(isSupportedFloatingBallUploadFile({ type: '', name: 'anim.gif' })).toBe(false)
     expect(isSupportedFloatingBallUploadFile({ type: '', name: 'vector.svg' })).toBe(false)
     expect(isSupportedFloatingBallUploadFile({ type: 'text/plain', name: 'x.png' })).toBe(false)
   })
@@ -351,5 +352,94 @@ describe('floatingBallImagePrep', () => {
       },
     )
     expect(exportedOriginal.ok).toBe(true)
+  })
+
+  it('classifies multi-frame GIF pass-through, single-frame static GIFs, and oversized GIF errors', async () => {
+    const buildGif = (width: number, height: number, frameCount: number): Uint8Array<ArrayBuffer> => {
+      const chunks: Uint8Array[] = [
+        Uint8Array.from('GIF89a', (c) => c.charCodeAt(0)),
+        new Uint8Array([width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff, 0x80, 0, 0]),
+        new Uint8Array([0, 0, 0, 255, 255, 255]),
+      ]
+      for (let i = 0; i < frameCount; i += 1) {
+        chunks.push(
+          new Uint8Array([
+            0x2c, 0, 0, 0, 0, width & 0xff, (width >> 8) & 0xff, height & 0xff, (height >> 8) & 0xff,
+            0x00, 0x02, 0x02, 0x4c, 0x01, 0x00,
+          ]),
+        )
+      }
+      chunks.push(new Uint8Array([0x3b]))
+      const total = chunks.reduce((s, c) => s + c.length, 0)
+      const out = new Uint8Array(total)
+      let off = 0
+      for (const c of chunks) {
+        out.set(c, off)
+        off += c.length
+      }
+      return out
+    }
+
+    const animGif = buildGif(240, 180, 3)
+    expect(sniffUploadHeader(animGif)).toEqual({ kind: 'gif', dims: { width: 240, height: 180 } })
+
+    const animFile = new File([animGif], 'dance.gif', { type: 'image/gif' })
+    expect(
+      await inspectDirectGifUpload(animFile, {
+        readHeaderBytes: async () => animGif.subarray(0, 16),
+        readBytes: async () => animGif,
+      }),
+    ).toEqual({
+      kind: 'directGif',
+      bytes: animGif,
+      dims: { width: 240, height: 180 },
+      frameCount: 3,
+    })
+
+    // Single-frame static GIF (even > 512px) routes to static crop flow
+    const staticGif = buildGif(640, 480, 1)
+    expect(
+      await inspectDirectGifUpload(new File([staticGif], 'still.gif', { type: 'image/gif' }), {
+        readHeaderBytes: async () => staticGif.subarray(0, 16),
+        readBytes: async () => staticGif,
+      }),
+    ).toEqual({ kind: 'staticGif' })
+
+    // Multi-frame GIF exceeding 512px, 120 frames, or 512 KB returns gifLimitExceeded
+    const wideGif = buildGif(600, 200, 2)
+    expect(
+      await inspectDirectGifUpload(new File([wideGif], 'wide.gif', { type: 'image/gif' }), {
+        readHeaderBytes: async () => wideGif.subarray(0, 16),
+        readBytes: async () => wideGif,
+      }),
+    ).toEqual({ kind: 'error', errorCode: 'gifLimitExceeded' })
+
+    const manyFramesGif = buildGif(64, 64, 121)
+    expect(
+      await inspectDirectGifUpload(new File([manyFramesGif], 'long.gif', { type: 'image/gif' }), {
+        readHeaderBytes: async () => manyFramesGif.subarray(0, 16),
+        readBytes: async () => manyFramesGif,
+      }),
+    ).toEqual({ kind: 'error', errorCode: 'gifLimitExceeded' })
+
+    // > 8 MB GIF reports gifLimitExceeded directly instead of bouncing users through the 8 MB static cap
+    const hugeGifFile = new File([animGif], 'huge.gif', { type: 'image/gif' })
+    Object.defineProperty(hugeGifFile, 'size', { value: FLOATING_BALL_UPLOAD_MAX_FILE_BYTES + 1 })
+    expect(
+      await inspectDirectGifUpload(hugeGifFile, {
+        readHeaderBytes: async () => animGif.subarray(0, 16),
+      }),
+    ).toEqual({ kind: 'error', errorCode: 'gifLimitExceeded' })
+
+    // Non-GIF short-circuits on 16-byte header without reading full file
+    const readBytesSpy = vi.fn()
+    const pngHeader = makePngHeader(64, 64)
+    expect(
+      await inspectDirectGifUpload(new File([pngHeader], 'a.png', { type: 'image/png' }), {
+        readHeaderBytes: async () => pngHeader.subarray(0, 16),
+        readBytes: readBytesSpy,
+      }),
+    ).toEqual({ kind: 'notGif' })
+    expect(readBytesSpy).not.toHaveBeenCalled()
   })
 })

@@ -26,6 +26,10 @@ export const FLOATING_BALL_ICON_IMAGE_SIZE_PX = 256
 export const FLOATING_BALL_ICON_IMAGE_MAX_BYTES = 96 * 1024
 export const FLOATING_BALL_ICON_IMAGE_MAX_CHARS = 135_000
 export const FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES = 512 * 1024
+export const FLOATING_BALL_GIF_MAX_DIMENSION_PX = 512
+export const FLOATING_BALL_GIF_MAX_BYTES = 512 * 1024
+export const FLOATING_BALL_GIF_MAX_CHARS = 700_000
+export const FLOATING_BALL_GIF_MAX_FRAMES = 120
 export const FLOATING_BALL_MARGIN_PX = 10
 export const FLOATING_BALL_HORIZONTAL_MARGIN_PX = 0
 export const FLOATING_BALL_EDGE_TUCK_MAX_RATIO = 0.4
@@ -73,7 +77,7 @@ export interface FloatingBallItem {
   icon?: FloatingBallIconId
   /** Optional short text or emoji badge (visual width <= 2: 1 CJK/emoji or 2 ASCII chars). Omitted when empty. */
   iconText?: string
-  /** Optional normalized inline static raster icon (`data:image/png|jpeg;base64,...`). Omitted when empty. */
+  /** Optional normalized inline raster icon (`data:image/png|jpeg|gif;base64,...`). Omitted when empty. */
   iconImage?: string
   keymap: string
   savedUrl: string | null
@@ -85,10 +89,11 @@ export type FloatingBallVisual =
   | { kind: 'default' }
   | { kind: 'icon'; icon: CustomFloatingBallIconId }
   | { kind: 'text'; text: string; isCompactTwoChar: boolean }
-  | { kind: 'image'; imageUrl: string; isOpaque: boolean }
+  | { kind: 'image'; imageUrl: string; isOpaque: boolean; isAnimated: boolean }
 
 export type FloatingBallIconImageErrorCode =
   | 'tooLarge'
+  | 'gifLimitExceeded'
   | 'unsupportedFormat'
   | 'invalidImage'
   | 'encodeFailed'
@@ -417,18 +422,53 @@ export function sanitizeFloatingBallIconText(raw: unknown): string {
   return out
 }
 
-const FLOATING_BALL_ICON_IMAGE_RE =
-  /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]{16,}={0,2})$/
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,'
+const JPEG_DATA_URL_PREFIX = 'data:image/jpeg;base64,'
+const GIF_DATA_URL_PREFIX = 'data:image/gif;base64,'
+
+function isValidBase64Slice(str: string, start: number): boolean {
+  const bodyLen = str.length - start
+  if (bodyLen < 16 || bodyLen % 4 !== 0) return false
+  let end = str.length
+  if (str.charCodeAt(end - 1) === 0x3d /* '=' */) {
+    end -= 1
+    if (str.charCodeAt(end - 1) === 0x3d /* '=' */) {
+      end -= 1
+    }
+  }
+  if (end - start < 16) return false
+  for (let i = start; i < end; i += 1) {
+    const c = str.charCodeAt(i)
+    const valid =
+      (c >= 0x41 && c <= 0x5a) || // A-Z
+      (c >= 0x61 && c <= 0x7a) || // a-z
+      (c >= 0x30 && c <= 0x39) || // 0-9
+      c === 0x2b || // +
+      c === 0x2f // /
+    if (!valid) return false
+  }
+  return true
+}
 
 export function sanitizeFloatingBallIconImage(raw: unknown): string {
   if (typeof raw !== 'string') return ''
   const trimmed = raw.trim()
-  if (!trimmed || trimmed.length > FLOATING_BALL_ICON_IMAGE_MAX_CHARS) return ''
-  const match = FLOATING_BALL_ICON_IMAGE_RE.exec(trimmed)
-  if (!match) return ''
-  const base64Body = match[2]
-  if (!base64Body || base64Body.length % 4 !== 0) return ''
-  return trimmed
+  if (!trimmed || trimmed.length > FLOATING_BALL_GIF_MAX_CHARS) return ''
+
+  let prefixLen = 0
+  if (trimmed.startsWith(PNG_DATA_URL_PREFIX)) {
+    if (trimmed.length > FLOATING_BALL_ICON_IMAGE_MAX_CHARS) return ''
+    prefixLen = PNG_DATA_URL_PREFIX.length
+  } else if (trimmed.startsWith(JPEG_DATA_URL_PREFIX)) {
+    if (trimmed.length > FLOATING_BALL_ICON_IMAGE_MAX_CHARS) return ''
+    prefixLen = JPEG_DATA_URL_PREFIX.length
+  } else if (trimmed.startsWith(GIF_DATA_URL_PREFIX)) {
+    prefixLen = GIF_DATA_URL_PREFIX.length
+  } else {
+    return ''
+  }
+
+  return isValidBase64Slice(trimmed, prefixLen) ? trimmed : ''
 }
 
 export function resolveFloatingBallVisual(
@@ -443,6 +483,7 @@ export function resolveFloatingBallVisual(
       kind: 'image',
       imageUrl,
       isOpaque: imageUrl.startsWith('data:image/jpeg;'),
+      isAnimated: imageUrl.startsWith('data:image/gif;'),
     }
   }
   const text = sanitizeFloatingBallIconText(item.iconText)

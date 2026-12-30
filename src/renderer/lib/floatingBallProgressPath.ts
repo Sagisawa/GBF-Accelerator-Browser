@@ -42,6 +42,7 @@ export interface ProgressCanvasLike {
 
 export interface BuildFloatingBallImageProgressPathOptions {
   isOpaque: boolean
+  isAnimated?: boolean
   createCanvas?: () => ProgressCanvasLike
 }
 
@@ -53,6 +54,8 @@ const OPAQUE_COVERAGE_SHORTCUT_RATIO = 0.985
 export const OPAQUE_JPEG_RADIUS_UNITS = 22
 /** Matching CSS `border-radius` ratio (`calc(var(--ball-size) * var(--ball-opaque-radius-ratio))`). */
 export const OPAQUE_JPEG_RADIUS_RATIO = OPAQUE_JPEG_RADIUS_UNITS / 100
+/** Corner radius for animated GIF aspect-matched progress paths in `0..100` SVG units. */
+export const ANIMATED_GIF_RADIUS_UNITS = 10
 const OPAQUE_PNG_RADIUS_UNITS = 3
 const RDP_SIMPLIFY_EPSILON = 0.65
 const MAX_CORNER_FILLET_LEN = 2.5
@@ -136,10 +139,14 @@ export function computeContainedImageBox100(
 export function buildAspectRoundedRectProgressPath(
   naturalWidth: number,
   naturalHeight: number,
-  options?: { isOpaque?: boolean },
+  options?: { isOpaque?: boolean; isAnimated?: boolean },
 ): string {
   const box = computeContainedImageBox100(naturalWidth, naturalHeight)
-  const radius = options?.isOpaque ? OPAQUE_JPEG_RADIUS_UNITS : OPAQUE_PNG_RADIUS_UNITS
+  const radius = options?.isOpaque
+    ? OPAQUE_JPEG_RADIUS_UNITS
+    : options?.isAnimated
+      ? ANIMATED_GIF_RADIUS_UNITS
+      : OPAQUE_PNG_RADIUS_UNITS
   return buildRoundedRectProgressPath(box.x, box.y, box.width, box.height, radius)
 }
 
@@ -616,11 +623,12 @@ export function buildSilhouetteProgressPathFromMask(
 /**
  * Computes the long-press progress SVG path (`viewBox="0 0 100 100"`) for a loaded custom
  * floating-ball `<img>`:
- * - Opaque JPEG (`isOpaque: true`): skips canvas sampling completely and returns the exact
- *   aspect-matched rounded rectangle.
- * - Transparent PNG (`isOpaque: false`): samples alpha on a small `<= 64px` offscreen canvas
- *   and returns the smoothed outer silhouette contour (falling back to a tight aspect-matched
- *   rectangle if the PNG is solid/opaque or canvas is unavailable).
+ * - Opaque JPEG (`isOpaque: true`) or animated GIF (`isAnimated: true`): skips canvas sampling
+ *   completely and returns the exact aspect-matched rounded rectangle (avoiding silhouette
+ *   misalignment as animated frames move).
+ * - Transparent PNG (`isOpaque: false`, non-animated): samples alpha on a small `<= 64px`
+ *   offscreen canvas and returns the smoothed outer silhouette contour (falling back to a tight
+ *   aspect-matched rectangle if the PNG is solid/opaque or canvas is unavailable).
  */
 export function buildFloatingBallImageProgressPath(
   img: HTMLImageElement,
@@ -634,11 +642,12 @@ export function buildFloatingBallImageProgressPath(
 
   const aspectFallback = buildAspectRoundedRectProgressPath(nw, nh, {
     isOpaque: options.isOpaque,
+    isAnimated: options.isAnimated,
   })
   const createCanvas =
     options.createCanvas ??
     (typeof document !== 'undefined' ? () => document.createElement('canvas') : undefined)
-  if (options.isOpaque || !createCanvas) {
+  if (options.isOpaque || options.isAnimated || !createCanvas) {
     return aspectFallback
   }
 

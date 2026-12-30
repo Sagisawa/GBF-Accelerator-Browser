@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ChevronsRight } from 'lucide-vue-next'
 import { formatBookmarkKeymapLabel } from '@shared/bookmarks'
 import type { BookmarkIconSvgShape } from '@shared/bookmarkIcons'
@@ -15,6 +15,11 @@ import {
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
+import {
+  computeGifPosterKey,
+  extractGifFirstFrameDataUrl,
+  getCachedGifFirstFrameDataUrl,
+} from '../../lib/floatingBallGifPoster'
 import { applyOpaqueBallImageInlineFit } from '../../lib/floatingBallImageFit'
 import VectorShapeSvg from './VectorShapeSvg.vue'
 
@@ -51,6 +56,8 @@ const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 10
 const pressingBallId = ref<string | null>(null)
 const pressProgress = ref(0)
 const justSavedBallId = ref<string | null>(null)
+const gifPosters = shallowRef<Record<string, string>>({})
+let isUnmounted = false
 
 let activePointerId: number | null = null
 let activeButtonEl: HTMLElement | null = null
@@ -167,6 +174,8 @@ function buildCustomImageStyle(ball: FloatingBallItem): Record<string, string> {
 interface DirectBallRenderEntry {
   ball: FloatingBallItem
   visual: FloatingBallVisual
+  imageSrc: string
+  isStaticGifPoster: boolean
   iconKindAttr: string
   iconShapes: readonly BookmarkIconSvgShape[]
   customBadgeStyle: Record<string, string>
@@ -175,12 +184,30 @@ interface DirectBallRenderEntry {
   tooltip: string
 }
 
-const directBallEntries = computed<DirectBallRenderEntry[]>(() =>
+interface DirectBallVisualEntry {
+  ball: FloatingBallItem
+  visual: FloatingBallVisual
+  posterKey: string | null
+}
+
+const directBallVisuals = computed<DirectBallVisualEntry[]>(() =>
   directBalls.value.map((ball) => {
     const visual = resolveFloatingBallVisual(ball)
+    const posterKey =
+      visual.kind === 'image' && visual.isAnimated ? computeGifPosterKey(visual.imageUrl) : null
+    return { ball, visual, posterKey }
+  }),
+)
+
+const directBallEntries = computed<DirectBallRenderEntry[]>(() => {
+  const posters = gifPosters.value
+  return directBallVisuals.value.map(({ ball, visual, posterKey }) => {
+    const posterUrl = posterKey ? posters[posterKey] : undefined
     return {
       ball,
       visual,
+      imageSrc: visual.kind === 'image' ? (posterUrl ?? visual.imageUrl) : '',
+      isStaticGifPoster: Boolean(posterUrl),
       iconKindAttr: visual.kind === 'icon' ? visual.icon : visual.kind,
       iconShapes: visual.kind === 'icon' ? (getFloatingBallIconSvgShapes(visual.icon) ?? []) : [],
       customBadgeStyle: buildCustomBadgeStyle(ball),
@@ -188,7 +215,67 @@ const directBallEntries = computed<DirectBallRenderEntry[]>(() =>
       savedTintFill: buildSavedTintFill(ball),
       tooltip: formatTooltip(ball),
     }
-  }),
+  })
+})
+
+const activeAnimatedGifMap = computed<Map<string, string>>(() => {
+  const map = new Map<string, string>()
+  for (const entry of directBallVisuals.value) {
+    if (entry.posterKey && entry.visual.kind === 'image' && !map.has(entry.posterKey)) {
+      map.set(entry.posterKey, entry.visual.imageUrl)
+    }
+  }
+  return map
+})
+
+const activeAnimatedGifSignature = computed<string>(() => {
+  const map = activeAnimatedGifMap.value
+  if (map.size === 0) return ''
+  return Array.from(map.keys()).join('|')
+})
+
+watch(
+  activeAnimatedGifSignature,
+  () => {
+    const activeMap = activeAnimatedGifMap.value
+    const current = gifPosters.value
+    if (activeMap.size === 0) {
+      if (Object.keys(current).length > 0) {
+        gifPosters.value = {}
+      }
+      return
+    }
+    const next: Record<string, string> = {}
+    let changed = false
+    const missing: Array<{ key: string; url: string }> = []
+    for (const [key, url] of activeMap.entries()) {
+      const existing = current[key] ?? getCachedGifFirstFrameDataUrl(url)
+      if (existing) {
+        next[key] = existing
+        if (current[key] !== existing) changed = true
+      } else {
+        missing.push({ key, url })
+      }
+    }
+    if (Object.keys(current).length !== Object.keys(next).length) {
+      changed = true
+    }
+    if (changed) {
+      gifPosters.value = next
+    }
+    for (const { key, url } of missing) {
+      void extractGifFirstFrameDataUrl(url).then((pngDataUrl) => {
+        if (isUnmounted || !pngDataUrl) return
+        if (!activeAnimatedGifMap.value.has(key)) return
+        if (gifPosters.value[key] === pngDataUrl) return
+        gifPosters.value = {
+          ...gifPosters.value,
+          [key]: pngDataUrl,
+        }
+      })
+    }
+  },
+  { immediate: true },
 )
 
 function onWindowResize(): void {
@@ -443,6 +530,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  isUnmounted = true
   cancelPress()
   syncWindowResizeListener(false)
   if (savedFlashTimer !== null) {
@@ -468,7 +556,7 @@ onBeforeUnmount(() => {
     />
 
     <button
-      v-for="{ ball, visual, iconKindAttr, iconShapes, customBadgeStyle, customImageStyle, savedTintFill, tooltip } in directBallEntries"
+      v-for="{ ball, visual, imageSrc, isStaticGifPoster, iconKindAttr, iconShapes, customBadgeStyle, customImageStyle, savedTintFill, tooltip } in directBallEntries"
       :key="ball.id"
       type="button"
       :data-testid="`toolbar-floating-ball-btn-${ball.id}`"
@@ -579,8 +667,9 @@ onBeforeUnmount(() => {
         aria-hidden="true"
       >
         <img
-          :key="visual.imageUrl"
-          :src="visual.imageUrl"
+          :key="imageSrc"
+          :src="imageSrc"
+          :data-animated-poster="isStaticGifPoster ? 'true' : undefined"
           alt=""
           draggable="false"
           class="object-contain block pointer-events-none select-none"

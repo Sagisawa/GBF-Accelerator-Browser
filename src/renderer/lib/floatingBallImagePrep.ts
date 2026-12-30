@@ -1,15 +1,21 @@
 import {
+  FLOATING_BALL_GIF_MAX_BYTES,
+  FLOATING_BALL_GIF_MAX_DIMENSION_PX,
+  FLOATING_BALL_GIF_MAX_FRAMES,
   FLOATING_BALL_ICON_IMAGE_SIZE_PX,
   FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES,
   type FloatingBallIconImageErrorCode,
 } from '@shared/floatingBall'
 import {
+  hasGifSignature,
   hasJpegSignature,
   hasPngSignature,
   hasWebpSignature,
+  readGifHeaderDimensions,
   readJpegHeaderDimensions,
   readPngHeaderDimensions,
   readWebpHeaderDimensions,
+  scanGifStructure,
   scanStaticPngChunks,
 } from '@shared/imageHeaderBytes'
 import {
@@ -25,7 +31,8 @@ import {
 export const FLOATING_BALL_UPLOAD_MAX_FILE_BYTES = 8 * 1024 * 1024
 export const FLOATING_BALL_UPLOAD_MAX_DIMENSION = 8192
 export const FLOATING_BALL_UPLOAD_MAX_PIXELS = 16_777_216
-export const FLOATING_BALL_UPLOAD_ACCEPT = 'image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp'
+export const FLOATING_BALL_UPLOAD_ACCEPT =
+  'image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif'
 
 const HEADER_SNIFF_BYTES = 64 * 1024
 
@@ -36,9 +43,10 @@ const SUPPORTED_MIME_TYPES = new Set([
   'image/jpg',
   'image/pjpeg',
   'image/webp',
+  'image/gif',
 ])
 
-const SUPPORTED_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp'])
+const SUPPORTED_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif'])
 
 export type FloatingBallUploadErrorCode = Exclude<FloatingBallIconImageErrorCode, 'notFound'>
 
@@ -83,6 +91,22 @@ export type DirectPngInspectResult =
   | { eligible: true; bytes: Uint8Array; dims: { width: number; height: number } }
   | { eligible: false }
 
+export interface DirectGifInspectDeps {
+  readHeaderBytes?: (file: File, maxBytes: number) => Promise<Uint8Array>
+  readBytes?: (file: File) => Promise<Uint8Array>
+}
+
+export type DirectGifInspectResult =
+  | { kind: 'notGif' }
+  | { kind: 'staticGif' }
+  | {
+      kind: 'directGif'
+      bytes: Uint8Array
+      dims: { width: number; height: number }
+      frameCount: number
+    }
+  | { kind: 'error'; errorCode: FloatingBallUploadErrorCode }
+
 export interface ExportCropBoxFloatingBallPngDeps {
   renderRectToPngBytes?: (
     bitmap: DecodedBitmapLike,
@@ -91,7 +115,7 @@ export interface ExportCropBoxFloatingBallPngDeps {
 }
 
 export type SniffUploadHeaderResult =
-  | { kind: 'png' | 'jpeg' | 'webp'; dims: { width: number; height: number } | null }
+  | { kind: 'png' | 'jpeg' | 'webp' | 'gif'; dims: { width: number; height: number } | null }
   | { kind: 'unsupported' }
 
 export function isSupportedFloatingBallUploadFile(file: Pick<File, 'type' | 'name'>): boolean {
@@ -131,6 +155,9 @@ export function sniffUploadHeader(bytes: Uint8Array): SniffUploadHeaderResult {
   if (hasWebpSignature(bytes)) {
     return { kind: 'webp', dims: readWebpHeaderDimensions(bytes) }
   }
+  if (hasGifSignature(bytes)) {
+    return { kind: 'gif', dims: readGifHeaderDimensions(bytes) }
+  }
   return { kind: 'unsupported' }
 }
 
@@ -159,6 +186,96 @@ function isPngUploadFile(file: Pick<File, 'type' | 'name'>): boolean {
 async function defaultReadFileBytes(file: File): Promise<Uint8Array> {
   if (typeof file.arrayBuffer !== 'function') return new Uint8Array(0)
   return new Uint8Array(await file.arrayBuffer())
+}
+
+/**
+ * Inspects a user-selected file for GIF magic bytes before bitmap decoding:
+ * - Multi-frame animated GIF within bounds (`<= 512px`, `<= 512 KB`, `<= 120` frames): returns
+ *   `directGif` for direct pass-through to authoritative main-process block sanitization.
+ * - Multi-frame animated GIF exceeding bounds: returns `error` (`gifLimitExceeded`).
+ * - Single-frame static GIF: returns `staticGif` so callers route it into the regular static
+ *   crop / PNG pipeline (avoiding animation overhead and enabling silhouette contour progress).
+ * - Non-GIF files: returns `notGif` after reading only the first 16 bytes.
+ */
+export async function inspectDirectGifUpload(
+  file: File,
+  deps?: DirectGifInspectDeps,
+): Promise<DirectGifInspectResult> {
+  if (!file || typeof file.size !== 'number' || file.size <= 0) {
+    return { kind: 'notGif' }
+  }
+
+  const readHeaderBytes = deps?.readHeaderBytes ?? defaultReadHeaderBytes
+  let header: Uint8Array
+  try {
+    header = await readHeaderBytes(file, 16)
+  } catch {
+    return { kind: 'notGif' }
+  }
+  if (!hasGifSignature(header)) {
+    return { kind: 'notGif' }
+  }
+
+  if (file.size > FLOATING_BALL_UPLOAD_MAX_FILE_BYTES) {
+    return { kind: 'error', errorCode: 'gifLimitExceeded' }
+  }
+
+  const headerDims = readGifHeaderDimensions(header)
+  if (!isSafeUploadDimensions(headerDims)) {
+    return { kind: 'error', errorCode: 'invalidImage' }
+  }
+
+  const readBytes = deps?.readBytes ?? defaultReadFileBytes
+  let bytes: Uint8Array
+  try {
+    bytes = await readBytes(file)
+  } catch {
+    return { kind: 'error', errorCode: 'invalidImage' }
+  }
+  if (bytes.byteLength === 0) {
+    return { kind: 'error', errorCode: 'invalidImage' }
+  }
+
+  if (bytes.byteLength > FLOATING_BALL_GIF_MAX_BYTES) {
+    const probe = scanGifStructure(bytes, {
+      maxDimension: FLOATING_BALL_UPLOAD_MAX_DIMENSION,
+      maxFrames: 1,
+    })
+    if (!probe.ok) {
+      return {
+        kind: 'error',
+        errorCode: probe.reason === 'tooManyFrames' ? 'gifLimitExceeded' : 'invalidImage',
+      }
+    }
+    return { kind: 'staticGif' }
+  }
+
+  const scanned = scanGifStructure(bytes, {
+    maxDimension: FLOATING_BALL_UPLOAD_MAX_DIMENSION,
+    maxFrames: FLOATING_BALL_GIF_MAX_FRAMES,
+  })
+  if (!scanned.ok) {
+    return {
+      kind: 'error',
+      errorCode: scanned.reason === 'tooManyFrames' ? 'gifLimitExceeded' : 'invalidImage',
+    }
+  }
+  if (!scanned.isAnimated) {
+    return { kind: 'staticGif' }
+  }
+  if (
+    scanned.maxExtentWidth > FLOATING_BALL_GIF_MAX_DIMENSION_PX ||
+    scanned.maxExtentHeight > FLOATING_BALL_GIF_MAX_DIMENSION_PX
+  ) {
+    return { kind: 'error', errorCode: 'gifLimitExceeded' }
+  }
+
+  return {
+    kind: 'directGif',
+    bytes,
+    dims: scanned.dims,
+    frameCount: scanned.frameCount,
+  }
 }
 
 /**
