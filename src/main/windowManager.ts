@@ -2738,7 +2738,7 @@ export class WindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: !this.keepRunningInBackground,
+        backgroundThrottling: true,
       },
     })
     panelView.setBackgroundColor(getWindowBgForTheme(this.theme))
@@ -3058,10 +3058,6 @@ export class WindowManager {
     }
     const wc = this.getAliveGameWebContents()
     if (wc) wc.setBackgroundThrottling(allowThrottling)
-    const inlinePanelWc = this.getInlineToolPanelWebContents()
-    if (inlinePanelWc) {
-      inlinePanelWc.setBackgroundThrottling(allowThrottling)
-    }
     const inlineWc = this.inlinePrimarySidePanelView?.webContents
     if (inlineWc && !inlineWc.isDestroyed()) {
       inlineWc.setBackgroundThrottling(allowThrottling)

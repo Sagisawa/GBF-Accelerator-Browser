@@ -61,8 +61,10 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
 
     class MockWebContentsView extends MockView {
       readonly webContents = new MockWebContents()
-      constructor() {
+      readonly ctorOpts: Record<string, unknown>
+      constructor(opts: Record<string, unknown> = {}) {
         super()
+        this.ctorOpts = opts
         views.push(this)
       }
     }
@@ -70,6 +72,7 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
     class MockBrowserWindow extends EE {
       readonly contentView = new MockView()
       readonly webContents = new MockWebContents()
+      readonly ctorOpts: Record<string, unknown>
       bounds: { x: number; y: number; width: number; height: number }
       title = ''
       visible = false
@@ -79,9 +82,13 @@ const { createdBrowserWindows, createdViews, MockBrowserWindow, MockWebContentsV
       loadFileCalls: string[] = []
 
       constructor(
-        opts: { x?: number; y?: number; width?: number; height?: number; title?: string } = {},
+        opts: { x?: number; y?: number; width?: number; height?: number; title?: string } & Record<
+          string,
+          unknown
+        > = {},
       ) {
         super()
+        this.ctorOpts = { ...opts }
         this.title = opts.title ?? ''
         this.bounds = {
           x: opts.x ?? 100,
@@ -1064,5 +1071,93 @@ describe('ToolPanelWindow', () => {
 
     panel.dispose()
     dockManager.dispose()
+  })
+
+  it('keeps detached tool panel Vue shell throttled while toggling only the mounted extension side panel', () => {
+    const dir = makeTempDir('tool-panel-bg-throttling-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const anchor = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
+    anchor.visible = true
+    dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
+
+    const panel = new ToolPanelWindow({
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      profile: {
+        id: DEFAULT_PROFILE_ID,
+        name: DEFAULT_PROFILE_NAME,
+        partition: DEFAULT_PROFILE_PARTITION,
+        color: DEFAULT_PROFILE_COLOR,
+        isDefault: true,
+        isRunning: true,
+        createdAt: 0,
+      },
+      initialWidth: 420,
+      initialActiveTab: 'tarou',
+      initialVisible: true,
+      keepRunningInBackground: true,
+      getGameMuted: () => false,
+      getGameTabInfo: () => ({
+        id: 1,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      navigateGame: vi.fn(),
+      onUserHidden: vi.fn(),
+      onPanelWidthCommitted: vi.fn(),
+    })
+
+    try {
+      panel.show()
+      const panelWin = createdBrowserWindows.at(-1)!
+      expect(panelWin).not.toBe(anchor)
+      expect(
+        (panelWin.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(panelWin.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+
+      panel.mountPrimarySidePanel(
+        'chrome-extension://ext-tarou/src/views/sidePanel/main.html',
+        {} as Electron.Session,
+      )
+      const sideView = createdViews.at(-1)!
+      expect(
+        (sideView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(false)
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenCalledTimes(1)
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false)
+
+      panel.setKeepRunningInBackground(false)
+      expect(panelWin.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenCalledTimes(2)
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+
+      panel.setKeepRunningInBackground(true)
+      expect(panelWin.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenCalledTimes(3)
+      expect(sideView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false)
+
+      // Toggling keepRunningInBackground while side panel is unmounted persists to the next mount
+      panel.hide()
+      expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+      panel.setKeepRunningInBackground(false)
+      panel.show()
+      const remountedSideView = createdViews.at(-1)!
+      expect(remountedSideView).not.toBe(sideView)
+      expect(
+        (remountedSideView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(remountedSideView.webContents.setBackgroundThrottling).toHaveBeenCalledTimes(1)
+      expect(remountedSideView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+      expect(panelWin.webContents.setBackgroundThrottling).not.toHaveBeenCalled()
+    } finally {
+      panel.dispose()
+      dockManager.dispose()
+    }
   })
 })

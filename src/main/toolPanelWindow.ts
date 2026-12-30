@@ -256,10 +256,6 @@ export class ToolPanelWindow {
 
   setKeepRunningInBackground(enabled: boolean): void {
     this.keepRunningInBackground = Boolean(enabled)
-    const wc = this.getWebContents()
-    if (wc) {
-      wc.setBackgroundThrottling(!this.keepRunningInBackground)
-    }
     const sideWc = this.getPrimarySidePanelWebContents()
     if (sideWc) {
       sideWc.setBackgroundThrottling(!this.keepRunningInBackground)
@@ -426,7 +422,7 @@ export class ToolPanelWindow {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: !this.keepRunningInBackground,
+        backgroundThrottling: true,
       },
     })
 

@@ -58,10 +58,14 @@ const {
       },
     }
 
+    backgroundThrottlingCalls: boolean[] = []
+
     isDestroyed(): boolean {
       return this.destroyed
     }
-    setBackgroundThrottling(): void {}
+    setBackgroundThrottling(allowed: boolean): void {
+      this.backgroundThrottlingCalls.push(allowed)
+    }
     setZoomFactor(z: number): void {
       this.zoomFactor = z
     }
@@ -8690,6 +8694,61 @@ describe('context-menu inspectElement opens DevTools detached', () => {
     } finally {
       companionMgr.closeAll()
       wm.dispose()
+    }
+  })
+})
+
+describe('WindowManager background throttling isolation', () => {
+  it('keeps inlineToolPanelView throttled while toggling gameView and inlinePrimarySidePanelView', () => {
+    const originalPlatform = process.platform
+    const dir = makeTempDir('inline-panel-bg-throttling-')
+    let wm: WindowManager | null = null
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      wm = new WindowManager({
+        profileDataDir: dir,
+        preloadDir: dir,
+        rendererDir: dir,
+      })
+      const { gameView } = wm.createWindows()
+      const mockGameView = gameView as unknown as InstanceType<typeof MockWebContentsView>
+
+      const viewsBefore = createdWebContentsViews.length
+      wm.setToolPanelAttachmentMode('inline')
+      wm.mountPrimarySidePanel('chrome-extension://tarou/sidepanel.html', {} as never)
+      expect(createdWebContentsViews.length).toBe(viewsBefore + 2)
+
+      const inlineToolView = createdWebContentsViews[createdWebContentsViews.length - 2]!
+      const inlineSideView = createdWebContentsViews[createdWebContentsViews.length - 1]!
+      expect(wm.getInlineToolPanelWebContents()).toBe(inlineToolView.webContents)
+
+      expect(
+        (inlineToolView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(inlineToolView.webContents.backgroundThrottlingCalls).toEqual([])
+
+      expect(
+        (mockGameView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(false)
+      expect(mockGameView.webContents.backgroundThrottlingCalls).toEqual([false])
+
+      expect(
+        (inlineSideView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(false)
+      expect(inlineSideView.webContents.backgroundThrottlingCalls).toEqual([false])
+
+      wm.setKeepRunningInBackground(false)
+      wm.setKeepRunningInBackground(true)
+
+      expect(inlineToolView.webContents.backgroundThrottlingCalls).toEqual([])
+      expect(mockGameView.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
+      expect(inlineSideView.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
+    } finally {
+      wm?.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 })

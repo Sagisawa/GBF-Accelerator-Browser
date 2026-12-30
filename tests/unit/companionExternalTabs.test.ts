@@ -26,17 +26,25 @@ const {
     private destroyed = false
     private zoomFactor = 1
     private muted = false
-    windowOpenHandler: ((details: { url: string; disposition?: string }) => { action: string }) | null = null
+    windowOpenHandler:
+      | ((details: { url: string; disposition?: string }) => {
+          action: string
+          overrideBrowserWindowOptions?: { webPreferences?: Record<string, unknown> }
+        })
+      | null = null
     loadUrlCalls: string[] = []
     reloadCalls = 0
     focusCalls = 0
     urlOverride: string | null = null
     sentMessages: Array<{ channel: string; payload: unknown }> = []
+    backgroundThrottlingCalls: boolean[] = []
 
     isDestroyed(): boolean {
       return this.destroyed
     }
-    setBackgroundThrottling(): void {}
+    setBackgroundThrottling(allowed: boolean): void {
+      this.backgroundThrottlingCalls.push(allowed)
+    }
     setZoomFactor(z: number): void {
       this.zoomFactor = z
     }
@@ -50,7 +58,10 @@ const {
       this.muted = m
     }
     setWindowOpenHandler(
-      handler: (details: { url: string; disposition?: string }) => { action: string },
+      handler: (details: { url: string; disposition?: string }) => {
+        action: string
+        overrideBrowserWindowOptions?: { webPreferences?: Record<string, unknown> }
+      },
     ): void {
       this.windowOpenHandler = handler
     }
@@ -979,6 +990,122 @@ describe('CompanionWindowManager external multi-tab', () => {
         expect(entry.data?.source).toBe('companion:1')
       }
       expect(typeof recorded[2]!.data?.durationMs).toBe('number')
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('keeps backgroundThrottling enabled on external companion tabs and popups while toggling game companions', () => {
+    const dir = makeTempDir('companion-bg-throttling-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    let keepRunning = true
+    const mgr = new CompanionWindowManager({
+      profile: DEFAULT_PROFILE,
+      partition: DEFAULT_PROFILE_PARTITION,
+      preloadDir: dir,
+      rendererDir: dir,
+      dockManager,
+      getLanguage: () => 'zh',
+      getTheme: () => 'light',
+      getKeepRunningInBackground: () => keepRunning,
+    })
+
+    try {
+      // 1. External companion initial tab and additional tabs always keep throttling enabled
+      mgr.open({ url: 'https://gbf.wiki/Dark_Opus_Weapons' })
+      const initialExtView = createdWebContentsViews[0]!
+      expect(
+        (initialExtView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(initialExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      // Second tab via reusable external window openExternalTab()
+      mgr.open({ url: 'https://kamigame.jp/granbluefantasy/' })
+      const secondExtView = createdWebContentsViews[1]!
+      expect(
+        (secondExtView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(secondExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      // Third tab via external background-tab window.open handler
+      const bgTabDecision = initialExtView.webContents.windowOpenHandler?.({
+        url: 'https://gbf.wiki/Main_Page',
+        disposition: 'background-tab',
+      })
+      expect(bgTabDecision?.action).toBe('deny')
+      const thirdExtView = createdWebContentsViews[2]!
+      expect(
+        (thirdExtView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(true)
+      expect(thirdExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      // External window.open popup stays throttled in both override options and did-create-window
+      const extPopupDecision = initialExtView.webContents.windowOpenHandler?.({
+        url: 'https://accounts.example.com/oauth',
+        disposition: 'new-window',
+      })
+      expect(extPopupDecision?.action).toBe('allow')
+      expect(
+        extPopupDecision?.overrideBrowserWindowOptions?.webPreferences?.backgroundThrottling,
+      ).toBe(true)
+      const extPopupWin = new MockBrowserWindow()
+      initialExtView.webContents.emit('did-create-window', extPopupWin)
+      expect(extPopupWin.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      // 2. Game companion window and its popups follow keepRunningInBackground
+      mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })
+      const gameView = createdWebContentsViews[3]!
+      expect(
+        (gameView.ctorOpts.webPreferences as { backgroundThrottling?: boolean })
+          ?.backgroundThrottling,
+      ).toBe(false)
+      expect(gameView.webContents.backgroundThrottlingCalls).toEqual([false])
+
+      const gamePopupDecision = gameView.webContents.windowOpenHandler?.({
+        url: 'https://connect.mobage.jp/login',
+        disposition: 'new-window',
+      })
+      expect(gamePopupDecision?.action).toBe('allow')
+      expect(
+        gamePopupDecision?.overrideBrowserWindowOptions?.webPreferences?.backgroundThrottling,
+      ).toBe(false)
+      const gamePopupWin = new MockBrowserWindow()
+      gameView.webContents.emit('did-create-window', gamePopupWin)
+      expect(gamePopupWin.webContents.backgroundThrottlingCalls).toEqual([false])
+
+      // 3. Toggling keepRunningInBackground updates game companions/popups only; external stays untouched
+      keepRunning = false
+      mgr.setKeepRunningInBackground(false)
+
+      // Newly opened game popup while keepRunning=false must start throttled in both options and did-create-window
+      const throttledGamePopupDecision = gameView.webContents.windowOpenHandler?.({
+        url: 'https://connect.mobage.jp/login',
+        disposition: 'new-window',
+      })
+      expect(throttledGamePopupDecision?.action).toBe('allow')
+      expect(
+        throttledGamePopupDecision?.overrideBrowserWindowOptions?.webPreferences
+          ?.backgroundThrottling,
+      ).toBe(true)
+      const throttledGamePopupWin = new MockBrowserWindow()
+      gameView.webContents.emit('did-create-window', throttledGamePopupWin)
+      expect(throttledGamePopupWin.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      keepRunning = true
+      mgr.setKeepRunningInBackground(true)
+
+      expect(initialExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+      expect(secondExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+      expect(thirdExtView.webContents.backgroundThrottlingCalls).toEqual([true])
+      expect(extPopupWin.webContents.backgroundThrottlingCalls).toEqual([true])
+
+      expect(gameView.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
+      expect(gamePopupWin.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
+      expect(throttledGamePopupWin.webContents.backgroundThrottlingCalls).toEqual([true, false])
     } finally {
       mgr.closeAll()
       dockManager.dispose()

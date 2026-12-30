@@ -972,7 +972,7 @@ export class CompanionWindowManager {
     const gameClipView = new View()
     win.contentView.addChildView(gameClipView, 0)
 
-    const keepRunningInBackground = this.getKeepRunningInBackground?.() ?? true
+    const allowBackgroundThrottling = this.shouldAllowBackgroundThrottling(windowKind)
     const additionalArguments =
       windowKind === 'game'
         ? buildGameViewAdditionalArguments(isMobileGameEntry(this.getDefaultGameEntry()))
@@ -984,7 +984,7 @@ export class CompanionWindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: !keepRunningInBackground,
+        backgroundThrottling: allowBackgroundThrottling,
         ...(additionalArguments.length > 0 ? { additionalArguments } : {}),
       },
     })
@@ -1031,7 +1031,7 @@ export class CompanionWindowManager {
 
     const wc = gameView.webContents
     const wcId = wc.id
-    wc.setBackgroundThrottling(!keepRunningInBackground)
+    wc.setBackgroundThrottling(allowBackgroundThrottling)
     wc.setZoomFactor(initialZoom)
 
     const initialTab: ExternalCompanionTab | null =
@@ -1783,6 +1783,7 @@ export class CompanionWindowManager {
       }
       const theme = this.getTheme()
       const iconPath = resolveAppIconPath(theme)
+      const allowPopupThrottling = this.shouldAllowBackgroundThrottling(entry.windowKind)
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -1796,6 +1797,7 @@ export class CompanionWindowManager {
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: true,
+            backgroundThrottling: allowPopupThrottling,
           },
         },
       }
@@ -1807,7 +1809,9 @@ export class CompanionWindowManager {
         childWin.webContents.setUserAgent(parentUa)
       }
       childWin.setMenuBarVisibility(false)
-      childWin.webContents.setBackgroundThrottling(!(this.getKeepRunningInBackground?.() ?? true))
+      childWin.webContents.setBackgroundThrottling(
+        this.shouldAllowBackgroundThrottling(entry.windowKind),
+      )
       this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
       if (entry.windowKind === 'game') {
@@ -1916,7 +1920,6 @@ export class CompanionWindowManager {
 
     const targetUrl = rawUrl === 'about:blank' ? 'about:blank' : normalizeCompanionUrl(rawUrl, this.getDefaultGameEntry())
     const bg = getCompanionBgForTheme(this.getTheme())
-    const keepRunningInBackground = this.getKeepRunningInBackground?.() ?? true
     const tabId = `tab-${++entry.nextTabSeq}`
 
     const view = new WebContentsView({
@@ -1925,14 +1928,14 @@ export class CompanionWindowManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        backgroundThrottling: !keepRunningInBackground,
+        backgroundThrottling: true,
       },
     })
     view.setBackgroundColor(bg)
     entry.gameClipView.addChildView(view)
 
     const wc = view.webContents
-    wc.setBackgroundThrottling(!keepRunningInBackground)
+    wc.setBackgroundThrottling(true)
     wc.setZoomFactor(entry.zoomFactor)
     this.wcToKey.set(wc.id, entry.windowKey)
 
@@ -3890,17 +3893,21 @@ export class CompanionWindowManager {
     }
   }
 
+  private shouldAllowBackgroundThrottling(windowKind: CompanionWindowKind): boolean {
+    // Whitelist game companions (scoped by container kind rather than navigated URL so
+    // OAuth/about:blank popups spawned from a game companion stay exempt from throttling).
+    return windowKind === 'game' ? !(this.getKeepRunningInBackground?.() ?? true) : true
+  }
+
   setKeepRunningInBackground(enabled: boolean): void {
     const next = Boolean(enabled)
     const allowThrottling = !next
     for (const entry of this.windows.values()) {
-      if (entry.windowKind === 'external') {
-        for (const tab of entry.tabs) {
-          if (!tab.view.webContents.isDestroyed()) {
-            tab.view.webContents.setBackgroundThrottling(allowThrottling)
-          }
-        }
-      } else if (!entry.gameView.webContents.isDestroyed()) {
+      if (entry.windowKind !== 'game') {
+        // Non-game companion tabs and any popups tracked under entry.overlayCoord always stay throttled.
+        continue
+      }
+      if (!entry.gameView.webContents.isDestroyed()) {
         if (!next) {
           this.unparkEntryGameViewFromMinimize(entry, { destroyHost: true })
           entry.gameView.webContents.setBackgroundThrottling(allowThrottling)
