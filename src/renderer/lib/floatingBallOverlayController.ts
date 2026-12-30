@@ -20,6 +20,12 @@ import {
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import { resolveOpaqueBallImageFit } from './floatingBallImageFit'
+import {
+  buildFloatingBallImageProgressPath,
+  DEFAULT_BALL_PROGRESS_PATH,
+  FALLBACK_IMAGE_PROGRESS_PATH,
+  OPAQUE_JPEG_RADIUS_RATIO,
+} from './floatingBallProgressPath'
 
 export interface FloatingBallOverlayControllerDeps {
   rootEl: HTMLDivElement
@@ -54,14 +60,30 @@ export interface FloatingBallOverlayController {
 interface BallDomEntry {
   id: string
   btn: HTMLButtonElement
-  progressRect: SVGRectElement
+  progressSvg: SVGSVGElement
+  progressTrack: SVGPathElement
+  progressStroke: SVGPathElement
+  progressKey: string
   contentSlot: HTMLDivElement
+  imageEl: HTMLImageElement | null
   visualKey: string
+  isImageVisual: boolean
+  iconImageKey?: string
+  isOpaqueImage: boolean
   item: FloatingBallItem
   pixelPos: { x: number; y: number }
 }
 
+interface BallContentNodeResult {
+  node: HTMLDivElement
+  imageEl: HTMLImageElement | null
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function resolveProgressCacheKey(iconImageKey: string | undefined, visualKey: string): string {
+  return iconImageKey ?? visualKey
+}
 
 function buildVisualKey(visual: FloatingBallVisual, iconImageKey?: string): string {
   if (visual.kind === 'image') {
@@ -72,7 +94,7 @@ function buildVisualKey(visual: FloatingBallVisual, iconImageKey?: string): stri
   return 'default'
 }
 
-function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
+function createBallContentNode(visual: FloatingBallVisual): BallContentNodeResult {
   if (visual.kind === 'default') {
     const outerRing = document.createElement('div')
     outerRing.className = 'ios-ring-outer'
@@ -82,7 +104,7 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
     core.className = 'ios-core'
     midRing.appendChild(core)
     outerRing.appendChild(midRing)
-    return outerRing
+    return { node: outerRing, imageEl: null }
   }
 
   if (visual.kind === 'image') {
@@ -107,7 +129,7 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
       img.src = visual.imageUrl
     }
     frame.appendChild(img)
-    return frame
+    return { node: frame, imageEl: img }
   }
 
   const plate = document.createElement('div')
@@ -121,7 +143,7 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
     }
     span.textContent = visual.text
     plate.appendChild(span)
-    return plate
+    return { node: plate, imageEl: null }
   }
 
   const shapes = getFloatingBallIconSvgShapes(visual.icon)
@@ -160,7 +182,7 @@ function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
     }
   }
   plate.appendChild(svg)
-  return plate
+  return { node: plate, imageEl: null }
 }
 
 export function createFloatingBallOverlayController(
@@ -172,6 +194,7 @@ export function createFloatingBallOverlayController(
 
   const ballEntries = new Map<string, BallDomEntry>()
   const imageCache = new Map<string, string>()
+  const progressPathCache = new Map<string, string>()
   let currentSnapshot: FloatingBallOverlaySnapshot | null = null
   let layerVisible = false
   let lastInteractive = false
@@ -215,7 +238,7 @@ export function createFloatingBallOverlayController(
     }
     for (const entry of ballEntries.values()) {
       entry.btn.classList.remove('is-pressing')
-      entry.progressRect.style.strokeDashoffset = '100'
+      entry.progressStroke.style.strokeDashoffset = '100'
     }
   }
 
@@ -278,12 +301,53 @@ export function createFloatingBallOverlayController(
     }
     const elapsed = performance.now() - longPressStartMs
     const progress = Math.min(1, Math.max(0, elapsed / FLOATING_BALL_LONG_PRESS_MS))
-    entry.progressRect.style.strokeDashoffset = String(100 * (1 - progress))
+    entry.progressStroke.style.strokeDashoffset = String(100 * (1 - progress))
     if (progress < 1) {
       ringRafId = window.requestAnimationFrame(updateRingAnimation)
     } else {
       ringRafId = null
     }
+  }
+
+  function applyProgressShape(
+    entry: BallDomEntry,
+    viewBox: string,
+    pathData: string,
+    key: string,
+  ): void {
+    entry.progressSvg.setAttribute('viewBox', viewBox)
+    entry.progressTrack.setAttribute('d', pathData)
+    entry.progressStroke.setAttribute('d', pathData)
+    entry.progressKey = key
+  }
+
+  function syncBallProgressShapeForPress(entry: BallDomEntry): void {
+    if (!entry.isImageVisual) {
+      if (entry.progressKey !== 'default') {
+        applyProgressShape(entry, '0 0 46 46', DEFAULT_BALL_PROGRESS_PATH, 'default')
+      }
+      return
+    }
+    const cacheKey = resolveProgressCacheKey(entry.iconImageKey, entry.visualKey)
+    if (entry.progressKey === cacheKey) return
+
+    const cached = progressPathCache.get(cacheKey)
+    if (cached) {
+      applyProgressShape(entry, '0 0 100 100', cached, cacheKey)
+      return
+    }
+
+    const img = entry.imageEl
+    if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const computed = buildFloatingBallImageProgressPath(img, {
+        isOpaque: entry.isOpaqueImage,
+      })
+      progressPathCache.set(cacheKey, computed)
+      applyProgressShape(entry, '0 0 100 100', computed, cacheKey)
+      return
+    }
+
+    applyProgressShape(entry, '0 0 100 100', FALLBACK_IMAGE_PROGRESS_PATH, '')
   }
 
   function handleBallPointerDown(ballId: string, e: PointerEvent): void {
@@ -313,6 +377,7 @@ export function createFloatingBallOverlayController(
     }
 
     clearLongPressTimers()
+    syncBallProgressShapeForPress(entry)
     longPressStartMs = performance.now()
     entry.btn.classList.add('is-pressing')
     applyEntryTransform(entry)
@@ -422,29 +487,31 @@ export function createFloatingBallOverlayController(
     btn.type = 'button'
     btn.className = 'floating-ball-btn'
     btn.dataset.ballId = id
+    btn.style.setProperty('--ball-opaque-radius-ratio', String(OPAQUE_JPEG_RADIUS_RATIO))
 
     const svg = document.createElementNS(SVG_NS, 'svg')
     svg.setAttribute('class', 'ball-progress-svg')
     svg.setAttribute('viewBox', '0 0 46 46')
     svg.setAttribute('aria-hidden', 'true')
 
-    const rect = document.createElementNS(SVG_NS, 'rect')
-    rect.setAttribute('class', 'ball-progress-rect')
-    rect.setAttribute('x', '2')
-    rect.setAttribute('y', '2')
-    rect.setAttribute('width', '42')
-    rect.setAttribute('height', '42')
-    rect.setAttribute('rx', '12')
-    rect.setAttribute('ry', '12')
-    rect.setAttribute('pathLength', '100')
-    svg.appendChild(rect)
+    const track = document.createElementNS(SVG_NS, 'path')
+    track.setAttribute('class', 'ball-progress-track')
+    track.setAttribute('d', DEFAULT_BALL_PROGRESS_PATH)
+    svg.appendChild(track)
+
+    const stroke = document.createElementNS(SVG_NS, 'path')
+    stroke.setAttribute('class', 'ball-progress-rect')
+    stroke.setAttribute('d', DEFAULT_BALL_PROGRESS_PATH)
+    stroke.setAttribute('pathLength', '100')
+    svg.appendChild(stroke)
 
     const contentSlot = document.createElement('div')
     contentSlot.className = 'ball-content-slot'
-    contentSlot.appendChild(createBallContentNode({ kind: 'default' }))
+    const initialContent = createBallContentNode({ kind: 'default' })
+    contentSlot.appendChild(initialContent.node)
 
-    btn.appendChild(svg)
     btn.appendChild(contentSlot)
+    btn.appendChild(svg)
 
     btn.addEventListener('pointerdown', (e) => handleBallPointerDown(id, e))
     btn.addEventListener('pointercancel', (e) => {
@@ -472,9 +539,15 @@ export function createFloatingBallOverlayController(
     return {
       id,
       btn,
-      progressRect: rect,
+      progressSvg: svg,
+      progressTrack: track,
+      progressStroke: stroke,
+      progressKey: 'default',
       contentSlot,
+      imageEl: initialContent.imageEl,
       visualKey: 'default',
+      isImageVisual: false,
+      isOpaqueImage: false,
       item: {
         id,
         name: id,
@@ -558,6 +631,7 @@ export function createFloatingBallOverlayController(
       rootEl.style.display = 'none'
       if (snapshot.overlayVisible !== false || snapshot.clearImageCache) {
         imageCache.clear()
+        progressPathCache.clear()
       }
       return
     }
@@ -566,6 +640,7 @@ export function createFloatingBallOverlayController(
     rootEl.style.display = ''
     const activeIds = new Set(snapshot.balls.map((b) => b.item.id))
     const activeImageKeys = new Set<string>()
+    const activeProgressKeys = new Set<string>()
     let hasMissingImageKey = false
 
     for (const [id, entry] of ballEntries.entries()) {
@@ -599,6 +674,7 @@ export function createFloatingBallOverlayController(
       entry.btn.style.setProperty('--ball-b', String(blue))
       entry.btn.style.setProperty('--ball-alpha', String(b.item.opacity))
       entry.btn.style.setProperty('--ball-size', `${ballSize}px`)
+      entry.btn.style.setProperty('--ball-size-px', String(ballSize))
       entry.btn.dataset.size = String(ballSize)
       entry.btn.dataset.saved = b.item.savedUrl ? 'true' : 'false'
       entry.btn.setAttribute('aria-label', b.item.name)
@@ -615,10 +691,29 @@ export function createFloatingBallOverlayController(
       }
       const visual = resolveFloatingBallVisual(b.item, resolvedImageUrl)
       const nextVisualKey = buildVisualKey(visual, b.iconImageKey)
+      const progressCacheKey = resolveProgressCacheKey(b.iconImageKey, nextVisualKey)
+      if (visual.kind === 'image') {
+        activeProgressKeys.add(progressCacheKey)
+      }
+      entry.iconImageKey = b.iconImageKey
+      entry.isImageVisual = visual.kind === 'image'
+      entry.isOpaqueImage = visual.kind === 'image' && visual.isOpaque
       if (entry.visualKey !== nextVisualKey) {
         entry.visualKey = nextVisualKey
         entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind
-        entry.contentSlot.replaceChildren(createBallContentNode(visual))
+        const nextContent = createBallContentNode(visual)
+        entry.imageEl = nextContent.imageEl
+        entry.contentSlot.replaceChildren(nextContent.node)
+        if (visual.kind !== 'image') {
+          applyProgressShape(entry, '0 0 46 46', DEFAULT_BALL_PROGRESS_PATH, 'default')
+        } else {
+          const cachedPath = progressPathCache.get(progressCacheKey)
+          if (cachedPath) {
+            applyProgressShape(entry, '0 0 100 100', cachedPath, progressCacheKey)
+          } else {
+            applyProgressShape(entry, '0 0 100 100', FALLBACK_IMAGE_PROGRESS_PATH, '')
+          }
+        }
       } else if (!entry.btn.dataset.iconKind) {
         entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind
       }
@@ -648,6 +743,11 @@ export function createFloatingBallOverlayController(
     for (const key of imageCache.keys()) {
       if (!activeImageKeys.has(key)) {
         imageCache.delete(key)
+      }
+    }
+    for (const key of progressPathCache.keys()) {
+      if (!activeProgressKeys.has(key)) {
+        progressPathCache.delete(key)
       }
     }
 
@@ -747,6 +847,7 @@ export function createFloatingBallOverlayController(
     dispose: () => {
       clearLongPressTimers()
       imageCache.clear()
+      progressPathCache.clear()
       activeBallId = null
       activePointerId = null
       isDragging = false

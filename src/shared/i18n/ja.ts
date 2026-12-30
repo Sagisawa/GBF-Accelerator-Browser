@@ -517,7 +517,7 @@ export const ja: TranslationSchema = {
       iconImageReplaceBtn: '画像を変更',
       iconImageUploading: '処理中...',
       iconImageClearTip: 'カスタム画像を削除',
-      iconImageHint: 'PNG / JPG / WebP；128px 以下の静止 PNG はそのまま適用、大きい画像は枠ドラッグで切り抜き可',
+      iconImageHint: 'PNG / JPG / WebP；256px 以下の静止 PNG はそのまま適用、大きい画像は枠ドラッグで切り抜き可',
       iconImageAlt: 'カスタムアイコン',
       iconImageCropTitle: '画像をトリミング',
       iconImageCropHint: '枠や四隅をドラッグして切り抜き・枠内ドラッグで移動',

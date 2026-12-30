@@ -515,7 +515,7 @@ export const zh = {
       iconImageReplaceBtn: '更换图片',
       iconImageUploading: '处理中...',
       iconImageClearTip: '移除自定义图片',
-      iconImageHint: 'PNG / JPG / WebP；128px 以内静态 PNG 可直接无损使用，大图可拖动边框裁剪或用原图',
+      iconImageHint: 'PNG / JPG / WebP；256px 以内静态 PNG 可直接无损使用，大图可拖动边框裁剪或用原图',
       iconImageAlt: '自定义图标',
       iconImageCropTitle: '裁剪悬浮球图片',
       iconImageCropHint: '拖动边框或四角裁剪 · 拖动框内移动',

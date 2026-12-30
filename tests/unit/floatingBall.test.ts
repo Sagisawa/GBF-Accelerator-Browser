@@ -191,6 +191,7 @@ describe('floatingBall shared helpers', () => {
     expect(computeFloatingBallMaxHorizontalTuckPx(46)).toBe(18)
     expect(computeFloatingBallMaxHorizontalTuckPx(64)).toBe(25)
     expect(computeFloatingBallMaxHorizontalTuckPx(128)).toBe(51)
+    expect(computeFloatingBallMaxHorizontalTuckPx(200)).toBe(80)
 
     // Left/right tuck round-trips cleanly and stays resize-invariant
     expect(computeFloatingBallPixelPos(viewport, { xRatio: -1, yRatio: 0.5 }, 64)).toEqual({
@@ -1058,10 +1059,11 @@ describe('FloatingBallManager', () => {
 
   it('sanitizes per-ball size, preset icons, and short text/emoji badges and persists cleanly across reloads', () => {
     // Size clamping and even-step rounding
-    expect(FLOATING_BALL_MAX_SIZE_PX).toBe(128)
+    expect(FLOATING_BALL_MAX_SIZE_PX).toBe(200)
     expect(sanitizeFloatingBallSize(10)).toBe(FLOATING_BALL_MIN_SIZE_PX)
     expect(sanitizeFloatingBallSize(99)).toBe(100)
     expect(sanitizeFloatingBallSize(128)).toBe(128)
+    expect(sanitizeFloatingBallSize(200)).toBe(200)
     expect(sanitizeFloatingBallSize(999)).toBe(FLOATING_BALL_MAX_SIZE_PX)
     expect(sanitizeFloatingBallSize(45)).toBe(46)
     expect(sanitizeFloatingBallSize(52)).toBe(52)
@@ -1182,7 +1184,7 @@ describe('FloatingBallManager', () => {
     expect(sanitizeFloatingBallIconImage('https://example.com/icon.png')).toBe('')
     expect(sanitizeFloatingBallIconImage('file:///C:/icon.png')).toBe('')
     expect(sanitizeFloatingBallIconImage('data:image/png;base64,===')).toBe('')
-    expect(sanitizeFloatingBallIconImage(`data:image/png;base64,${'A'.repeat(70_004)}`)).toBe('')
+    expect(sanitizeFloatingBallIconImage(`data:image/png;base64,${'A'.repeat(135_004)}`)).toBe('')
 
     // Precedence: image > text > icon > default (and JPEG sets isOpaque: true)
     expect(

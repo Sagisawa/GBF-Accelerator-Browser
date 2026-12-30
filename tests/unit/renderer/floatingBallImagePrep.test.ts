@@ -71,8 +71,8 @@ describe('floatingBallImagePrep', () => {
   })
 
   it('computes aspect-preserving bounded dimensions without upscaling tiny icons and fits opaque images along longest edge', () => {
-    expect(computeBoundedAspectSize(400, 200)).toEqual({ width: 128, height: 64 })
-    expect(computeBoundedAspectSize(200, 500)).toEqual({ width: 51, height: 128 })
+    expect(computeBoundedAspectSize(400, 200)).toEqual({ width: 256, height: 128 })
+    expect(computeBoundedAspectSize(200, 500)).toEqual({ width: 102, height: 256 })
     expect(computeBoundedAspectSize(64, 48)).toEqual({ width: 64, height: 48 })
 
     expect(resolveOpaqueBallImageFit({ naturalWidth: 128, naturalHeight: 80 })).toBe('landscape')
@@ -151,7 +151,7 @@ describe('floatingBallImagePrep', () => {
       expect(okRes.ok).toBe(true)
       expect(renderSpy).toHaveBeenCalledWith(
         expect.objectContaining({ width: 300, height: 200 }),
-        { sx: 50, sy: 0, sWidth: 200, sHeight: 200, targetWidth: 128, targetHeight: 128 },
+        { sx: 50, sy: 0, sWidth: 200, sHeight: 200, targetWidth: 200, targetHeight: 200 },
       )
 
       const failRes = await exportCropBoxFloatingBallPng(decoded.bitmap, rect, {
@@ -233,15 +233,23 @@ describe('floatingBallImagePrep', () => {
       clampFloatingBallCropBox(400, 200, { x: -50, y: 500, width: 5, height: 999 }, 20),
     ).toEqual({ x: 0, y: 0, width: 20, height: 200 })
 
-    // Resolved crop rect preserves aspect ratio bounded to <= 128px
+    // Resolved crop rect preserves aspect ratio bounded to <= 256px (no upscaling when <= 256px)
     const rect = resolveFloatingBallCropBoxRect(400, 200, trimmedTop)
     expect(rect).toEqual({
       sx: 0,
       sy: 40,
       sWidth: 250,
       sHeight: 160,
-      targetWidth: 128,
-      targetHeight: 82,
+      targetWidth: 250,
+      targetHeight: 160,
+    })
+    expect(resolveFloatingBallCropBoxRect(600, 300, { x: 0, y: 0, width: 500, height: 300 })).toEqual({
+      sx: 0,
+      sy: 0,
+      sWidth: 500,
+      sHeight: 300,
+      targetWidth: 256,
+      targetHeight: 154,
     })
 
     // Two-phase decode -> rectangular crop box export flow
@@ -266,7 +274,7 @@ describe('floatingBallImagePrep', () => {
     }
   })
 
-  it('detects ready <= 128px static PNGs for direct pass-through and exports aspect-preserving originals', async () => {
+  it('detects ready <= 256px static PNGs for direct pass-through and exports aspect-preserving originals', async () => {
     const buildStaticPng = (
       width: number,
       height: number,
@@ -309,8 +317,8 @@ describe('floatingBallImagePrep', () => {
       dims: { width: 96, height: 72 },
     })
 
-    // Oversized (> 128px), APNG (acTL), WebP, and truncated PNG are NOT eligible for direct pass-through
-    const largePng = buildStaticPng(240, 180)
+    // Oversized (> 256px), APNG (acTL), WebP, and truncated PNG are NOT eligible for direct pass-through
+    const largePng = buildStaticPng(320, 240)
     expect(
       await inspectDirectPngUpload(new File([largePng], 'large.png', { type: 'image/png' }), {
         readBytes: async () => largePng,
@@ -329,15 +337,15 @@ describe('floatingBallImagePrep', () => {
     ).toEqual({ eligible: false })
 
     // Aspect-preserving original bounding and export
-    expect(computeBoundedAspectSize(400, 200)).toEqual({ width: 128, height: 64 })
-    expect(computeBoundedAspectSize(120, 300)).toEqual({ width: 51, height: 128 })
+    expect(computeBoundedAspectSize(400, 200)).toEqual({ width: 256, height: 128 })
+    expect(computeBoundedAspectSize(120, 300)).toEqual({ width: 102, height: 256 })
     expect(computeBoundedAspectSize(80, 60)).toEqual({ width: 80, height: 60 })
 
     const exportedOriginal = await exportOriginalFloatingBallPng(
       { width: 400, height: 200, close: vi.fn() },
       {
         renderOriginalToPngBytes: async (_bm, rect) => {
-          expect(rect).toEqual({ width: 400, height: 200, targetWidth: 128, targetHeight: 64 })
+          expect(rect).toEqual({ width: 400, height: 200, targetWidth: 256, targetHeight: 128 })
           return new Uint8Array([0x89, 0x50, 0x4e, 0x47])
         },
       },

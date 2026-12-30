@@ -421,6 +421,8 @@
         --ball-b: 139;
         --ball-alpha: 0.78;
         --ball-size: 46px;
+        --ball-size-px: 46;
+        --ball-opaque-radius-ratio: 0.22;
         position: absolute;
         left: 0;
         top: 0;
@@ -610,6 +612,17 @@
 
       .floating-ball-btn[data-icon-kind="image"] .ball-progress-svg {
         inset: 0;
+        overflow: visible;
+      }
+
+      .floating-ball-btn[data-icon-kind="image"] .ball-progress-track,
+      .floating-ball-btn[data-icon-kind="image"] .ball-progress-rect {
+        stroke-width: clamp(1.25px, calc(250px / var(--ball-size-px)), 7.5px);
+      }
+
+      .floating-ball-btn[data-icon-kind="image"].is-pressing .ball-progress-track {
+        opacity: 1;
+        transition-delay: 80ms;
       }
 
       .ball-image-frame {
@@ -644,7 +657,7 @@
         height: auto;
         max-width: 100%;
         max-height: 100%;
-        border-radius: calc(var(--ball-size) * 0.22);
+        border-radius: calc(var(--ball-size) * var(--ball-opaque-radius-ratio));
       }
 
       .ball-image-el[data-opaque="true"][data-fit="landscape"] {
@@ -669,14 +682,25 @@
         inset: -1px;
         width: var(--ball-size);
         height: var(--ball-size);
+        z-index: 2;
         pointer-events: none;
+      }
+
+      .ball-progress-track {
+        fill: none;
+        stroke: rgba(255, 255, 255, 0.24);
+        stroke-width: 2.2;
+        stroke-linejoin: round;
+        opacity: 0;
+        transition: opacity 0.12s ease 0ms;
       }
 
       .ball-progress-rect {
         fill: none;
-        stroke: rgba(255, 255, 255, 0.92);
+        stroke: rgba(255, 255, 255, 0.94);
         stroke-width: 2.2;
         stroke-linecap: round;
+        stroke-linejoin: round;
         stroke-dasharray: 100;
         stroke-dashoffset: 100;
         opacity: 0;

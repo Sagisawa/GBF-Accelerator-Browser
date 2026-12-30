@@ -290,16 +290,83 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     h.controller.applySnapshot(jpegSnap)
     const jpegImg = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
     expect(jpegImg.dataset.opaque).toBe('true')
+    Object.defineProperty(jpegImg, 'complete', { configurable: true, value: false })
     Object.defineProperty(jpegImg, 'naturalWidth', { configurable: true, value: 80 })
     Object.defineProperty(jpegImg, 'naturalHeight', { configurable: true, value: 128 })
+
+    // Progress SVG sits after content slot so the glowing outline paints above the artwork
+    const children = Array.from(btn.children)
+    expect(children.at(-1)?.classList.contains('ball-progress-svg')).toBe(true)
+    expect(btn.style.getPropertyValue('--ball-opaque-radius-ratio')).toBe('0.22')
+
+    // Pressing before img.complete falls back cleanly without poisoning progressPathCache
+    const progressSvg = btn.querySelector<SVGSVGElement>('.ball-progress-svg')!
+    const progressStroke = btn.querySelector<SVGPathElement>('.ball-progress-rect')!
+    const progressTrack = btn.querySelector<SVGPathElement>('.ball-progress-track')!
+    btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 410, clientY: 370 }))
+    expect(progressSvg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(progressStroke.getAttribute('d')).toMatch(/^M 50 1 /)
+    h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+
+    // Once loaded as 80x128 portrait JPEG, data-fit is 'portrait' and press computes portrait path
+    Object.defineProperty(jpegImg, 'complete', { configurable: true, value: true })
     jpegImg.dispatchEvent(new Event('load'))
     expect(jpegImg.dataset.fit).toBe('portrait')
 
-    // Restore PNG keyA for delta test
+    btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 410, clientY: 370 }))
+    expect(progressSvg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(progressStroke.getAttribute('d')).toMatch(/^M 50 0 .*A 22 22 0 0 1/)
+    expect(progressTrack.getAttribute('d')).toBe(progressStroke.getAttribute('d'))
+    h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+
+    // Restore PNG keyA and verify transparent PNG contour computation is cached across presses
     const restoreSnap = makeSnapshot({ iconImages: { [keyA]: imgUrlA } })
     restoreSnap.balls[0]!.iconImageKey = keyA
     h.controller.applySnapshot(restoreSnap)
     const restoredImgEl = btn.querySelector<HTMLImageElement>('img.ball-image-el')!
+    Object.defineProperty(restoredImgEl, 'complete', { configurable: true, value: true })
+    Object.defineProperty(restoredImgEl, 'naturalWidth', { configurable: true, value: 128 })
+    Object.defineProperty(restoredImgEl, 'naturalHeight', { configurable: true, value: 128 })
+
+    const fakeCtx = {
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'medium',
+      getImageData: (_x: number, _y: number, w: number, h: number) => {
+        const data = new Uint8ClampedArray(w * h * 4)
+        for (let y = Math.floor(h * 0.25); y < Math.floor(h * 0.75); y += 1) {
+          for (let x = Math.floor(w * 0.25); x < Math.floor(w * 0.75); x += 1) {
+            data[(y * w + x) * 4 + 3] = 255
+          }
+        }
+        return { data }
+      },
+    }
+    const origCreateEl = document.createElement.bind(document)
+    let canvasCreations = 0
+    const canvasSpy = vi.spyOn(document, 'createElement').mockImplementation(((tagName: string) => {
+      if (tagName === 'canvas') {
+        canvasCreations += 1
+        return { width: 0, height: 0, getContext: () => fakeCtx } as unknown as HTMLElement
+      }
+      return origCreateEl(tagName)
+    }) as typeof document.createElement)
+    try {
+      btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 410, clientY: 370 }))
+      const firstPngPath = progressStroke.getAttribute('d')
+      expect(firstPngPath).toContain(' Q ')
+      expect(canvasCreations).toBe(1)
+      h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+
+      // Second press reuses cached path without creating another canvas
+      btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 410, clientY: 370 }))
+      expect(progressStroke.getAttribute('d')).toBe(firstPngPath)
+      expect(canvasCreations).toBe(1)
+      h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 410, clientY: 370 }))
+    } finally {
+      canvasSpy.mockRestore()
+    }
 
     // Temporary hide (overlayVisible: false without clearImageCache) keeps imageCache warm
     h.controller.applySnapshot(makeSnapshot({ overlayVisible: false, balls: [] }))
@@ -330,11 +397,12 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     expect(btn.querySelector('img.ball-image-el')).toBe(currentImgEl)
     expect(btn.dataset.iconKind).toBe('image')
 
-    // Switching away from image evicts keyA from imageCache
+    // Switching away from image evicts keyA from imageCache and restores default 46x46 progress ring
     const iconSnap = makeSnapshot()
     iconSnap.balls[0]!.item = { ...iconSnap.balls[0]!.item, icon: 'star' }
     h.controller.applySnapshot(iconSnap)
     expect(btn.dataset.iconKind).toBe('star')
+    expect(btn.querySelector('.ball-progress-svg')?.getAttribute('viewBox')).toBe('0 0 46 46')
 
     // Receiving a snapshot referencing uncached key triggers onMissingIconImage and recovers via mergeIconImages
     const missSnap = makeSnapshot()

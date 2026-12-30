@@ -162,17 +162,17 @@ afterEach(() => {
 })
 
 describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
-  it('crops rectangular PNG/JPEG to centered 1:1 square, caps at 128px, and avoids upscaling small icons', () => {
-    // 256x160 PNG -> centered 160x160 crop at x=48,y=0 -> resized to 128x128
-    nativeImageState.nextWidth = 256
-    nativeImageState.nextHeight = 160
-    const res = normalizeFloatingBallImageBuffer(makePngBytes(256, 160))
+  it('crops rectangular PNG/JPEG to centered 1:1 square, caps at 256px, and avoids upscaling small icons', () => {
+    // 512x320 PNG -> centered 320x320 crop at x=96,y=0 -> resized to 256x256
+    nativeImageState.nextWidth = 512
+    nativeImageState.nextHeight = 320
+    const res = normalizeFloatingBallImageBuffer(makePngBytes(512, 320))
     expect(res.ok).toBe(true)
     if (res.ok) {
       expect(res.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
     }
-    expect(nativeImageState.cropCalls).toEqual([{ x: 48, y: 0, width: 160, height: 160 }])
-    expect(nativeImageState.resizeCalls).toEqual([{ width: 128, height: 128, quality: 'best' }])
+    expect(nativeImageState.cropCalls).toEqual([{ x: 96, y: 0, width: 320, height: 320 }])
+    expect(nativeImageState.resizeCalls).toEqual([{ width: 256, height: 256, quality: 'best' }])
 
     // 64x64 JPEG stays at 64x64 without unnecessary upscaling
     nativeImageState.cropCalls.length = 0
@@ -186,42 +186,42 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
   })
 
   it('falls back to JPEG for oversized opaque PNGs and steps down PNG resolution for transparent images', () => {
-    // Opaque image whose 128px PNG exceeds 48 KB -> converts to JPEG quality 86
-    nativeImageState.nextWidth = 128
-    nativeImageState.nextHeight = 128
+    // Opaque image whose 256px PNG exceeds 96 KB -> converts to JPEG quality 86
+    nativeImageState.nextWidth = 256
+    nativeImageState.nextHeight = 256
     nativeImageState.transparent = false
-    nativeImageState.pngSizeByEdge = () => 60 * 1024
-    nativeImageState.jpegSizeByQuality = (q) => (q === 86 ? 12 * 1024 : 9 * 1024)
+    nativeImageState.pngSizeByEdge = () => 110 * 1024
+    nativeImageState.jpegSizeByQuality = (q) => (q === 86 ? 24 * 1024 : 16 * 1024)
 
-    const opaqueRes = normalizeFloatingBallImageBuffer(makePngBytes(128, 128))
+    const opaqueRes = normalizeFloatingBallImageBuffer(makePngBytes(256, 256))
     expect(opaqueRes.ok).toBe(true)
     if (opaqueRes.ok) {
       expect(opaqueRes.dataUrl.startsWith('data:image/jpeg;base64,')).toBe(true)
     }
     expect(nativeImageState.jpegQualities).toEqual([86])
 
-    // Transparent image whose 128px & 96px PNGs exceed 48 KB -> steps down to 72px PNG, never JPEG
+    // Transparent image whose 256px & 192px PNGs exceed 96 KB -> steps down to 144px PNG, never JPEG
     nativeImageState.jpegQualities.length = 0
     nativeImageState.resizeCalls.length = 0
     nativeImageState.transparent = true
-    nativeImageState.pngSizeByEdge = (edge) => (edge > 72 ? 55 * 1024 : 28 * 1024)
+    nativeImageState.pngSizeByEdge = (edge) => (edge > 144 ? 105 * 1024 : 52 * 1024)
 
-    const alphaRes = normalizeFloatingBallImageBuffer(makePngBytes(128, 128))
+    const alphaRes = normalizeFloatingBallImageBuffer(makePngBytes(256, 256))
     expect(alphaRes.ok).toBe(true)
     if (alphaRes.ok) {
       expect(alphaRes.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
     }
     expect(nativeImageState.jpegQualities).toEqual([])
-    expect(nativeImageState.resizeCalls.map((r) => r.width)).toEqual([96, 72])
+    expect(nativeImageState.resizeCalls.map((r) => r.width)).toEqual([192, 144])
 
     // Missing toBitmap conservatively treats image as transparent (never flattens onto black JPEG)
     nativeImageState.jpegQualities.length = 0
     nativeImageState.resizeCalls.length = 0
     nativeImageState.transparent = false
     nativeImageState.omitToBitmap = true
-    nativeImageState.pngSizeByEdge = (edge) => (edge > 64 ? 55 * 1024 : 18 * 1024)
+    nativeImageState.pngSizeByEdge = (edge) => (edge > 64 ? 105 * 1024 : 24 * 1024)
 
-    const safeAlphaRes = normalizeFloatingBallImageBuffer(makePngBytes(128, 128))
+    const safeAlphaRes = normalizeFloatingBallImageBuffer(makePngBytes(256, 256))
     expect(safeAlphaRes.ok).toBe(true)
     if (safeAlphaRes.ok) {
       expect(safeAlphaRes.dataUrl.startsWith('data:image/png;base64,')).toBe(true)
@@ -274,8 +274,8 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
   it('validates data URL byte headers, hashes deterministically, and purifies imported/loaded states', () => {
     const pngDataUrl = `data:image/png;base64,${makePngBytes(64, 64).toString('base64')}`
     const jpegDataUrl = `data:image/jpeg;base64,${makeJpegBytes(64, 64).toString('base64')}`
-    const oversizedPersistedPng = `data:image/png;base64,${makePngBytes(256, 256).toString('base64')}`
-    const oversizedPersistedJpeg = `data:image/jpeg;base64,${makeJpegBytes(256, 256).toString('base64')}`
+    const oversizedPersistedPng = `data:image/png;base64,${makePngBytes(512, 512).toString('base64')}`
+    const oversizedPersistedJpeg = `data:image/jpeg;base64,${makeJpegBytes(512, 512).toString('base64')}`
     const persistedApng = `data:image/png;base64,${makePngBytes(64, 64, [{ type: 'acTL', data: Buffer.alloc(8) }]).toString('base64')}`
     const mismatchedDataUrl = `data:image/png;base64,${makeJpegBytes(64, 64).toString('base64')}`
     const bombDataUrl = `data:image/png;base64,${makePngBytes(4096, 4096).toString('base64')}`
@@ -291,13 +291,13 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
     expect(isValidFloatingBallIconDataUrlBytes(persistedApng)).toBe(false)
     expect(isValidFloatingBallIconDataUrlBytes(mismatchedDataUrl)).toBe(false)
 
-    // Explicit config import still accepts >128px PNGs and scales them down via nativeImage
-    nativeImageState.nextWidth = 256
-    nativeImageState.nextHeight = 256
+    // Explicit config import still accepts >256px PNGs and scales them down via nativeImage
+    nativeImageState.nextWidth = 512
+    nativeImageState.nextHeight = 512
     expect(normalizeFloatingBallIconDataUrl(oversizedPersistedPng)).toMatch(
       /^data:image\/png;base64,/,
     )
-    expect(nativeImageState.resizeCalls).toEqual([{ width: 128, height: 128, quality: 'best' }])
+    expect(nativeImageState.resizeCalls).toEqual([{ width: 256, height: 256, quality: 'best' }])
     nativeImageState.resizeCalls.length = 0
     nativeImageMock.createFromBuffer.mockClear()
 
@@ -369,11 +369,11 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
     // Truncated PNG is rejected
     expect(stripNonEssentialPngChunks(cleanPng.subarray(0, 20))).toEqual({ ok: false })
 
-    // Direct lossless pass-through for <= 128px static PNG with preserveAspect: true
+    // Direct lossless pass-through for <= 256px static PNG with preserveAspect: true
     // returns exact metadata-stripped bytes without crop/resize/toPNG re-encoding
     nativeImageState.nextWidth = 96
     nativeImageState.nextHeight = 72
-    nativeImageState.pngSizeByEdge = () => 60 * 1024 // would fail if toPNG() were called
+    nativeImageState.pngSizeByEdge = () => 110 * 1024 // would fail if toPNG() were called
     const directRes = normalizeFloatingBallImageBuffer(bloatedPng, { preserveAspect: true })
     expect(directRes).toEqual({
       ok: true,
@@ -392,21 +392,21 @@ describe('floatingBallImageNormalizer & floatingBallImageBytes', () => {
       expect(apngRes.dataUrl).not.toBe(`data:image/png;base64,${apng.toString('base64')}`)
     }
 
-    // Rectangular > 128px PNG with preserveAspect: true scales proportionally without 1:1 crop
+    // Rectangular > 256px PNG with preserveAspect: true scales proportionally without 1:1 crop
     nativeImageState.cropCalls.length = 0
     nativeImageState.resizeCalls.length = 0
-    nativeImageState.nextWidth = 256
-    nativeImageState.nextHeight = 128
+    nativeImageState.nextWidth = 512
+    nativeImageState.nextHeight = 256
     nativeImageState.transparent = true
-    nativeImageState.pngSizeByEdge = (edge) => (edge > 96 ? 55 * 1024 : 24 * 1024)
-    const rectRes = normalizeFloatingBallImageBuffer(makePngBytes(256, 128), {
+    nativeImageState.pngSizeByEdge = (edge) => (edge > 192 ? 105 * 1024 : 48 * 1024)
+    const rectRes = normalizeFloatingBallImageBuffer(makePngBytes(512, 256), {
       preserveAspect: true,
     })
     expect(rectRes.ok).toBe(true)
     expect(nativeImageState.cropCalls).toEqual([])
     expect(nativeImageState.resizeCalls).toEqual([
-      { width: 128, height: 64, quality: 'best' },
-      { width: 96, height: 48, quality: 'best' },
+      { width: 256, height: 128, quality: 'best' },
+      { width: 192, height: 96, quality: 'best' },
     ])
 
     // Config import (normalizeFloatingBallIconDataUrl) preserves non-square lossless PNGs

@@ -47,16 +47,16 @@ describe('FloatingBallImageCropModal.vue', () => {
       const stage = wrapper.get('[data-testid="floating-ball-crop-stage"]')
       const resetBtn = wrapper.get('[data-testid="floating-ball-crop-reset"]')
       expect(resetBtn.attributes('disabled')).toBeDefined()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('256×128')
 
-      // Drag right edge (x=218, y=116) inward by 102px -> width shrinks from 400 to 200 (128x128)
+      // Drag right edge (x=218, y=116) inward by 102px -> width shrinks from 400 to 200 (200x200)
       dispatchPointer(stage.element, 'pointerdown', 218, 116)
       dispatchPointer(stage.element, 'pointermove', 116, 116)
       dispatchPointer(stage.element, 'pointerup', 116, 116)
       await wrapper.vm.$nextTick()
 
       expect(resetBtn.attributes('disabled')).toBeUndefined()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('200×200')
 
       // Drag inside crop box (x=65, y=116) right by 51px -> shifts sx from 0 to 100
       dispatchPointer(stage.element, 'pointerdown', 65, 116)
@@ -72,20 +72,20 @@ describe('FloatingBallImageCropModal.vue', () => {
         sy: 0,
         sWidth: 200,
         sHeight: 200,
-        targetWidth: 128,
-        targetHeight: 128,
+        targetWidth: 200,
+        targetHeight: 200,
       })
 
-      // Reset returns to full free image (128x64)
+      // Reset returns to full free image (256x128)
       await resetBtn.trigger('click')
       await wrapper.vm.$nextTick()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('256×128')
       expect(resetBtn.attributes('disabled')).toBeDefined()
 
-      // Switch to 1:1 mode snaps full 400x200 box to centered 200x200 (128x128)
+      // Switch to 1:1 mode snaps full 400x200 box to centered 200x200 (200x200)
       await wrapper.get('[data-testid="floating-ball-crop-aspect-mode"] button[data-label="1:1"]').trigger('click')
       await wrapper.vm.$nextTick()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('200×200')
       expect(resetBtn.attributes('disabled')).toBeUndefined()
 
       // Arrow key moves crop box horizontally without throwing
@@ -120,7 +120,7 @@ describe('FloatingBallImageCropModal.vue', () => {
       dispatchPointer(stage.element, 'pointermove', 200, 116)
       dispatchPointer(stage.element, 'pointerup', 200, 116)
       await wrapper.vm.$nextTick()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('256×128')
       expect(resetBtn.attributes('disabled')).toBeDefined()
 
       // Frameless live preview has no glass box border; Use Original emits use-original

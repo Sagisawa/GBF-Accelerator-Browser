@@ -295,14 +295,14 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('46px')
     expect(wrapper.find('[data-testid="floating-ball-size-reset-ball-1"]').exists()).toBe(false)
 
-    // Update size via range input (up to 128px max) -> shows reset button -> reset restores 46px
+    // Update size via range input (up to 200px max) -> shows reset button -> reset restores 46px
     const sizeRange = wrapper.get('[data-testid="floating-ball-size-range-ball-1"]')
-    expect(sizeRange.attributes('max')).toBe('128')
-    await sizeRange.setValue('128')
+    expect(sizeRange.attributes('max')).toBe('200')
+    await sizeRange.setValue('200')
     await Promise.resolve()
     await wrapper.vm.$nextTick()
-    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 128 })
-    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('128px')
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 200 })
+    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('200px')
 
     await wrapper.get('[data-testid="floating-ball-size-reset-ball-1"]').trigger('click')
     await Promise.resolve()
@@ -517,7 +517,7 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
       expect(
         wrapper.get('[data-testid="floating-ball-crop-backdrop"]').element.closest('.panel-scroll'),
       ).toBeNull()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('256×128')
 
       await wrapper.get('[data-testid="floating-ball-crop-cancel"]').trigger('click')
       await wrapper.vm.$nextTick()
@@ -540,9 +540,9 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
       await wrapper
         .get('[data-testid="floating-ball-crop-aspect-mode"] button[data-label="1:1"]')
         .trigger('click')
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('200×200')
       await wrapper.get('[data-testid="floating-ball-crop-reset"]').trigger('click')
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×64')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('256×128')
 
       const cropStage = wrapper.get('[data-testid="floating-ball-crop-stage"]').element
       const makePtr = (type: string, x: number, y: number) => {
@@ -560,7 +560,7 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
       cropStage.dispatchEvent(makePtr('pointermove', 116, 116))
       cropStage.dispatchEvent(makePtr('pointerup', 116, 116))
       await wrapper.vm.$nextTick()
-      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('128×128')
+      expect(wrapper.get('[data-testid="floating-ball-crop-size-value"]').text()).toBe('200×200')
 
       await wrapper.get('[data-testid="floating-ball-crop-confirm"]').trigger('click')
       await flushPromises()
@@ -568,7 +568,7 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
 
       expect(exportSpy).toHaveBeenCalledWith(
         expect.objectContaining({ width: 400, height: 200 }),
-        { sx: 0, sy: 0, sWidth: 200, sHeight: 200, targetWidth: 128, targetHeight: 128 },
+        { sx: 0, sy: 0, sWidth: 200, sHeight: 200, targetWidth: 200, targetHeight: 200 },
       )
       expect(setIconImageSpy).toHaveBeenCalledWith('ball-1', preparedBytes, {
         preserveAspect: true,
@@ -624,7 +624,7 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
         false,
       )
 
-      // 7. Ready <= 128px static PNG applies directly without opening crop modal or calling decodeBitmap
+      // 7. Ready <= 256px static PNG applies directly without opening crop modal or calling decodeBitmap
       const rawSmallPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])
       inspectDirectSpy.mockResolvedValueOnce({
         eligible: true,

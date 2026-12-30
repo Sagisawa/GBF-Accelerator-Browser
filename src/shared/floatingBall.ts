@@ -19,12 +19,12 @@ export {
 
 export const FLOATING_BALL_SIZE_PX = 46
 export const FLOATING_BALL_MIN_SIZE_PX = 24
-export const FLOATING_BALL_MAX_SIZE_PX = 128
+export const FLOATING_BALL_MAX_SIZE_PX = 200
 export const FLOATING_BALL_SIZE_STEP_PX = 2
 export const FLOATING_BALL_ICON_TEXT_MAX_WIDTH = 2
-export const FLOATING_BALL_ICON_IMAGE_SIZE_PX = 128
-export const FLOATING_BALL_ICON_IMAGE_MAX_BYTES = 48 * 1024
-export const FLOATING_BALL_ICON_IMAGE_MAX_CHARS = 70_000
+export const FLOATING_BALL_ICON_IMAGE_SIZE_PX = 256
+export const FLOATING_BALL_ICON_IMAGE_MAX_BYTES = 96 * 1024
+export const FLOATING_BALL_ICON_IMAGE_MAX_CHARS = 135_000
 export const FLOATING_BALL_ICON_IMAGE_UPLOAD_MAX_BYTES = 512 * 1024
 export const FLOATING_BALL_MARGIN_PX = 10
 export const FLOATING_BALL_HORIZONTAL_MARGIN_PX = 0
@@ -67,7 +67,7 @@ export interface FloatingBallItem {
   displayMode: FloatingBallDisplayMode
   color: string
   opacity: number
-  /** Optional diameter in px for overlay mode (24..128, step 2). Omitted when equal to default 46. */
+  /** Optional diameter in px for overlay mode (24..200, step 2). Omitted when equal to default 46. */
   size?: number
   /** Optional preset vector icon id. Omitted when equal to `'default'`. */
   icon?: FloatingBallIconId

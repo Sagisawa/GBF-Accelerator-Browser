@@ -30,9 +30,9 @@ export type NormalizeFloatingBallImageResult =
   | { ok: true; dataUrl: string }
   | { ok: false; reason: Exclude<FloatingBallIconImageErrorCode, 'notFound'> }
 
-const TRANSPARENT_PNG_FALLBACK_SIZES = [96, 72, 64] as const
+const TRANSPARENT_PNG_FALLBACK_SIZES = [192, 144, 96, 64] as const
 const OPAQUE_JPEG_QUALITIES = [86, 75] as const
-const OPAQUE_JPEG_FALLBACK_SIZE = 96
+const OPAQUE_JPEG_FALLBACK_SIZE = 160
 
 function toDataUrl(mime: 'image/png' | 'image/jpeg', buf: Buffer): string | null {
   if (!buf || buf.length === 0 || buf.length > FLOATING_BALL_ICON_IMAGE_MAX_BYTES) {
@@ -138,11 +138,11 @@ function tryLosslessDirectPngPassThrough(
 
 /**
  * Authoritative main-process validation, optional 1:1 centered crop (or aspect-preserving
- * scaling when `options.preserveAspect` is true), size bounding (`<= 128px`, no upscaling
- * of small icons), and `<= 48 KB` convergence for custom floating-ball images.
+ * scaling when `options.preserveAspect` is true), size bounding (`<= 256px`, no upscaling
+ * of small icons), and `<= 96 KB` convergence for custom floating-ball images.
  *
  * Accepts only PNG and JPEG payloads. When `options.preserveAspect` is enabled and a static
- * PNG already satisfies `<= 128px` and `<= 48 KB` after stripping ancillary metadata chunks,
+ * PNG already satisfies `<= 256px` and `<= 96 KB` after stripping ancillary metadata chunks,
  * preserves the exact lossless PNG bytes (keeping PNG-8 palette compactness and crisp pixels)
  * after verifying decodability via `nativeImage.createFromBuffer`.
  */

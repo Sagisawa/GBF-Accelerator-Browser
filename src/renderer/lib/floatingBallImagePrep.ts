@@ -162,7 +162,7 @@ async function defaultReadFileBytes(file: File): Promise<Uint8Array> {
 }
 
 /**
- * Checks whether a user-selected file is a ready-to-use static PNG (`<= 128px` on both edges,
+ * Checks whether a user-selected file is a ready-to-use static PNG (`<= 256px` on both edges,
  * `<= 512 KB`, valid `IHDR`/`IDAT`/`IEND` structure, and not an APNG) that can bypass the
  * interactive crop modal and `<canvas>` re-encoding for direct lossless pass-through to main.
  */
@@ -306,7 +306,7 @@ export async function decodeFloatingBallUploadBitmap(
 
 /**
  * Exports an arbitrary rectangular crop selection of a decoded bitmap to a clean PNG
- * `Uint8Array` bounded to `<= 128px` on its longest edge (preserving the crop's aspect ratio),
+ * `Uint8Array` bounded to `<= 256px` on its longest edge (preserving the crop's aspect ratio),
  * ready for authoritative main-process validation with `{ preserveAspect: true }`.
  */
 export async function exportCropBoxFloatingBallPng(
@@ -341,7 +341,7 @@ export async function exportCropBoxFloatingBallPng(
 }
 
 /**
- * Exports the full decoded bitmap bounded to `<= 128px` on its longest edge while preserving
+ * Exports the full decoded bitmap bounded to `<= 256px` on its longest edge while preserving
  * its original aspect ratio (no 1:1 crop), ready for main-process validation with
  * `{ preserveAspect: true }`.
  */

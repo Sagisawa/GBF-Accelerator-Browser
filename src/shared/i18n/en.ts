@@ -517,7 +517,7 @@ export const en: TranslationSchema = {
       iconImageReplaceBtn: 'Replace',
       iconImageUploading: 'Processing...',
       iconImageClearTip: 'Remove custom image',
-      iconImageHint: 'PNG / JPG / WebP; static PNGs up to 128px apply directly, larger images can drag borders to crop or use original',
+      iconImageHint: 'PNG / JPG / WebP; static PNGs up to 256px apply directly, larger images can drag borders to crop or use original',
       iconImageAlt: 'Custom icon',
       iconImageCropTitle: 'Crop Ball Image',
       iconImageCropHint: 'Drag borders or corners to crop · Drag inside to move',
