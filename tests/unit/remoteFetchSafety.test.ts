@@ -1,6 +1,11 @@
+import Module from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 import {
   fetchWithSafeRedirects,
+  getElectronDefaultSessionProxyResolver,
+  getElectronNetFetch,
+  getElectronUserscriptRelayFetch,
+  getElectronUserscriptRelayProxyResolver,
   isBlockedRemoteHostname,
   isProxiedResolution,
 } from '../../src/main/userscripts/remoteFetch'
@@ -198,5 +203,24 @@ describe('fetchWithSafeRedirects proxy-aware DNS screening', () => {
     ).rejects.toThrow(/Blocked redirect target/)
     expect(loopbackLookup).toHaveBeenCalledTimes(2)
     expect(fetcher).not.toHaveBeenCalled()
+  })
+})
+
+describe('remoteFetch Electron runtime guards', () => {
+  it('returns null/undefined without loading electron when process.versions.electron is absent', () => {
+    expect(process.versions.electron).toBeUndefined()
+    const loadSpy = vi.spyOn(
+      Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown },
+      '_load',
+    )
+    try {
+      expect(getElectronUserscriptRelayFetch()).toBeNull()
+      expect(getElectronUserscriptRelayProxyResolver()).toBeUndefined()
+      expect(getElectronDefaultSessionProxyResolver()).toBeUndefined()
+      expect(getElectronNetFetch()).toBeNull()
+      expect(loadSpy.mock.calls.some((args) => args[0] === 'electron')).toBe(false)
+    } finally {
+      loadSpy.mockRestore()
+    }
   })
 })

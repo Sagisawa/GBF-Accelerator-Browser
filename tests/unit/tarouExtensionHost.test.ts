@@ -614,6 +614,7 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
       getSidePanelInfo: () => ({ mounted: false, url: null }),
       openSidePanel: () => {},
       playAudioInExtension: () => {},
+      lookupHostname: async () => [{ address: '93.184.216.34', family: 4 }],
       showDesktopNotification: (payload) => {
         desktopPayloads.push(payload)
       },

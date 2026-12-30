@@ -418,17 +418,37 @@ interface ElectronRelaySessionLike {
 const configuredRelaySessions = new WeakSet<object>()
 const pendingRelayHeaders = new Map<string, Record<string, string>>()
 
+interface RuntimeElectronTransportModules {
+  session?: {
+    fromPartition?: (partition: string, options?: { cache?: boolean }) => ElectronRelaySessionLike
+    defaultSession?: ElectronRelaySessionLike
+  }
+  net?: {
+    fetch?: (url: string, init?: RequestInit) => Promise<Response>
+    request?: ElectronNetRequestFactory
+  }
+}
+
+function getRuntimeElectron(): RuntimeElectronTransportModules | null {
+  if (!process.versions?.electron) return null
+  try {
+    // Lazy-load so pure Node unit tests never trigger Electron's binary installer or runtime bindings.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return (require('electron') as RuntimeElectronTransportModules) ?? null
+  } catch {
+    return null
+  }
+}
+
 export function getElectronUserscriptRelayFetch():
   | ((url: string, init?: RequestInit) => Promise<Response>)
   | null {
+  const electron = getRuntimeElectron()
+  if (!electron) {
+    return null
+  }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as {
-      session?: {
-        fromPartition?: (partition: string, options?: { cache?: boolean }) => ElectronRelaySessionLike
-      }
-    }
-    if (typeof electron?.session?.fromPartition !== 'function') {
+    if (typeof electron.session?.fromPartition !== 'function') {
       return null
     }
     const ses = electron.session.fromPartition(RELAY_PARTITION, { cache: false })
@@ -471,14 +491,12 @@ export function getElectronUserscriptRelayFetch():
 }
 
 export function getElectronUserscriptRelayProxyResolver(): SafeRedirectProxyResolver | undefined {
+  const electron = getRuntimeElectron()
+  if (!electron) {
+    return undefined
+  }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as {
-      session?: {
-        fromPartition?: (partition: string, options?: { cache?: boolean }) => ElectronRelaySessionLike
-      }
-    }
-    const ses = electron?.session?.fromPartition?.(RELAY_PARTITION, { cache: false })
+    const ses = electron.session?.fromPartition?.(RELAY_PARTITION, { cache: false })
     return typeof ses?.resolveProxy === 'function' ? ses.resolveProxy.bind(ses) : undefined
   } catch {
     return undefined
@@ -486,14 +504,12 @@ export function getElectronUserscriptRelayProxyResolver(): SafeRedirectProxyReso
 }
 
 export function getElectronDefaultSessionProxyResolver(): SafeRedirectProxyResolver | undefined {
+  const electron = getRuntimeElectron()
+  if (!electron) {
+    return undefined
+  }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as {
-      session?: {
-        defaultSession?: ElectronRelaySessionLike
-      }
-    }
-    const ses = electron?.session?.defaultSession
+    const ses = electron.session?.defaultSession
     return typeof ses?.resolveProxy === 'function' ? ses.resolveProxy.bind(ses) : undefined
   } catch {
     return undefined
@@ -501,15 +517,12 @@ export function getElectronDefaultSessionProxyResolver(): SafeRedirectProxyResol
 }
 
 export function getElectronNetFetch(): ((url: string, init?: RequestInit) => Promise<Response>) | null {
+  const electron = getRuntimeElectron()
+  if (!electron) {
+    return null
+  }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as {
-      net?: {
-        fetch?: (url: string, init?: RequestInit) => Promise<Response>
-        request?: ElectronNetRequestFactory
-      }
-    }
-    if (typeof electron?.net?.fetch !== 'function') {
+    if (typeof electron.net?.fetch !== 'function') {
       return null
     }
     const wrapped = createElectronManualRedirectFetch({
