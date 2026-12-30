@@ -13,7 +13,11 @@ vi.mock('electron', () => ({
 
 import type { EngineInfo } from '@shared/types'
 import { ManagedProxyManager, parseChromiumProxyResolution } from '../../src/main/managedProxyManager'
-import type { CorruptJsonFileReport } from '../../src/main/atomicFile'
+import {
+  isStoragePathFrozen,
+  unfreezeStoragePath,
+  type CorruptJsonFileReport,
+} from '../../src/main/atomicFile'
 
 const tempDirs: string[] = []
 
@@ -304,6 +308,105 @@ describe('ManagedProxyManager storage recovery', () => {
     expect(reports).toHaveLength(1)
     expect(reports[0].reason).toBe('invalid-shape')
     expect(mgr.getState().followSystemProxy).toBe(true)
+  })
+
+  function createFrozenManagedProxy(): {
+    mgr: ManagedProxyManager
+    stateDir: string
+    statePath: string
+    corrupt: string
+    reports: CorruptJsonFileReport[]
+  } {
+    const dir = makeTempDir()
+    const stateDir = path.join(dir, 'engine')
+    fs.mkdirSync(stateDir, { recursive: true })
+    const statePath = path.join(stateDir, 'managed-proxy.json')
+    const corrupt = '{"followSystemProxy": tru'
+    fs.writeFileSync(statePath, corrupt, 'utf8')
+
+    const reports: CorruptJsonFileReport[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/config')) {
+        return new Response(
+          JSON.stringify({ ok: true, config: { upstream_proxy: '', direct_mode: true } }),
+          { status: 200 },
+        )
+      }
+      if (url.endsWith('/api/upstream/detect')) {
+        return new Response(JSON.stringify({ ok: true, found: false, primary: '' }), { status: 200 })
+      }
+      throw new Error(`Unexpected fetch ${url}`)
+    })
+
+    // Fail only the quarantine rename so a buggy forced write immediately afterwards would overwrite it.
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+      throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+    })
+
+    let mgr: ManagedProxyManager
+    try {
+      mgr = new ManagedProxyManager({
+        userDataDir: dir,
+        getEngineInfo: () => makeEngineInfo('spawned'),
+        resolveProxyFn: async () => 'DIRECT',
+        fetchFn: fetchMock as unknown as typeof fetch,
+        onCorruptStorage: (report) => reports.push(report),
+      })
+    } finally {
+      renameSpy.mockRestore()
+    }
+
+    return { mgr, stateDir, statePath, corrupt, reports }
+  }
+
+  it('leaves a corrupt managed-proxy.json untouched and frozen when quarantine rename fails', async () => {
+    const { mgr, stateDir, statePath, corrupt, reports } = createFrozenManagedProxy()
+    try {
+      expect(reports).toHaveLength(1)
+      expect(reports[0].reason).toBe('invalid-json')
+      expect(reports[0].quarantinedPath).toBeNull()
+      expect(isStoragePathFrozen(statePath)).toBe(true)
+      expect(fs.readFileSync(statePath, 'utf8')).toBe(corrupt)
+      expect(fs.readdirSync(stateDir)).toEqual(['managed-proxy.json'])
+      expect(mgr.getState().followSystemProxy).toBe(true)
+
+      // Ordinary toggles must not bypass the session freeze.
+      await mgr.setFollowSystemProxy(false)
+      expect(mgr.getState().followSystemProxy).toBe(false)
+      expect(isStoragePathFrozen(statePath)).toBe(true)
+      expect(fs.readFileSync(statePath, 'utf8')).toBe(corrupt)
+      expect(fs.readdirSync(stateDir)).toEqual(['managed-proxy.json'])
+
+      // Explicit import recovery overwrites and unfreezes the path.
+      await mgr.importFollowSystemProxy(false)
+      expect(isStoragePathFrozen(statePath)).toBe(false)
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toEqual({ followSystemProxy: false })
+
+      // Subsequent ordinary toggles persist normally again.
+      await mgr.setFollowSystemProxy(true)
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toEqual({ followSystemProxy: true })
+    } finally {
+      unfreezeStoragePath(statePath)
+    }
+  })
+
+  it('recovers a frozen managed-proxy.json via resetFollowSystemProxy()', async () => {
+    const { mgr, statePath, corrupt } = createFrozenManagedProxy()
+    try {
+      expect(isStoragePathFrozen(statePath)).toBe(true)
+      await mgr.setFollowSystemProxy(false)
+      expect(mgr.getState().followSystemProxy).toBe(false)
+      expect(isStoragePathFrozen(statePath)).toBe(true)
+      expect(fs.readFileSync(statePath, 'utf8')).toBe(corrupt)
+
+      await mgr.resetFollowSystemProxy()
+      expect(mgr.getState().followSystemProxy).toBe(true)
+      expect(isStoragePathFrozen(statePath)).toBe(false)
+      expect(JSON.parse(fs.readFileSync(statePath, 'utf8'))).toEqual({ followSystemProxy: true })
+    } finally {
+      unfreezeStoragePath(statePath)
+    }
   })
 })
 

@@ -279,6 +279,14 @@ function createTestHarness(
 
   const engineCacheClears: string[] = []
   const faviconCacheClears = vi.fn()
+  const importFollowSystemProxy = vi.fn(async (enabled: boolean) => {
+    followSystemProxy = enabled
+    return { state: { followSystemProxy }, changed: true }
+  })
+  const resetFollowSystemProxy = vi.fn(async () => {
+    followSystemProxy = true
+    return { state: { followSystemProxy }, changed: true }
+  })
   const service = new DataManagementService({
     userDataDir,
     quickSiteFaviconService: { clearCache: faviconCacheClears },
@@ -288,10 +296,8 @@ function createTestHarness(
     profileManager,
     managedProxyManager: {
       getState: () => ({ followSystemProxy }),
-      setFollowSystemProxy: async (enabled) => {
-        followSystemProxy = enabled
-        return { state: { followSystemProxy }, changed: true }
-      },
+      importFollowSystemProxy,
+      resetFollowSystemProxy,
     },
     engineManager: {
       getInfo: () => ({
@@ -375,6 +381,8 @@ function createTestHarness(
     disposedRuntimes,
     engineCacheClears,
     faviconCacheClears,
+    importFollowSystemProxy,
+    resetFollowSystemProxy,
     getFollowSystemProxy: () => followSystemProxy,
   }
 }
@@ -679,7 +687,8 @@ describe('DataManagementService', () => {
       profileManager: base.profileManager,
       managedProxyManager: {
         getState: () => ({ followSystemProxy: true }),
-        setFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+        importFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+        resetFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
       },
       engineManager: {
         getInfo: () => ({
@@ -744,7 +753,8 @@ describe('DataManagementService', () => {
       profileManager: base.profileManager,
       managedProxyManager: {
         getState: () => ({ followSystemProxy: true }),
-        setFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+        importFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
+        resetFollowSystemProxy: async () => ({ state: { followSystemProxy: true }, changed: false }),
       },
       engineManager: {
         getInfo: () => ({
@@ -1296,8 +1306,12 @@ describe('DataManagementService Wave 2 safety', () => {
       profileManager: hA.profileManager,
       managedProxyManager: {
         getState: () => ({ followSystemProxy: true }),
-        setFollowSystemProxy: async (enabled) => ({
+        importFollowSystemProxy: async (enabled) => ({
           state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+        resetFollowSystemProxy: async () => ({
+          state: { followSystemProxy: true },
           changed: false,
         }),
       },
@@ -1347,8 +1361,12 @@ describe('DataManagementService Wave 2 safety', () => {
       profileManager: hB.profileManager,
       managedProxyManager: {
         getState: () => ({ followSystemProxy: true }),
-        setFollowSystemProxy: async (enabled) => ({
+        importFollowSystemProxy: async (enabled) => ({
           state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+        resetFollowSystemProxy: async () => ({
+          state: { followSystemProxy: true },
           changed: false,
         }),
       },
@@ -1394,8 +1412,12 @@ describe('DataManagementService Wave 2 safety', () => {
       profileManager: h.profileManager,
       managedProxyManager: {
         getState: () => ({ followSystemProxy: true }),
-        setFollowSystemProxy: async (enabled) => ({
+        importFollowSystemProxy: async (enabled) => ({
           state: { followSystemProxy: enabled },
+          changed: false,
+        }),
+        resetFollowSystemProxy: async () => ({
+          state: { followSystemProxy: true },
           changed: false,
         }),
       },
@@ -1522,5 +1544,38 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(
       exportedAlt?.floatingBall?.balls.find((b) => b.id === 'alt-tampered')?.iconImage,
     ).toBeUndefined()
+  })
+
+  it('delegates explicit import, browser reset, and factory reset to managedProxyManager recovery methods', async () => {
+    const dir = makeTempDir('data-mgmt-proxy-recovery-')
+    const h = createTestHarness(dir)
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: false })
+    exported.managedProxy = { followSystemProxy: false }
+
+    const importRes = await h.service.importBrowserConfigFromJsonText(JSON.stringify(exported), {
+      includeAccounts: false,
+    })
+    expect(importRes.ok).toBe(true)
+    expect(h.importFollowSystemProxy).toHaveBeenCalledTimes(1)
+    expect(h.importFollowSystemProxy).toHaveBeenCalledWith(false)
+    expect(h.resetFollowSystemProxy).not.toHaveBeenCalled()
+    expect(h.getFollowSystemProxy()).toBe(false)
+
+    h.importFollowSystemProxy.mockClear()
+    h.resetFollowSystemProxy.mockClear()
+    const resetRes = await h.service.resetBrowserSettings()
+    expect(resetRes.ok).toBe(true)
+    expect(h.resetFollowSystemProxy).toHaveBeenCalledTimes(1)
+    expect(h.importFollowSystemProxy).not.toHaveBeenCalled()
+    expect(h.getFollowSystemProxy()).toBe(true)
+
+    h.importFollowSystemProxy.mockClear()
+    h.resetFollowSystemProxy.mockClear()
+    const clearRes = await h.service.clearAllData({ clearEngineDiskCache: false })
+    expect(clearRes.ok).toBe(true)
+    expect(h.resetFollowSystemProxy).toHaveBeenCalledTimes(1)
+    expect(h.importFollowSystemProxy).not.toHaveBeenCalled()
+    expect(h.getFollowSystemProxy()).toBe(true)
   })
 })

@@ -160,7 +160,8 @@ export interface DataManagementServiceDeps {
   profileManager: ProfileManager
   managedProxyManager: {
     getState(): { followSystemProxy: boolean }
-    setFollowSystemProxy(enabled: boolean): Promise<unknown>
+    importFollowSystemProxy(enabled: boolean): Promise<unknown>
+    resetFollowSystemProxy(): Promise<unknown>
     invalidateAppliedCache?: () => void
   }
   engineManager: {
@@ -842,7 +843,9 @@ export class DataManagementService {
     }
 
     if (isPlainObject(parsed.managedProxy) && typeof parsed.managedProxy.followSystemProxy === 'boolean') {
-      await this.deps.managedProxyManager.setFollowSystemProxy(parsed.managedProxy.followSystemProxy)
+      await this.deps.managedProxyManager.importFollowSystemProxy(
+        parsed.managedProxy.followSystemProxy,
+      )
     }
 
     let accountCounts: { addedCount: number; updatedCount: number; skippedCount: number } | null =
@@ -899,7 +902,7 @@ export class DataManagementService {
       }
     }
 
-    await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+    await this.deps.managedProxyManager.resetFollowSystemProxy().catch(() => {})
     this.clearQuickSiteFavicons()
 
     return {
@@ -1041,7 +1044,7 @@ export class DataManagementService {
     this.deps.bookmarkManager.resetDefaults()
     this.deps.gestureManager.resetConfig()
     this.deps.appSettingsManager.resetToDefaults({ keepOnboardingCompleted: false })
-    await this.deps.managedProxyManager.setFollowSystemProxy(true).catch(() => {})
+    await this.deps.managedProxyManager.resetFollowSystemProxy().catch(() => {})
     this.clearQuickSiteFavicons()
 
     const defaultProfile = this.deps.profileManager.getDefaultProfile()

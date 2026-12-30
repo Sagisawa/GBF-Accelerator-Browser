@@ -255,10 +255,10 @@ export class ManagedProxyManager {
     return defaultFollow
   }
 
-  private persistFollowSetting(value: boolean): void {
+  private persistFollowSetting(value: boolean, force = false): void {
     try {
       const payload: PersistedManagedProxyConfig = { followSystemProxy: value }
-      writeJsonAtomicSync(this.statePath, payload, 2, { force: true })
+      writeJsonAtomicSync(this.statePath, payload, 2, force ? { force: true } : undefined)
     } catch {
       // Ignore persistence write errors
     }
@@ -342,6 +342,23 @@ export class ManagedProxyManager {
   }
 
   async setFollowSystemProxy(enabled: boolean): Promise<ManagedProxySyncResult> {
+    return this.applyFollowSystemProxy(enabled, false)
+  }
+
+  /** Explicit user config import: allowed to overwrite and unfreeze a quarantined file. */
+  async importFollowSystemProxy(enabled: boolean): Promise<ManagedProxySyncResult> {
+    return this.applyFollowSystemProxy(enabled, true)
+  }
+
+  /** Explicit user browser/factory reset: restores default `true` and unfreezes if needed. */
+  async resetFollowSystemProxy(): Promise<ManagedProxySyncResult> {
+    return this.applyFollowSystemProxy(true, true)
+  }
+
+  private async applyFollowSystemProxy(
+    enabled: boolean,
+    force: boolean,
+  ): Promise<ManagedProxySyncResult> {
     const info = this.getEngineInfo()
     if (info.mode !== 'spawned') {
       return { state: this.getState(), changed: false }
@@ -355,7 +372,7 @@ export class ManagedProxyManager {
     const next = Boolean(enabled)
     const toggled = this.followSystemProxy !== next
     this.followSystemProxy = next
-    this.persistFollowSetting(next)
+    this.persistFollowSetting(next, force)
 
     if (!next) {
       this.noteCode = null
