@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { createdWindows, ipcHandlers, ipcOnListeners, mockAppMetrics, MockBrowserWindow } = vi.hoisted(() => {
@@ -960,6 +962,40 @@ describe('diagnosticsSnapshotHelpers & nested environment sanitization', () => {
     const env = controller.getSnapshot().environment
     expect(env.gpuDevices?.[0]?.driverVersion).toContain('token=<redacted>')
     expect(env.gpuDevices?.[0]?.driverVersion).not.toContain('secretval')
+  })
+
+  it('exposes crashReporterEnabled and crashDumpCount while redacting os.homedir() in crashDumpsPath and crashReporterError', () => {
+    const rawCrashDir = path.join(os.homedir(), 'AppData', 'Roaming', 'GBF', 'CrashDumps')
+    const controller = makeController({
+      getEnvironment: () => ({
+        ...TEST_ENVIRONMENT,
+        crashReporterEnabled: true,
+        crashDumpsPath: rawCrashDir,
+        crashDumpCount: 3,
+        crashReporterError: null,
+      }),
+    })
+    const env = controller.getSnapshot().environment
+    expect(env.crashReporterEnabled).toBe(true)
+    expect(env.crashDumpCount).toBe(3)
+    expect(env.crashReporterError).toBeNull()
+    expect(env.crashDumpsPath).toContain('<home>')
+    expect(env.crashDumpsPath).toContain('CrashDumps')
+    expect(env.crashDumpsPath).not.toContain(os.homedir())
+
+    const failedController = makeController({
+      getEnvironment: () => ({
+        ...TEST_ENVIRONMENT,
+        crashReporterEnabled: false,
+        crashDumpsPath: null,
+        crashDumpCount: null,
+        crashReporterError: `EACCES: mkdir '${rawCrashDir}' failed`,
+      }),
+    })
+    const failedEnv = failedController.getSnapshot().environment
+    expect(failedEnv.crashReporterEnabled).toBe(false)
+    expect(failedEnv.crashReporterError).toContain('<home>')
+    expect(failedEnv.crashReporterError).not.toContain(os.homedir())
   })
 
   it('captures rare crash events into recentCrashEvents even while debug mode is off without polling or touching entries', () => {
