@@ -99,6 +99,76 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
     expect(updateIpcSpy).toHaveBeenCalledWith('ball-1', { keymap: '' })
   })
 
+  it('records bare right-click, suppresses contextmenu, rejects modified right-click, and toggles gesture hint', async () => {
+    const updateIpcSpy = vi.fn(async (ballId: string, patch: { keymap?: string }) => ({
+      ...store.floatingBallState,
+      balls: store.floatingBallState.balls.map((b) =>
+        b.id === ballId && patch.keymap !== undefined ? { ...b, keymap: patch.keymap } : { ...b },
+      ),
+    }))
+    Object.defineProperty(window, 'gbfShell', {
+      configurable: true,
+      writable: true,
+      value: {
+        setEngineLogStreamActive: vi.fn(),
+        updateFloatingBall: updateIpcSpy,
+      },
+    })
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive(createDefaultFloatingBallState())
+    store.gestureConfig = reactive({ ...store.gestureConfig, enabled: true })
+
+    const wrapper = mount(FloatingBallSettingsPanel, {
+      global: { plugins: [pinia] },
+    })
+
+    const btn = wrapper.get('[data-testid="floating-ball-shortcut-btn-ball-1"]')
+
+    // Shift + Right-Click is rejected while recording and its contextmenu is suppressed
+    await btn.trigger('click')
+    await btn.trigger('mousedown', { button: 2, shiftKey: true })
+    expect(updateIpcSpy).not.toHaveBeenCalled()
+    const shiftCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    btn.element.dispatchEvent(shiftCtx)
+    expect(shiftCtx.defaultPrevented).toBe(true)
+
+    // Bare Right-Click held longer than 400ms still suppresses paired contextmenu on release
+    const baseNow = Date.now() + 1000
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      nowSpy.mockReturnValue(baseNow)
+      await btn.trigger('mousedown', { button: 2 })
+      nowSpy.mockReturnValue(baseNow + 650)
+      window.dispatchEvent(new MouseEvent('mouseup', { button: 2, bubbles: true, cancelable: true }))
+      const rightCtx = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      btn.element.dispatchEvent(rightCtx)
+      expect(rightCtx.defaultPrevented).toBe(true)
+    } finally {
+      nowSpy.mockRestore()
+    }
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+
+    expect(updateIpcSpy).toHaveBeenCalledWith('ball-1', { keymap: '鼠标右键' })
+    expect(btn.text()).toContain('鼠标右键')
+
+    // Dynamic hint reflects Mouse Gestures enabled vs disabled
+    const hint = wrapper.get('[data-testid="floating-ball-shortcut-rightclick-hint-ball-1"]')
+    expect(hint.text()).toContain(
+      translate('zh', 'settings.floatingBall.shortcutRightClickWithGestures'),
+    )
+
+    store.gestureConfig.enabled = false
+    await wrapper.vm.$nextTick()
+    expect(hint.text()).toContain(translate('zh', 'settings.floatingBall.shortcutRightClickDirect'))
+
+    wrapper.unmount()
+  })
+
   it('switches displayMode per ball between overlay and toolbar and hides overlay-only controls for pinned balls', async () => {
     const updateBallSpy = vi.fn(
       async (ballId: string, patch: { displayMode?: 'overlay' | 'toolbar' }) => ({

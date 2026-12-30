@@ -19,6 +19,7 @@ import {
   mapBeforeMouseButton,
   mapKeyTextToMouseButtonKey,
   MOUSE_UP_SUPPRESS_TTL_MS,
+  queryHardwareShiftPressed,
   type SuppressedMouseButtonKey,
 } from '../../src/main/mouseKeymapHelper'
 
@@ -190,5 +191,112 @@ describe('mouseKeymapHelper', () => {
 
     bookmarkManager.dispose()
     floatingBallManager.dispose()
+  })
+
+  it('resolves hardware Shift state with explicit modifiers -> native query -> fallback priority', () => {
+    expect(
+      queryHardwareShiftPressed(['shift'], false, {
+        platform: 'win32',
+        queryWin: () => false,
+      }),
+    ).toBe(true)
+    expect(
+      queryHardwareShiftPressed(undefined, false, {
+        platform: 'win32',
+        queryWin: () => true,
+      }),
+    ).toBe(true)
+    expect(
+      queryHardwareShiftPressed(undefined, true, {
+        platform: 'win32',
+        queryWin: () => false,
+      }),
+    ).toBe(false)
+    expect(
+      queryHardwareShiftPressed(undefined, true, {
+        platform: 'win32',
+        queryWin: () => null,
+      }),
+    ).toBe(true)
+    expect(
+      queryHardwareShiftPressed(undefined, false, {
+        platform: 'darwin',
+        queryMac: () => true,
+      }),
+    ).toBe(true)
+    expect(
+      queryHardwareShiftPressed(undefined, true, {
+        platform: 'linux',
+      }),
+    ).toBe(true)
+  })
+
+  it('forwards right-click options to floatingBallManager after bookmarkManager declines right-click', () => {
+    const bookmarkHandle = vi.fn(() => false)
+    const floatingBallHandle = vi.fn(() => true)
+    const rightDown = { type: 'mouseDown' as const, button: 'right' as const, x: 12, y: 12 }
+
+    expect(
+      dispatchBeforeMouseKeymap({
+        mouse: rightDown,
+        source: 'game',
+        runtimeId: 'default',
+        deferRightClickToGesture: true,
+        disableRightClick: false,
+        bookmarkManager: {
+          isHoverBindPending: () => false,
+          shouldDeferBeforeMouseEvent: () => false,
+          handleBeforeMouseEvent: bookmarkHandle,
+        },
+        floatingBallManager: {
+          shouldDeferBeforeMouseEvent: () => false,
+          handleBeforeMouseEvent: floatingBallHandle,
+        },
+      }),
+    ).toBe(true)
+    expect(bookmarkHandle).toHaveBeenCalledTimes(1)
+    expect(floatingBallHandle).toHaveBeenCalledWith(rightDown, 'game', 'default', {
+      deferRightClickToGesture: true,
+      disableRightClick: false,
+    })
+
+    // External companion tabs pass disableRightClick: true
+    floatingBallHandle.mockClear()
+    dispatchBeforeMouseKeymap({
+      mouse: rightDown,
+      source: 'game',
+      runtimeId: 'external-tab',
+      disableRightClick: true,
+      floatingBallManager: {
+        shouldDeferBeforeMouseEvent: () => false,
+        handleBeforeMouseEvent: floatingBallHandle,
+      },
+    })
+    expect(floatingBallHandle).toHaveBeenCalledWith(rightDown, 'game', 'external-tab', {
+      deferRightClickToGesture: undefined,
+      disableRightClick: true,
+    })
+
+    // High-frequency mouseMove short-circuits before touching either manager
+    bookmarkHandle.mockClear()
+    floatingBallHandle.mockClear()
+    expect(
+      dispatchBeforeMouseKeymap({
+        mouse: { type: 'mouseMove', button: 'right', x: 20, y: 20 },
+        source: 'game',
+        runtimeId: 'default',
+        bookmarkManager: {
+          isHoverBindPending: () => false,
+          shouldDeferBeforeMouseEvent: () => false,
+          handleBeforeMouseEvent: bookmarkHandle,
+        },
+        floatingBallManager: {
+          shouldDeferBeforeMouseEvent: () => false,
+          handleBeforeMouseEvent: floatingBallHandle,
+        },
+      }),
+    ).toBe(false)
+    expect(bookmarkHandle).not.toHaveBeenCalled()
+    expect(floatingBallHandle).not.toHaveBeenCalled()
   })
 })

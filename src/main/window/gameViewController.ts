@@ -91,12 +91,14 @@ export interface GameViewCallbacks {
   trackPopupWindow(popup: BrowserWindow, options?: { usesAppIcon?: boolean }): void
   onBeforeInputEvent?(input: Electron.Input, source: 'game' | 'shell'): boolean
   onBeforeMouseEvent?(mouse: Electron.MouseInputEvent, source: 'game' | 'shell'): boolean
+  onNativeRightButtonEvent?(phase: 'down' | 'up'): void
   onShouldSuppressContextMenu?(): boolean
   onDeferContextMenu?(showMenu: () => void, options?: { deferOnMouseDown?: boolean }): boolean
   isGestureEnabled?(): boolean
   onGesturePointerEvent?(phase: GesturePointerPhase): void
   onGestureCancel?(): void
   onGameInputFocusReset?(): void
+  onGameWebContentsBlur?(): void
   onOverlayBoundsChanged?(): void
   onGameWebContentsCreated?(wc: WebContents): void
   onContextMenuAction?(
@@ -795,6 +797,12 @@ export class GameViewController {
       }
     })
     wc.on('before-mouse-event', (event, mouse) => {
+      if (
+        (mouse.button as string | undefined) === 'right' &&
+        (mouse.type === 'mouseDown' || mouse.type === 'mouseUp')
+      ) {
+        this.callbacks.onNativeRightButtonEvent?.(mouse.type === 'mouseDown' ? 'down' : 'up')
+      }
       this.beforeMouseGestureTracker.handleBeforeMouseEvent(mouse)
       if (this.callbacks.onBeforeMouseEvent?.(mouse, 'game')) {
         event.preventDefault()
@@ -965,6 +973,7 @@ export class GameViewController {
     })
     wc.on('blur', () => {
       this.beforeMouseGestureTracker.cancel()
+      this.callbacks.onGameWebContentsBlur?.()
       this.syncTrackpadSwipeOverlay()
     })
 

@@ -479,6 +479,10 @@ describe('FloatingBallManager', () => {
     expect(sanitizeFloatingBallKeymap('Num0')).toBe('0')
     expect(sanitizeFloatingBallKeymap('Num+')).toBe('Num+')
     expect(sanitizeFloatingBallKeymap('鼠标左键')).toBe('')
+    expect(sanitizeFloatingBallKeymap('Shift+鼠标左键')).toBe('')
+    expect(sanitizeFloatingBallKeymap('鼠标右键')).toBe('鼠标右键')
+    expect(sanitizeFloatingBallKeymap('Shift+鼠标右键')).toBe('')
+    expect(sanitizeFloatingBallKeymap('Ctrl+鼠标右键')).toBe('')
     expect(sanitizeFloatingBallKeymap('鼠标侧键1')).toBe('鼠标侧键1')
 
     const sanitized = sanitizeFloatingBallState({
@@ -487,12 +491,14 @@ describe('FloatingBallManager', () => {
         { id: 'b1', name: 'One', keymap: 'F2' },
         { id: 'b2', name: 'Two', keymap: 'F2' },
         { id: 'b3', name: 'Three', keymap: '鼠标右键' },
+        { id: 'b4', name: 'Four', keymap: '鼠标右键' },
+        { id: 'b5', name: 'Five', keymap: 'Shift+鼠标右键' },
       ],
     })
-    expect(sanitized.balls.map((b) => b.keymap)).toEqual(['F2', '', ''])
+    expect(sanitized.balls.map((b) => b.keymap)).toEqual(['F2', '', '鼠标右键', '', ''])
 
     const reassigned = assignFloatingBallKeymap(sanitized.balls, 'b2', 'F2')
-    expect(reassigned.map((b) => b.keymap)).toEqual(['', 'F2', ''])
+    expect(reassigned.map((b) => b.keymap)).toEqual(['', 'F2', '鼠标右键', '', ''])
 
     const legacyReassigned = assignFloatingBallKeymap(
       [
@@ -788,5 +794,160 @@ describe('FloatingBallManager', () => {
 
     mgr.dispose()
     reloaded.dispose()
+  })
+
+  it('supports bare right-click shortcut with gesture deferral, Shift escape hatch, and focus/URL guards', () => {
+    const dir = makeTempDir('fb-right-click-')
+    let shiftDown = false
+    const mgr = new FloatingBallManager({
+      profileDataDir: dir,
+      isShiftPressed: (mods, fallback) =>
+        Boolean(mods?.includes('shift')) || shiftDown || Boolean(fallback),
+    })
+    const mainOv = createMockOverlay()
+    const mainHandlers = createMockHandlers('https://game.granbluefantasy.jp/#quest/assist')
+    mgr.registerRuntime('default', mainOv.overlay, mainHandlers.handlers)
+
+    const ballId = mgr.getState().balls[0].id
+    mgr.updateBall(ballId, { keymap: '鼠标右键' })
+    expect(mgr.hasActiveRightClickKeymap('default')).toBe(true)
+
+    // Empty ball still consumes bare right-click and shows empty feedback toast
+    const rightDown = { type: 'mouseDown' as const, button: 'right' as const, x: 10, y: 10 }
+    const rightUp = { type: 'mouseUp' as const, button: 'right' as const, x: 10, y: 10 }
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        deferRightClickToGesture: false,
+      }),
+    ).toBe(true)
+    expect(mainOv.feedbacks.at(-1)?.kind).toBe('empty')
+    expect(mgr.handleBeforeMouseEvent(rightUp, 'game', 'default')).toBe(true)
+    expect(mgr.shouldSuppressContextMenu('default')).toBe(true)
+    // Consumed once -> second check returns false
+    expect(mgr.shouldSuppressContextMenu('default')).toBe(false)
+
+    // Save a URL and move to another game route
+    mgr.saveCurrentUrl(ballId, 'default')
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+
+    // Gestures disabled: mouseDown immediately navigates and suppresses mouseUp + context menu
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        deferRightClickToGesture: false,
+      }),
+    ).toBe(true)
+    expect(mainHandlers.navigated).toEqual(['https://game.granbluefantasy.jp/#quest/assist'])
+    expect(mgr.handleBeforeMouseEvent(rightUp, 'game', 'default')).toBe(true)
+    expect(mgr.shouldSuppressContextMenu('default')).toBe(true)
+
+    // Gestures enabled: handleBeforeMouseEvent defers to gesture tap callback
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        deferRightClickToGesture: true,
+      }),
+    ).toBe(false)
+    expect(mainHandlers.navigated).toHaveLength(1)
+    expect(mgr.tryHandleRightClickTap('default')).toBe(true)
+    expect(mainHandlers.navigated).toHaveLength(2)
+
+    // Shift escape hatch bypasses both direct mode and gesture tap, and clears stale menu suppression
+    expect(mgr.getRightClickGestureState('default')).toBe('active')
+    shiftDown = true
+    expect(mgr.getRightClickGestureState('default')).toBe('bypass')
+    expect(mgr.shouldBypassRightClickGesture('default')).toBe(true)
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        deferRightClickToGesture: false,
+      }),
+    ).toBe(false)
+    expect(mgr.tryHandleRightClickTap('default')).toBe(false)
+    expect(mgr.shouldSuppressContextMenu('default')).toBe(false)
+    shiftDown = false
+
+    // Fallback Shift tracking via before-input-event + resetInputTracking
+    mgr.handleBeforeInputEvent(
+      {
+        type: 'keyDown',
+        key: 'Shift',
+        code: 'ShiftLeft',
+        alt: false,
+        control: false,
+        shift: true,
+        meta: false,
+        location: 1,
+        isAutoRepeat: false,
+        isComposing: false,
+        modifiers: ['shift'],
+      },
+      'game',
+      'default',
+    )
+    expect(mgr.shouldBypassRightClickGesture('default')).toBe(true)
+    expect(mgr.tryHandleRightClickTap('default')).toBe(false)
+    mgr.resetInputTracking('default')
+    expect(mgr.shouldBypassRightClickGesture('default')).toBe(false)
+
+    // Input focus guard yields to native context menu
+    mgr.setGameInputFocused(true, 'default')
+    expect(mgr.hasActiveRightClickKeymap('default')).toBe(false)
+    expect(mgr.getRightClickGestureState('default')).toBe('inactive')
+    expect(mgr.tryHandleRightClickTap('default')).toBe(false)
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        deferRightClickToGesture: false,
+      }),
+    ).toBe(false)
+    mgr.setGameInputFocused(false, 'default')
+
+    // External non-game URLs, blank tabs, and OAuth login pages all yield to native context menu
+    for (const nonGameUrl of [
+      'https://gbf.wiki/Main_Page',
+      'about:blank',
+      '',
+      'https://connect.mobage.jp/login',
+    ]) {
+      mainHandlers.setUrl(nonGameUrl)
+      expect(mgr.hasActiveRightClickKeymap('default')).toBe(false)
+      expect(mgr.tryHandleRightClickTap('default')).toBe(false)
+      expect(
+        mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+          deferRightClickToGesture: false,
+        }),
+      ).toBe(false)
+    }
+    mainHandlers.setUrl('https://game.granbluefantasy.jp/#mypage')
+
+    // Explicit disableRightClick (used by external companion tabs) never hijacks right-click even on a GBF URL
+    expect(
+      mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+        disableRightClick: true,
+      }),
+    ).toBe(false)
+
+    // Holding right-click longer than 450ms in direct mode still suppresses context-menu on mouseUp
+    const nowSpy = vi.spyOn(Date, 'now')
+    try {
+      nowSpy.mockReturnValue(10_000)
+      expect(
+        mgr.handleBeforeMouseEvent(rightDown, 'game', 'default', {
+          deferRightClickToGesture: false,
+        }),
+      ).toBe(true)
+      // Release 700ms later (past the initial 450ms down window, within 10s mouseUp TTL)
+      nowSpy.mockReturnValue(10_700)
+      expect(mgr.handleBeforeMouseEvent(rightUp, 'game', 'default')).toBe(true)
+      nowSpy.mockReturnValue(10_750)
+      expect(mgr.shouldSuppressContextMenu('default')).toBe(true)
+    } finally {
+      nowSpy.mockRestore()
+    }
+
+    // Master toggle off yields to native context menu
+    mgr.updateConfig({ enabled: false })
+    expect(mgr.hasActiveRightClickKeymap('default')).toBe(false)
+    expect(mgr.tryHandleRightClickTap('default')).toBe(false)
+
+    mgr.dispose()
   })
 })

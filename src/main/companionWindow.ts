@@ -1398,6 +1398,7 @@ export class CompanionWindowManager {
       this.parkEntryGameViewForMinimize(entry)
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -1408,6 +1409,7 @@ export class CompanionWindowManager {
       this.stopEntryTopChromeMotion(entry)
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -1419,6 +1421,7 @@ export class CompanionWindowManager {
     win.on('blur', () => {
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -1724,6 +1727,11 @@ export class CompanionWindowManager {
           entry: this.getDefaultGameEntry(),
         })
         this.open({ url: targetUrl })
+      },
+      rightClickTap: {
+        getState: () =>
+          this.floatingBallManager?.getRightClickGestureState(entry.runtimeKey) ?? 'inactive',
+        onTap: () => this.floatingBallManager?.tryHandleRightClickTap(entry.runtimeKey) ?? false,
       },
     })
 
@@ -2220,6 +2228,7 @@ export class CompanionWindowManager {
     wc.on('did-start-navigation', (_e, _url, isInPlace, isMainFrame) => {
       if (!isMainFrame || isInPlace) return
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
     })
 
@@ -2320,12 +2329,14 @@ export class CompanionWindowManager {
 
     wc.on('before-mouse-event', (event, mouse) => {
       if (
+        (mouse.type === 'mouseDown' || mouse.type === 'mouseUp') &&
         dispatchBeforeMouseKeymap({
           mouse,
           source: 'game',
           runtimeId: entry.runtimeKey,
           bookmarkManager: this.bookmarkManager,
           floatingBallManager: this.floatingBallManager,
+          disableRightClick: true,
         })
       ) {
         event.preventDefault()
@@ -2401,6 +2412,7 @@ export class CompanionWindowManager {
       cancelModifierGesture(entry.runtimeKey)
       this.bookmarkManager?.setGameInputFocused(false, entry.runtimeKey)
       this.floatingBallManager?.setGameInputFocused(false, entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       setModifierGestureInputFocused(entry.runtimeKey, false)
       this.bookmarkManager?.syncOverlay(entry.runtimeKey)
       this.floatingBallManager?.syncOverlay(entry.runtimeKey)
@@ -2415,6 +2427,7 @@ export class CompanionWindowManager {
     })
     wc.on('blur', () => {
       entry.beforeMouseGestureTracker.cancel()
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       if (entry.disposeTrackpadSwipe) {
         syncTrackpadSwipeTargetOverlay(`companion:${entry.runtimeKey}`)
       }
@@ -2578,14 +2591,23 @@ export class CompanionWindowManager {
       }
     })
     wc.on('before-mouse-event', (event, mouse) => {
+      const isButtonPressOrRelease = mouse.type === 'mouseDown' || mouse.type === 'mouseUp'
+      if (isButtonPressOrRelease && (mouse.button as string | undefined) === 'right') {
+        this.gestureManager?.noteNativeRightButtonEvent(
+          mouse.type === 'mouseDown' ? 'down' : 'up',
+          entry.runtimeKey,
+        )
+      }
       entry.beforeMouseGestureTracker.handleBeforeMouseEvent(mouse)
       if (
+        isButtonPressOrRelease &&
         dispatchBeforeMouseKeymap({
           mouse,
           source: 'game',
           runtimeId: entry.runtimeKey,
           bookmarkManager: this.bookmarkManager,
           floatingBallManager: this.floatingBallManager,
+          deferRightClickToGesture: this.gestureManager?.isEnabled() ?? false,
         })
       ) {
         event.preventDefault()
@@ -2606,7 +2628,12 @@ export class CompanionWindowManager {
       ) {
         return
       }
-      if (this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey)) return
+      if (
+        this.gestureManager?.shouldSuppressContextMenu(entry.runtimeKey) ||
+        this.floatingBallManager?.shouldSuppressContextMenu(entry.runtimeKey)
+      ) {
+        return
+      }
       showMenu()
     })
   }
@@ -3916,6 +3943,7 @@ export class CompanionWindowManager {
       if (entry.win.isDestroyed()) continue
       entry.beforeMouseGestureTracker.reset()
       this.gestureManager?.cancelActiveGesture(entry.runtimeKey)
+      this.floatingBallManager?.resetInputTracking(entry.runtimeKey)
       cancelModifierGesture(entry.runtimeKey)
       entry.overlayCoord.hideOverlaysForBossKey(muteOnHide)
       entry.overlayCoord.hidePopupsForBossKey(muteOnHide)

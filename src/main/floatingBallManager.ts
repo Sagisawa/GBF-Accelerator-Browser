@@ -12,6 +12,7 @@ import {
   describeKeyboardKey,
   formatBookmarkKeymapLabel,
   isUnsupportedMouseKeymap,
+  RIGHT_CLICK_KEYMAP,
 } from '@shared/bookmarks'
 import {
   assignFloatingBallKeymap,
@@ -40,7 +41,7 @@ import {
   type FloatingBallState,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
-import type { AppLanguage, AppTheme } from '@shared/types'
+import { isGBFGamePageHost, type AppLanguage, type AppTheme } from '@shared/types'
 import {
   AtomicJsonWriter,
   isPlainJsonObject,
@@ -54,9 +55,34 @@ import {
   isRecentMouseAppCommand,
   mapBeforeMouseButton,
   mapKeyTextToMouseButtonKey,
+  MOUSE_UP_SUPPRESS_TTL_MS,
+  queryHardwareShiftPressed,
+  RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS,
+  type FloatingBallBeforeMouseOptions,
   type MouseBaseKey,
+  type RightClickGestureState,
   type SuppressedMouseButtonKey,
 } from './mouseKeymapHelper'
+
+/**
+ * Only actual GBF game pages (`http(s)` on a known GBF game host) may trigger the bare
+ * right-click floating-ball shortcut. Blank pages (`about:blank`), error pages, external OAuth
+ * login pages (e.g. Mobage/GREE/DMM), and external websites always keep the native context menu.
+ */
+function isRightClickEligibleGameUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string') return false
+  const trimmed = rawUrl.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return false
+    }
+    return isGBFGamePageHost(parsed.hostname)
+  } catch {
+    return false
+  }
+}
 
 export type { FloatingBallNavigateResult, FloatingBallSaveResult }
 
@@ -82,8 +108,11 @@ interface RuntimeFloatingBallContext {
   overlay: FloatingBallOverlayPort
   handlers: FloatingBallRuntimeHandlers
   gameInputFocused: boolean
+  trackedShiftPressed: boolean
   lastMouseTrigger: { keyText: string; at: number } | null
   suppressedMouseButtons: Map<SuppressedMouseButtonKey, number>
+  suppressedRightMouseUpAt: number | null
+  suppressContextMenuUntil: number
 }
 
 export class FloatingBallManager {
@@ -94,6 +123,10 @@ export class FloatingBallManager {
   private readonly getTheme: () => AppTheme
   private readonly onStateChanged?: (state: FloatingBallState) => void
   private readonly onCorruptStorage?: (report: CorruptJsonFileReport) => void
+  private readonly isShiftPressed: (
+    modifiers?: readonly string[],
+    fallbackShiftPressed?: boolean,
+  ) => boolean
   private state: FloatingBallState
   private nextFeedbackId = 1
 
@@ -104,6 +137,7 @@ export class FloatingBallManager {
     onStateChanged?: (state: FloatingBallState) => void
     persistDebounceMs?: number
     onCorruptStorage?: (report: CorruptJsonFileReport) => void
+    isShiftPressed?: (modifiers?: readonly string[], fallbackShiftPressed?: boolean) => boolean
   }) {
     this.storePath = path.join(options.profileDataDir, 'floating-ball.json')
     this.writer = new AtomicJsonWriter<FloatingBallState>(this.storePath, {
@@ -113,6 +147,7 @@ export class FloatingBallManager {
     this.getTheme = options.getTheme ?? (() => 'light')
     this.onStateChanged = options.onStateChanged
     this.onCorruptStorage = options.onCorruptStorage
+    this.isShiftPressed = options.isShiftPressed ?? queryHardwareShiftPressed
     this.state = this.loadState()
   }
 
@@ -126,8 +161,11 @@ export class FloatingBallManager {
       overlay,
       handlers,
       gameInputFocused: false,
+      trackedShiftPressed: false,
       lastMouseTrigger: null,
       suppressedMouseButtons: new Map(),
+      suppressedRightMouseUpAt: null,
+      suppressContextMenuUntil: 0,
     })
     this.syncOverlay(runtimeId)
   }
@@ -519,6 +557,12 @@ export class FloatingBallManager {
     ctx.gameInputFocused = Boolean(focused)
   }
 
+  resetInputTracking(runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+    ctx.trackedShiftPressed = false
+  }
+
   private findActiveBallByKeymap(keymap: string): FloatingBallItem | null {
     const cleaned = keymap.trim()
     if (!this.state.enabled || !cleaned) return null
@@ -529,14 +573,84 @@ export class FloatingBallManager {
     return Boolean(this.findActiveBallByKeymap(keymap))
   }
 
+  private resolveRightClickContext(
+    runtimeId?: string,
+  ): { ctx: RuntimeFloatingBallContext; ball: FloatingBallItem } | null {
+    const ball = this.findActiveBallByKeymap(RIGHT_CLICK_KEYMAP)
+    if (!ball) return null
+    const ctx = this.resolveContext(runtimeId)
+    if (
+      !ctx ||
+      ctx.gameInputFocused ||
+      !isRightClickEligibleGameUrl(ctx.handlers.getCurrentGameUrl())
+    ) {
+      return null
+    }
+    return { ctx, ball }
+  }
+
+  hasActiveRightClickKeymap(runtimeId?: string): boolean {
+    return this.resolveRightClickContext(runtimeId) !== null
+  }
+
+  getRightClickGestureState(runtimeId?: string): RightClickGestureState {
+    const resolved = this.resolveRightClickContext(runtimeId)
+    if (!resolved) return 'inactive'
+    if (this.isShiftPressed(undefined, resolved.ctx.trackedShiftPressed)) {
+      resolved.ctx.suppressContextMenuUntil = 0
+      return 'bypass'
+    }
+    return 'active'
+  }
+
+  shouldBypassRightClickGesture(runtimeId?: string): boolean {
+    return this.getRightClickGestureState(runtimeId) === 'bypass'
+  }
+
+  tryHandleRightClickTap(runtimeId?: string, modifiers?: readonly string[]): boolean {
+    const resolved = this.resolveRightClickContext(runtimeId)
+    if (!resolved) return false
+    if (this.isShiftPressed(modifiers, resolved.ctx.trackedShiftPressed)) {
+      resolved.ctx.suppressContextMenuUntil = 0
+      return false
+    }
+    this.navigateSaved(resolved.ball.id, resolved.ctx.runtimeId)
+    return true
+  }
+
+  shouldSuppressContextMenu(runtimeId?: string): boolean {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+    if (Date.now() <= ctx.suppressContextMenuUntil) {
+      ctx.suppressContextMenuUntil = 0
+      return true
+    }
+    return false
+  }
+
   handleBeforeInputEvent(input: Input, source: 'game' | 'shell', runtimeId?: string): boolean {
+    if (source !== 'game') {
+      return false
+    }
+    if (input.key === 'Shift') {
+      if (!input.isAutoRepeat) {
+        const ctx = this.resolveContext(runtimeId)
+        if (ctx) {
+          ctx.trackedShiftPressed = input.type === 'keyDown'
+        }
+      }
+      return false
+    }
     if (input.type !== 'keyDown' || input.isAutoRepeat) {
       return false
     }
-    if (source !== 'game' || !this.state.enabled) {
+    const ctx = this.resolveContext(runtimeId)
+    if (ctx && typeof input.shift === 'boolean') {
+      ctx.trackedShiftPressed = input.shift
+    }
+    if (!this.state.enabled) {
       return false
     }
-    const ctx = this.resolveContext(runtimeId)
     if (!ctx || ctx.gameInputFocused || isExternalBrowsingUrl(ctx.handlers.getCurrentGameUrl())) {
       return false
     }
@@ -600,11 +714,55 @@ export class FloatingBallManager {
     return this.hasModifiedMouseKeymap(mapped.baseKey)
   }
 
+  private handleBeforeRightMouseEvent(
+    mouse: MouseInputEvent,
+    source: 'game' | 'shell',
+    runtimeId?: string,
+    options?: FloatingBallBeforeMouseOptions,
+  ): boolean {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return false
+
+    if (mouse.type === 'mouseUp') {
+      const suppressedAt = ctx.suppressedRightMouseUpAt
+      ctx.suppressedRightMouseUpAt = null
+      if (suppressedAt !== null && Date.now() - suppressedAt <= MOUSE_UP_SUPPRESS_TTL_MS) {
+        ctx.suppressContextMenuUntil = Date.now() + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
+        return true
+      }
+      return false
+    }
+
+    if (mouse.type !== 'mouseDown') return false
+
+    if (source !== 'game' || options?.disableRightClick || options?.deferRightClickToGesture) {
+      ctx.suppressedRightMouseUpAt = null
+      ctx.suppressContextMenuUntil = 0
+      return false
+    }
+
+    if (this.tryHandleRightClickTap(ctx.runtimeId, mouse.modifiers)) {
+      const now = Date.now()
+      ctx.suppressedRightMouseUpAt = now
+      ctx.suppressContextMenuUntil = now + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
+      return true
+    }
+
+    ctx.suppressedRightMouseUpAt = null
+    ctx.suppressContextMenuUntil = 0
+    return false
+  }
+
   handleBeforeMouseEvent(
     mouse: MouseInputEvent,
     source: 'game' | 'shell',
     runtimeId?: string,
+    options?: FloatingBallBeforeMouseOptions,
   ): boolean {
+    if ((mouse.button as string | undefined) === 'right') {
+      return this.handleBeforeRightMouseEvent(mouse, source, runtimeId, options)
+    }
+
     const mapped = mapBeforeMouseButton(mouse.button as string | undefined)
     if (!mapped) return false
 

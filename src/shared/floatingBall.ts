@@ -250,7 +250,7 @@ export function sanitizeFloatingBallName(raw: unknown, fallback: string): string
 export function sanitizeFloatingBallKeymap(raw: unknown): string {
   if (typeof raw !== 'string') return ''
   const trimmed = normalizeLegacyNumpadDigitKeymap(raw.trim().slice(0, 32))
-  if (!trimmed || isUnsupportedMouseKeymap(trimmed)) return ''
+  if (!trimmed || isUnsupportedMouseKeymap(trimmed, { allowRightClick: true })) return ''
   return trimmed
 }
 

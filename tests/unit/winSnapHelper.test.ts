@@ -7,6 +7,7 @@ import {
   moveWinWindowByDelta,
   performWinWindowDrag,
   queryWinSecondaryMouseButtonPressed,
+  queryWinShiftKeyPressed,
   queryWinWindowArranged,
   queryWinWindowFrameInsets,
   registerWinCursorMoveListener,
@@ -939,6 +940,42 @@ describe('winSnapHelper', () => {
           setMaximizeHitRect: vi.fn(() => true),
           detachMaximizeHitTest: vi.fn(() => true),
           isSecondaryMouseButtonPressed: () => {
+            throw new Error('native error')
+          },
+        }),
+      }),
+    ).toBeNull()
+  })
+
+  it('queries physical Shift key state safely via queryWinShiftKeyPressed', () => {
+    expect(
+      queryWinShiftKeyPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isShiftKeyPressed: () => true,
+        }),
+      }),
+    ).toBe(true)
+    expect(
+      queryWinShiftKeyPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isShiftKeyPressed: () => false,
+        }),
+      }),
+    ).toBe(false)
+    expect(queryWinShiftKeyPressed({ loadAddon: () => null })).toBeNull()
+    expect(
+      queryWinShiftKeyPressed({
+        loadAddon: () => ({
+          attachMaximizeHitTest: vi.fn(() => true),
+          setMaximizeHitRect: vi.fn(() => true),
+          detachMaximizeHitTest: vi.fn(() => true),
+          isShiftKeyPressed: () => {
             throw new Error('native error')
           },
         }),

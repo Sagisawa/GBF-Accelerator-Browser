@@ -457,12 +457,25 @@ describe('bookmarks', () => {
   it('formats mouse middle and side buttons and handles runtime mouse triggers without double firing', () => {
     expect(describeMouseButton({ button: 0 })).toBe('')
     expect(describeMouseButton({ button: 2 })).toBe('')
+    expect(describeMouseButton({ button: 2 }, { allowRightClick: true })).toBe('鼠标右键')
+    expect(
+      describeMouseButton({ button: 2, shiftKey: true }, { allowRightClick: true }),
+    ).toBe('')
+    expect(
+      describeMouseButton({ button: 2, ctrlKey: true }, { allowRightClick: true }),
+    ).toBe('')
     expect(describeMouseButton({ button: 1 })).toBe('鼠标中键')
     expect(describeMouseButton({ button: 3 })).toBe('鼠标侧键1')
     expect(describeMouseButton({ button: 4, ctrlKey: true })).toBe('Ctrl+鼠标侧键2')
     expect(formatBookmarkKeymapBadge('鼠标中键')).toBe('中键')
+    expect(formatBookmarkKeymapBadge('鼠标右键', 'zh')).toBe('右键')
+    expect(formatBookmarkKeymapBadge('鼠标右键', 'en')).toBe('Right')
+    expect(formatBookmarkKeymapBadge('鼠标右键', 'ja')).toBe('右')
     expect(formatBookmarkKeymapBadge('鼠标侧键1')).toBe('下侧')
     expect(formatBookmarkKeymapBadge('Ctrl+鼠标侧键2')).toBe('Ctrl+上侧')
+    expect(formatBookmarkKeymapLabel('鼠标右键', 'zh')).toBe('鼠标右键')
+    expect(formatBookmarkKeymapLabel('鼠标右键', 'en')).toBe('Mouse Right')
+    expect(formatBookmarkKeymapLabel('鼠标右键', 'ja')).toBe('マウス右ボタン')
     expect(formatBookmarkKeymapLabel('鼠标侧键1', 'zh')).toBe('鼠标下侧键')
     expect(formatBookmarkKeymapLabel('鼠标侧键2', 'zh')).toBe('鼠标上侧键')
     expect(formatBookmarkKeymapLabel('鼠标侧键1', 'en')).toBe('Mouse Lower Side')

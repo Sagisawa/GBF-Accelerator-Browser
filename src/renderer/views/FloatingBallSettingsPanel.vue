@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import {
   AlertTriangle,
   Bookmark,
   CircleDot,
+  Info,
   Keyboard,
   Navigation,
   Plus,
@@ -15,6 +16,7 @@ import {
   describeKeyboardKey,
   describeMouseButton,
   formatBookmarkKeymapLabel,
+  RIGHT_CLICK_KEYMAP,
 } from '@shared/bookmarks'
 import {
   FLOATING_BALL_MAX_COUNT,
@@ -51,6 +53,36 @@ const activeCount = computed(() => balls.value.filter((b) => b.enabled).length)
 const canAddMore = computed(() => balls.value.length < FLOATING_BALL_MAX_COUNT)
 const confirmDeleteBallId = ref<string | null>(null)
 const capturingBallId = ref<string | null>(null)
+let suppressRightClickUntilRelease = false
+let suppressNextContextMenuUntil = 0
+let detachRightClickReleaseListener: (() => void) | null = null
+
+function clearRightClickReleaseListener(): void {
+  detachRightClickReleaseListener?.()
+  detachRightClickReleaseListener = null
+}
+
+function armRightClickContextMenuGuard(): void {
+  clearRightClickReleaseListener()
+  suppressRightClickUntilRelease = true
+  suppressNextContextMenuUntil = Date.now() + 400
+  const onWindowMouseUp = (ev: MouseEvent) => {
+    if (ev.button !== 2) return
+    clearRightClickReleaseListener()
+    suppressRightClickUntilRelease = false
+    suppressNextContextMenuUntil = Date.now() + 400
+  }
+  window.addEventListener('mouseup', onWindowMouseUp, { capture: true })
+  detachRightClickReleaseListener = () => {
+    window.removeEventListener('mouseup', onWindowMouseUp, { capture: true })
+  }
+}
+
+onUnmounted(() => {
+  clearRightClickReleaseListener()
+  suppressRightClickUntilRelease = false
+  suppressNextContextMenuUntil = 0
+})
 
 function formatKeymapLabel(keymap: string): string {
   return formatBookmarkKeymapLabel(keymap, store.appSettings.language)
@@ -113,14 +145,27 @@ function onBallKeyCaptureKeyDown(ballId: string, event: KeyboardEvent): void {
 
 function onBallKeyCaptureMouseDown(ballId: string, event: MouseEvent): void {
   if (capturingBallId.value !== ballId) return
-  const formatted = describeMouseButton({
-    button: event.button,
-    ctrlKey: event.ctrlKey,
-    altKey: event.altKey,
-    shiftKey: event.shiftKey,
-    metaKey: event.metaKey,
-  })
-  if (!formatted) return
+  const formatted = describeMouseButton(
+    {
+      button: event.button,
+      ctrlKey: event.ctrlKey,
+      altKey: event.altKey,
+      shiftKey: event.shiftKey,
+      metaKey: event.metaKey,
+    },
+    { allowRightClick: true },
+  )
+  if (!formatted) {
+    if (event.button === 2) {
+      armRightClickContextMenuGuard()
+      event.preventDefault()
+      event.stopPropagation()
+    }
+    return
+  }
+  if (event.button === 2) {
+    armRightClickContextMenuGuard()
+  }
   event.preventDefault()
   event.stopPropagation()
   capturingBallId.value = null
@@ -135,7 +180,27 @@ function onBallKeyCaptureKeyUp(event: KeyboardEvent): void {
 }
 
 function onBallKeyCaptureMouseUp(event: MouseEvent): void {
-  if (event.button === 1 || event.button === 3 || event.button === 4) {
+  if (
+    event.button === 1 ||
+    event.button === 3 ||
+    event.button === 4 ||
+    (event.button === 2 &&
+      (capturingBallId.value !== null ||
+        suppressRightClickUntilRelease ||
+        Date.now() <= suppressNextContextMenuUntil))
+  ) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+}
+
+function onBallKeyCaptureContextMenu(ballId: string, event: MouseEvent): void {
+  if (
+    capturingBallId.value === ballId ||
+    suppressRightClickUntilRelease ||
+    Date.now() <= suppressNextContextMenuUntil
+  ) {
+    suppressNextContextMenuUntil = 0
     event.preventDefault()
     event.stopPropagation()
   }
@@ -385,6 +450,7 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
                 @keyup="onBallKeyCaptureKeyUp($event)"
                 @mousedown="onBallKeyCaptureMouseDown(ball.id, $event)"
                 @mouseup="onBallKeyCaptureMouseUp($event)"
+                @contextmenu="onBallKeyCaptureContextMenu(ball.id, $event)"
               >
                 {{
                   capturingBallId === ball.id
@@ -418,6 +484,20 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
                 t('settings.floatingBall.shortcutConflictBookmark', {
                   name: getConflictingBookmarkName(ball.keymap) ?? '',
                 })
+              }}
+            </span>
+          </p>
+          <p
+            v-if="ball.keymap === RIGHT_CLICK_KEYMAP"
+            :data-testid="`floating-ball-shortcut-rightclick-hint-${ball.id}`"
+            class="text-fs-11 text-label-secondary leading-snug flex items-start gap-1.5 rounded-lg px-2 py-1.5 bg-sky-500/8 dark:bg-sky-400/10"
+          >
+            <Info class="w-3.5 h-3.5 shrink-0 mt-0.5 text-sys-blue" />
+            <span>
+              {{
+                store.gestureConfig.enabled
+                  ? t('settings.floatingBall.shortcutRightClickWithGestures')
+                  : t('settings.floatingBall.shortcutRightClickDirect')
               }}
             </span>
           </p>

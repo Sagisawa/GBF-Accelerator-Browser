@@ -24,8 +24,20 @@ import {
 } from './atomicFile'
 import type { DiagnosticsSink } from './diagnostics'
 import type { GestureOverlayPort } from './gameSurfaceOverlay'
+import {
+  RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS,
+  type RightClickGestureState,
+} from './mouseKeymapHelper'
+import { NativeRightClickTracker } from './nativeRightClickTracker'
 
-export type { GesturePointerPhase }
+export type { GesturePointerPhase, RightClickGestureState }
+
+export interface GestureRightClickTapHandler {
+  /** Evaluates bare right-click tap eligibility and Shift escape in one pass. */
+  getState: () => RightClickGestureState
+  /** Invoked on a stationary right-button tap (< activationDistancePx). Return true if consumed. */
+  onTap: () => boolean
+}
 
 /**
  * Which input produced the pointer event. `mouse` is the in-page right-button drag;
@@ -51,9 +63,13 @@ export interface GestureActionHandlers {
   openTarouWindowPanel: () => void
   openCompanionWindow?: () => void
   onConfigChanged?: (config: GestureConfig) => void
+  /** Optional bare right-click tap consumer (e.g. FloatingBallManager) coexisting with gestures. */
+  rightClickTap?: GestureRightClickTapHandler
 }
 
 const DEFAULT_OVERLAY_PREWARM_DELAY_MS = 1500
+const GESTURE_ACTIVATION_DISTANCE_PX = 10
+const NATIVE_DEFERRED_MENU_FALLBACK_MS = 20
 
 interface RuntimeGestureContext {
   runtimeId: string
@@ -65,6 +81,7 @@ interface RuntimeGestureContext {
   pendingContextMenu: (() => void) | null
   activeSource: GesturePointerSource | null
   prewarmTimer: NodeJS.Timeout | null
+  nativeRight: NativeRightClickTracker
 }
 
 export class GestureManager {
@@ -144,13 +161,14 @@ export class GestureManager {
     const existing = this.runtimes.get(runtimeId)
     if (existing) {
       this.clearPrewarmTimer(existing)
+      existing.nativeRight.reset({ markSettled: true })
     }
     const ctx: RuntimeGestureContext = {
       runtimeId,
       overlay,
       handlers,
       recognizer: new GestureRecognizer({
-        activationDistancePx: 10,
+        activationDistancePx: GESTURE_ACTIVATION_DISTANCE_PX,
         stepDistancePx: 20,
       }),
       activeBounds: null,
@@ -158,6 +176,7 @@ export class GestureManager {
       pendingContextMenu: null,
       activeSource: null,
       prewarmTimer: null,
+      nativeRight: new NativeRightClickTracker(),
     }
     this.runtimes.set(runtimeId, ctx)
     this.scheduleOverlayPrewarm(ctx)
@@ -167,6 +186,7 @@ export class GestureManager {
     const ctx = this.runtimes.get(runtimeId)
     if (!ctx) return
     this.clearPrewarmTimer(ctx)
+    ctx.nativeRight.reset({ markSettled: true })
     ctx.recognizer.reset()
     ctx.activeBounds = null
     ctx.suppressContextMenuUntil = 0
@@ -298,6 +318,98 @@ export class GestureManager {
     }
   }
 
+  private bypassNativeRightClick(ctx: RuntimeGestureContext): void {
+    const deferredPopup = ctx.pendingContextMenu
+    this.cancelActiveGesture(ctx.runtimeId)
+    ctx.nativeRight.markBypassed()
+    deferredPopup?.()
+  }
+
+  private settleCompletedNativeRightClick(
+    ctx: RuntimeGestureContext,
+    options?: { fromContextMenu?: boolean },
+  ): boolean {
+    const downPt = ctx.nativeRight.getDownPoint()
+    if (!downPt) {
+      ctx.nativeRight.reset({ markSettled: true })
+      return false
+    }
+    const endPt = ctx.nativeRight.getUpPoint() ?? screen.getCursorScreenPoint()
+    const dist = Math.hypot(endPt.x - downPt.x, endPt.y - downPt.y)
+
+    if (dist >= GESTURE_ACTIVATION_DISTANCE_PX) {
+      // Fail-safe: without intermediate trajectory points, reconstructing a chord from downPt -> endPt
+      // would misclassify multi-stroke gestures (e.g. `UL` -> `L` goBack). Settle the sequence, drop
+      // any deferred menu, and suppress the native context menu without guessing a side-effect action.
+      ctx.pendingContextMenu = null
+      ctx.nativeRight.reset({ markSettled: true })
+      ctx.suppressContextMenuUntil = options?.fromContextMenu
+        ? 0
+        : Date.now() + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
+      return true
+    }
+
+    const deferredPopup = ctx.pendingContextMenu
+    ctx.pendingContextMenu = null
+    ctx.nativeRight.reset({ markSettled: true })
+    if (ctx.handlers.rightClickTap?.onTap()) {
+      ctx.suppressContextMenuUntil = options?.fromContextMenu
+        ? 0
+        : Date.now() + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
+      return true
+    }
+    if (!options?.fromContextMenu) {
+      deferredPopup?.()
+    }
+    return false
+  }
+
+  /**
+   * Read-only synchronous notification from main-process `before-mouse-event` for the right
+   * mouse button on game views. Active strictly while a right-click tap binding is eligible so
+   * unbound users experience zero extra cursor queries or timing changes.
+   */
+  noteNativeRightButtonEvent(phase: 'down' | 'up', runtimeId?: string): void {
+    const ctx = this.resolveContext(runtimeId)
+    if (!ctx) return
+
+    if (!this.config.enabled) {
+      ctx.nativeRight.deactivate()
+      return
+    }
+
+    if (phase === 'down') {
+      const tapState = ctx.handlers.rightClickTap?.getState() ?? 'inactive'
+      if (tapState === 'inactive') {
+        ctx.nativeRight.deactivate()
+        return
+      }
+      ctx.nativeRight.beginDownSequence()
+      ctx.pendingContextMenu = null
+
+      if (tapState === 'bypass') {
+        this.bypassNativeRightClick(ctx)
+        return
+      }
+
+      ctx.nativeRight.recordDownPoint(screen.getCursorScreenPoint())
+      return
+    }
+
+    if (!ctx.nativeRight.isButtonDown()) return
+    if (!ctx.nativeRight.recordUpPoint(screen.getCursorScreenPoint())) return
+
+    // On macOS, if `context-menu` was deferred on `mouseDown` before `'down'` IPC arrived and
+    // `'down'` IPC never arrives (e.g. a cross-origin iframe), flush the deferred menu shortly
+    // after physical release so it can never be orphaned.
+    if (ctx.pendingContextMenu && !ctx.recognizer.isTracking()) {
+      ctx.nativeRight.scheduleDeferredMenuFallback(NATIVE_DEFERRED_MENU_FALLBACK_MS, () => {
+        if (this.runtimes.get(ctx.runtimeId) !== ctx || ctx.recognizer.isTracking()) return
+        this.settleCompletedNativeRightClick(ctx, { fromContextMenu: false })
+      })
+    }
+  }
+
   handlePointerEvent(
     phase: GesturePointerPhase,
     runtimeId?: string,
@@ -320,9 +432,23 @@ export class GestureManager {
       return
     }
 
-    const cursor = screen.getCursorScreenPoint()
-
     if (phase === 'down') {
+      if (source === 'mouse') {
+        if (ctx.nativeRight.isCurrentSeqSettled()) {
+          return
+        }
+        if (ctx.handlers.rightClickTap?.getState() === 'bypass') {
+          this.bypassNativeRightClick(ctx)
+          return
+        }
+        // If physical mouseUp already occurred before this delayed `'down'` IPC arrived, settle
+        // once using the recorded physical down/up points instead of starting a stale drag at
+        // the release cursor position.
+        if (ctx.nativeRight.hasUnsettledCompletedClick()) {
+          this.settleCompletedNativeRightClick(ctx, { fromContextMenu: false })
+          return
+        }
+      }
       // Right-button drag and modifier glide are mutually exclusive: whoever starts
       // second takes over, so neither can draw a trail for the other's pointer.
       if (ctx.recognizer.isTracking() && ctx.activeSource !== null && ctx.activeSource !== source) {
@@ -335,18 +461,32 @@ export class GestureManager {
         this.clearPrewarmTimer(ctx)
         ctx.overlay.prewarm?.()
       }
+      const keepDeferredMenuForSameNativeDown =
+        source === 'mouse' &&
+        ctx.nativeRight.canKeepDeferredMenuOnDown() &&
+        ctx.pendingContextMenu !== null
+      ctx.nativeRight.clearDeferredMenuFallback()
+      if (source === 'mouse') {
+        ctx.nativeRight.clearBypassed()
+      }
       ctx.activeSource = source
       ctx.suppressContextMenuUntil = 0
-      ctx.pendingContextMenu = null
+      if (!keepDeferredMenuForSameNativeDown) {
+        ctx.pendingContextMenu = null
+      }
       ctx.activeBounds = ctx.handlers.getOverlayBounds()
-      ctx.recognizer.start(cursor)
+      const startPoint =
+        source === 'mouse' && ctx.nativeRight.hasPendingDown()
+          ? (ctx.nativeRight.getDownPoint() ?? screen.getCursorScreenPoint())
+          : screen.getCursorScreenPoint()
+      ctx.recognizer.start(startPoint)
       return
     }
 
     if (phase === 'move') {
       if (!ctx.recognizer.isTracking()) return
       if (ctx.activeSource !== source) return
-      const res = ctx.recognizer.move(cursor)
+      const res = ctx.recognizer.move(screen.getCursorScreenPoint())
       if (!res.active) return
 
       // Only the in-page drag owns context-menu state; a glide must leave it alone.
@@ -364,7 +504,11 @@ export class GestureManager {
         return
       }
       if (ctx.activeSource !== source) return
-      this.finishGestureAt(ctx, cursor, source)
+      const releasePoint =
+        source === 'mouse'
+          ? (ctx.nativeRight.getUpPoint() ?? screen.getCursorScreenPoint())
+          : screen.getCursorScreenPoint()
+      this.finishGestureAt(ctx, releasePoint, source)
     }
   }
 
@@ -390,7 +534,7 @@ export class GestureManager {
     if (ctx.activeSource === 'modifier') {
       return false
     }
-    if (ctx.recognizer.isTracking()) {
+    if (ctx.recognizer.isTracking() || ctx.nativeRight.hasPendingDown()) {
       if (!ctx.recognizer.isActive()) {
         ctx.pendingContextMenu = cb
       } else {
@@ -413,12 +557,20 @@ export class GestureManager {
     }
 
     if (ctx.recognizer.isTracking()) {
-      const cursor = screen.getCursorScreenPoint()
+      const cursor =
+        ctx.activeSource === 'mouse'
+          ? (ctx.nativeRight.getUpPoint() ?? screen.getCursorScreenPoint())
+          : screen.getCursorScreenPoint()
       const res = ctx.recognizer.move(cursor)
       if (res.active) {
         this.finishGestureAt(ctx, cursor)
         ctx.suppressContextMenuUntil = 0
         return true
+      }
+      if (ctx.activeSource === 'mouse' && ctx.handlers.rightClickTap) {
+        const finished = this.finishGestureAt(ctx, cursor, 'mouse')
+        ctx.suppressContextMenuUntil = 0
+        return finished.consumedRightClickTap
       }
       this.cancelActiveGesture(ctx.runtimeId)
       return false
@@ -428,6 +580,13 @@ export class GestureManager {
       ctx.suppressContextMenuUntil = 0
       return true
     }
+
+    // Close the Windows race where `context-menu` lands before the renderer's `'down'` IPC:
+    // settle the recorded physical down/up sequence once and mark it settled so late IPC is ignored.
+    if (ctx.nativeRight.hasUnsettledWithinRaceWindow()) {
+      return this.settleCompletedNativeRightClick(ctx, { fromContextMenu: true })
+    }
+
     return false
   }
 
@@ -436,6 +595,7 @@ export class GestureManager {
       ? [this.runtimes.get(runtimeId)].filter((c): c is RuntimeGestureContext => Boolean(c))
       : Array.from(this.runtimes.values())
     for (const ctx of targets) {
+      ctx.nativeRight.reset({ markSettled: true })
       ctx.recognizer.reset()
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0
@@ -449,7 +609,10 @@ export class GestureManager {
     ctx: RuntimeGestureContext,
     cursor: GesturePoint,
     source: GesturePointerSource = 'mouse',
-  ): void {
+  ): { active: boolean; consumedRightClickTap: boolean } {
+    if (source === 'mouse') {
+      ctx.nativeRight.reset({ markSettled: true })
+    }
     const res = ctx.recognizer.finish(cursor)
     const frameForFade = this.buildOverlayFrame(ctx, res.pattern, res.points)
     const deferredPopup = ctx.pendingContextMenu
@@ -459,13 +622,17 @@ export class GestureManager {
 
     if (!res.active) {
       ctx.overlay.hideImmediate()
+      if (source === 'mouse' && ctx.handlers.rightClickTap?.onTap()) {
+        ctx.suppressContextMenuUntil = Date.now() + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
+        return { active: false, consumedRightClickTap: true }
+      }
       deferredPopup?.()
-      return
+      return { active: false, consumedRightClickTap: false }
     }
 
     // A glide never suppresses the native context menu; only the mouse drag does.
     if (source === 'mouse') {
-      ctx.suppressContextMenuUntil = Date.now() + 450
+      ctx.suppressContextMenuUntil = Date.now() + RIGHT_CLICK_CONTEXT_MENU_SUPPRESS_MS
     }
     if (this.config.showTrail || this.config.showHint) {
       ctx.overlay.fadeOut(frameForFade)
@@ -493,6 +660,7 @@ export class GestureManager {
     if (meta) {
       this.executeAction(ctx, meta.id, meta.url)
     }
+    return { active: true, consumedRightClickTap: false }
   }
 
   private renderOverlay(
@@ -614,6 +782,7 @@ export class GestureManager {
   dispose(): void {
     for (const ctx of this.runtimes.values()) {
       this.clearPrewarmTimer(ctx)
+      ctx.nativeRight.reset({ markSettled: true })
       ctx.recognizer.reset()
       ctx.activeBounds = null
       ctx.suppressContextMenuUntil = 0

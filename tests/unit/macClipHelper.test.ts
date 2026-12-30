@@ -235,4 +235,44 @@ describe('macClipHelper window helpers', () => {
     expect(handleSpy).toHaveBeenCalledTimes(3)
     expect(isWindowInLiveResize).toHaveBeenCalledWith(Buffer.from('live-win'))
   })
+
+  it('queries physical Shift key state safely via queryMacShiftKeyPressed', async () => {
+    const mod = await import('../../src/main/macClipHelper')
+    expect(
+      mod.queryMacShiftKeyPressed({
+        loadAddon: () => ({
+          listSubviewPointers: vi.fn(() => []),
+          wrapAddedSubview: vi.fn(() => true),
+          updateClipContainer: vi.fn(() => true),
+          removeClipContainer: vi.fn(() => true),
+          isShiftKeyPressed: () => true,
+        }),
+      }),
+    ).toBe(true)
+    expect(
+      mod.queryMacShiftKeyPressed({
+        loadAddon: () => ({
+          listSubviewPointers: vi.fn(() => []),
+          wrapAddedSubview: vi.fn(() => true),
+          updateClipContainer: vi.fn(() => true),
+          removeClipContainer: vi.fn(() => true),
+          isShiftKeyPressed: () => false,
+        }),
+      }),
+    ).toBe(false)
+    expect(mod.queryMacShiftKeyPressed({ loadAddon: () => null })).toBeNull()
+    expect(
+      mod.queryMacShiftKeyPressed({
+        loadAddon: () => ({
+          listSubviewPointers: vi.fn(() => []),
+          wrapAddedSubview: vi.fn(() => true),
+          updateClipContainer: vi.fn(() => true),
+          removeClipContainer: vi.fn(() => true),
+          isShiftKeyPressed: () => {
+            throw new Error('native error')
+          },
+        }),
+      }),
+    ).toBeNull()
+  })
 })
