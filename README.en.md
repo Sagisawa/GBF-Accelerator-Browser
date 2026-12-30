@@ -262,6 +262,13 @@ pnpm dev
 - **Detect**: If "Some features will not work" appears in Tarou → Directory or in the custom extension list, the mounted build depends on an API this host does not provide.
 - **Fix**: Update to a build that no longer relies on it (Tarou needs 4.0.x; 3.x drives drop tracking and result notifications entirely through `chrome.webRequest`). The check only looks at declared manifest permissions, so it applies to any extension, not just Tarou.
 
+### Q10: Signing in to Mobage with Google shows "This browser or app may not be secure" or prompts for a security key?
+- **Cause**: Google restricts OAuth sign-ins inside embedded Electron browsers and has WebAuthn (passkey / security key) compatibility issues on Windows, which may trigger a Windows Security key prompt on the email screen or block sign-in outright.
+- **Fix**: Set an email address and standalone Mobage password for your Mobage account (this does not change your Google password):
+  1. Sign in to Mobage with Google using your system Chrome (press `F12` and toggle mobile device emulation if the page renders abnormally) or a mobile browser, then open `https://connect.mobage.jp/account_setting`.
+  2. Link an email address and set a standalone Mobage password (if an email is already linked, simply set or reset the password).
+  3. Return to this browser and sign in to Mobage with that email and password instead.
+
 ---
 
 ## Development, Testing & Verification Boundaries
