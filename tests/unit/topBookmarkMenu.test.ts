@@ -9,6 +9,7 @@ import { translate } from '@shared/i18n'
 import { resolveTopChromeToggleTransition } from '@shared/types'
 import { rasterizeBookmarkIconToBgra } from '@main/bookmarkMenuIcons'
 import {
+  buildBookmarkOverflowMenuPayload,
   buildTopBookmarkPopupMenuTemplate,
   buildTopChromeTierAndOrderSubmenu,
   type TopBookmarkMenuActionIcon,
@@ -595,6 +596,12 @@ describe('topBookmarkMenu', () => {
       'profile',
       'quest',
       'bookmark',
+      'star',
+      'flame',
+      'zap',
+      'heart',
+      'bell',
+      'target',
     ]
 
     for (const kind of allKinds) {
@@ -654,5 +661,88 @@ describe('topBookmarkMenu', () => {
     expect(submenu[3]?.enabled).toBe(true)
     submenu[1]!.click?.({} as never, undefined, {} as never)
     expect(callLog).toEqual(['order:bookmarks-first', 'tier:1'])
+  })
+
+  it('propagates custom bookmark icons to native popup menus and custom overflow payloads while keeping external URLs on globe/favicon', () => {
+    const requestedSemantic: Array<{ url: string; hasChildren: boolean; customIcon?: string }> = []
+    const list: BookmarkItem[] = [
+      {
+        id: 'bm-custom-raid',
+        name: '火团',
+        url: '#quest/assist',
+        background: '#c96883',
+        index: 1,
+        parent: 0,
+        keymap: '',
+        icon: 'flame',
+      },
+      {
+        id: 'bm-custom-folder',
+        name: '分组',
+        url: 'none',
+        background: '#297fc8',
+        index: 2,
+        parent: 0,
+        keymap: '',
+        icon: 'star',
+      },
+      {
+        id: 'bm-custom-child',
+        name: '子页',
+        url: '#mypage',
+        background: '#5fc829',
+        index: 1,
+        parent: 2,
+        keymap: '',
+        icon: 'target',
+      },
+      {
+        id: 'bm-ext',
+        name: 'GBF Wiki',
+        url: 'https://gbf.wiki/',
+        background: '#297fc8',
+        index: 3,
+        parent: 0,
+        keymap: '',
+        icon: 'flame',
+      },
+    ]
+
+    buildTopBookmarkPopupMenuTemplate({
+      mode: 'all',
+      list,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      getSemanticIcon: (url, hasChildren, customIcon) => {
+        requestedSemantic.push({ url, hasChildren, customIcon })
+        return { isEmpty: () => false } as unknown as NativeImage
+      },
+      t,
+      onActivateBookmark: vi.fn(),
+      onOpenBookmarkManager: vi.fn(),
+      onSelectTier: vi.fn(),
+      onSelectOrder: vi.fn(),
+    })
+
+    expect(requestedSemantic).toEqual([
+      { url: '#quest/assist', hasChildren: false, customIcon: 'flame' },
+      { url: 'none', hasChildren: true, customIcon: 'star' },
+      { url: '#mypage', hasChildren: false, customIcon: 'target' },
+      { url: 'https://gbf.wiki/', hasChildren: false, customIcon: 'flame' },
+    ])
+
+    const payload = buildBookmarkOverflowMenuPayload({
+      mode: 'all',
+      list,
+      currentTier: 2,
+      currentOrder: 'address-first',
+      theme: 'light',
+      t,
+    })
+
+    expect(payload.items[0]?.semanticIcon).toBe('flame')
+    expect(payload.items[1]?.semanticIcon).toBe('star')
+    expect(payload.items[1]?.children?.[0]?.semanticIcon).toBe('target')
+    expect(payload.items[2]?.semanticIcon).toBe('globe')
   })
 })

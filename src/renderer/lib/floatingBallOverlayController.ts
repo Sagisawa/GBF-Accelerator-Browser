@@ -5,14 +5,18 @@ import {
   FLOATING_BALL_MARGIN_PX,
   FLOATING_BALL_SIZE_PX,
   formatFloatingBallUrlLabel,
+  getFloatingBallIconSvgShapes,
   hexToRgb,
   pixelPosToFloatingBallRatio,
+  resolveFloatingBallSize,
+  resolveFloatingBallVisual,
   type FloatingBallItem,
   type FloatingBallNativeDragEvent,
   type FloatingBallNavigateResult,
   type FloatingBallOverlaySnapshot,
   type FloatingBallPosition,
   type FloatingBallSaveResult,
+  type FloatingBallVisual,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 
@@ -48,8 +52,84 @@ interface BallDomEntry {
   id: string
   btn: HTMLButtonElement
   progressRect: SVGRectElement
+  contentSlot: HTMLDivElement
+  visualKey: string
   item: FloatingBallItem
   pixelPos: { x: number; y: number }
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg'
+
+function buildVisualKey(visual: FloatingBallVisual): string {
+  if (visual.kind === 'text') return `text:${visual.isCompactTwoChar ? '2' : '1'}:${visual.text}`
+  if (visual.kind === 'icon') return `icon:${visual.icon}`
+  return 'default'
+}
+
+function createBallContentNode(visual: FloatingBallVisual): HTMLDivElement {
+  if (visual.kind === 'default') {
+    const outerRing = document.createElement('div')
+    outerRing.className = 'ios-ring-outer'
+    const midRing = document.createElement('div')
+    midRing.className = 'ios-ring-mid'
+    const core = document.createElement('div')
+    core.className = 'ios-core'
+    midRing.appendChild(core)
+    outerRing.appendChild(midRing)
+    return outerRing
+  }
+
+  const plate = document.createElement('div')
+  plate.className = 'ball-glyph-plate'
+
+  if (visual.kind === 'text') {
+    const span = document.createElement('span')
+    span.className = 'ball-glyph-text'
+    if (visual.isCompactTwoChar) {
+      span.dataset.compact = 'true'
+    }
+    span.textContent = visual.text
+    plate.appendChild(span)
+    return plate
+  }
+
+  const shapes = getFloatingBallIconSvgShapes(visual.icon)
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('class', 'ball-glyph-svg')
+  svg.setAttribute('viewBox', '0 0 24 24')
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', 'currentColor')
+  svg.setAttribute('stroke-width', '1.9')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  if (shapes) {
+    for (const shape of shapes) {
+      if (shape[0] === 'path') {
+        const el = document.createElementNS(SVG_NS, 'path')
+        el.setAttribute('d', shape[1])
+        svg.appendChild(el)
+      } else if (shape[0] === 'circle') {
+        const el = document.createElementNS(SVG_NS, 'circle')
+        el.setAttribute('cx', String(shape[1]))
+        el.setAttribute('cy', String(shape[2]))
+        el.setAttribute('r', String(shape[3]))
+        svg.appendChild(el)
+      } else if (shape[0] === 'rect') {
+        const el = document.createElementNS(SVG_NS, 'rect')
+        el.setAttribute('x', String(shape[1]))
+        el.setAttribute('y', String(shape[2]))
+        el.setAttribute('width', String(shape[3]))
+        el.setAttribute('height', String(shape[4]))
+        if (shape[5] !== undefined) {
+          el.setAttribute('rx', String(shape[5]))
+        }
+        svg.appendChild(el)
+      }
+    }
+  }
+  plate.appendChild(svg)
+  return plate
 }
 
 function clampBallPos(
@@ -57,17 +137,18 @@ function clampBallPos(
   y: number,
   viewportW: number,
   viewportH: number,
+  ballSize = FLOATING_BALL_SIZE_PX,
 ): { x: number; y: number } {
   const minX =
-    viewportW > FLOATING_BALL_SIZE_PX + FLOATING_BALL_MARGIN_PX * 2
+    viewportW > ballSize + FLOATING_BALL_MARGIN_PX * 2
       ? FLOATING_BALL_MARGIN_PX
-      : Math.max(0, Math.floor((viewportW - FLOATING_BALL_SIZE_PX) / 2))
+      : Math.max(0, Math.floor((viewportW - ballSize) / 2))
   const minY =
-    viewportH > FLOATING_BALL_SIZE_PX + FLOATING_BALL_MARGIN_PX * 2
+    viewportH > ballSize + FLOATING_BALL_MARGIN_PX * 2
       ? FLOATING_BALL_MARGIN_PX
-      : Math.max(0, Math.floor((viewportH - FLOATING_BALL_SIZE_PX) / 2))
-  const maxX = Math.max(minX, viewportW - FLOATING_BALL_SIZE_PX - FLOATING_BALL_MARGIN_PX)
-  const maxY = Math.max(minY, viewportH - FLOATING_BALL_SIZE_PX - FLOATING_BALL_MARGIN_PX)
+      : Math.max(0, Math.floor((viewportH - ballSize) / 2))
+  const maxX = Math.max(minX, viewportW - ballSize - FLOATING_BALL_MARGIN_PX)
+  const maxY = Math.max(minY, viewportH - ballSize - FLOATING_BALL_MARGIN_PX)
   return {
     x: Math.round(Math.min(maxX, Math.max(minX, x))),
     y: Math.round(Math.min(maxY, Math.max(minY, y))),
@@ -259,6 +340,7 @@ export function createFloatingBallOverlayController(
         dragStartBallY + dy,
         currentSnapshot.viewportWidth,
         currentSnapshot.viewportHeight,
+        resolveFloatingBallSize(entry.item.size),
       )
       liveBallX = clamped.x
       liveBallY = clamped.y
@@ -310,6 +392,7 @@ export function createFloatingBallOverlayController(
         },
         liveBallX,
         liveBallY,
+        resolveFloatingBallSize(entry.item.size),
       )
       deps.commitPosition(ballId, nextRatio)
     } else if (!canceled && !wasLongPress) {
@@ -328,13 +411,12 @@ export function createFloatingBallOverlayController(
     btn.className = 'floating-ball-btn'
     btn.dataset.ballId = id
 
-    const svgNs = 'http://www.w3.org/2000/svg'
-    const svg = document.createElementNS(svgNs, 'svg')
+    const svg = document.createElementNS(SVG_NS, 'svg')
     svg.setAttribute('class', 'ball-progress-svg')
     svg.setAttribute('viewBox', '0 0 46 46')
     svg.setAttribute('aria-hidden', 'true')
 
-    const rect = document.createElementNS(svgNs, 'rect')
+    const rect = document.createElementNS(SVG_NS, 'rect')
     rect.setAttribute('class', 'ball-progress-rect')
     rect.setAttribute('x', '2')
     rect.setAttribute('y', '2')
@@ -345,17 +427,12 @@ export function createFloatingBallOverlayController(
     rect.setAttribute('pathLength', '100')
     svg.appendChild(rect)
 
-    const outerRing = document.createElement('div')
-    outerRing.className = 'ios-ring-outer'
-    const midRing = document.createElement('div')
-    midRing.className = 'ios-ring-mid'
-    const core = document.createElement('div')
-    core.className = 'ios-core'
-    midRing.appendChild(core)
-    outerRing.appendChild(midRing)
+    const contentSlot = document.createElement('div')
+    contentSlot.className = 'ball-content-slot'
+    contentSlot.appendChild(createBallContentNode({ kind: 'default' }))
 
     btn.appendChild(svg)
-    btn.appendChild(outerRing)
+    btn.appendChild(contentSlot)
 
     btn.addEventListener('pointerdown', (e) => handleBallPointerDown(id, e))
     btn.addEventListener('pointercancel', (e) => {
@@ -384,6 +461,8 @@ export function createFloatingBallOverlayController(
       id,
       btn,
       progressRect: rect,
+      contentSlot,
+      visualKey: 'default',
       item: {
         id,
         name: id,
@@ -428,13 +507,14 @@ export function createFloatingBallOverlayController(
     const toastW = Math.min(winW - 12, toastEl.offsetWidth || 180)
     const toastH = toastEl.offsetHeight || 26
 
-    const centerX = ballX + Math.floor(FLOATING_BALL_SIZE_PX / 2)
+    const ballSize = resolveFloatingBallSize(anchorEntry.item.size)
+    const centerX = ballX + Math.floor(ballSize / 2)
     const toastX = Math.max(6, Math.min(winW - toastW - 6, centerX - Math.floor(toastW / 2)))
     const placeAbove =
-      ballY >= toastH + 12 || ballY + FLOATING_BALL_SIZE_PX + toastH + 12 > winH
+      ballY >= toastH + 12 || ballY + ballSize + toastH + 12 > winH
     const toastY = placeAbove
       ? Math.max(6, ballY - toastH - 8)
-      : Math.min(winH - toastH - 6, ballY + FLOATING_BALL_SIZE_PX + 8)
+      : Math.min(winH - toastH - 6, ballY + ballSize + 8)
 
     toastEl.style.transform = `translate3d(${toastX}px, ${toastY}px, 0)`
   }
@@ -480,12 +560,25 @@ export function createFloatingBallOverlayController(
       entry.pixelPos = { ...b.pixelPos }
 
       const { r, g, b: blue } = hexToRgb(b.item.color)
+      const ballSize = resolveFloatingBallSize(b.item.size)
       entry.btn.style.setProperty('--ball-r', String(r))
       entry.btn.style.setProperty('--ball-g', String(g))
       entry.btn.style.setProperty('--ball-b', String(blue))
       entry.btn.style.setProperty('--ball-alpha', String(b.item.opacity))
+      entry.btn.style.setProperty('--ball-size', `${ballSize}px`)
+      entry.btn.dataset.size = String(ballSize)
       entry.btn.dataset.saved = b.item.savedUrl ? 'true' : 'false'
       entry.btn.setAttribute('aria-label', b.item.name)
+
+      const visual = resolveFloatingBallVisual(b.item)
+      const nextVisualKey = buildVisualKey(visual)
+      if (entry.visualKey !== nextVisualKey) {
+        entry.visualKey = nextVisualKey
+        entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind
+        entry.contentSlot.replaceChildren(createBallContentNode(visual))
+      } else if (!entry.btn.dataset.iconKind) {
+        entry.btn.dataset.iconKind = visual.kind === 'icon' ? visual.icon : visual.kind
+      }
 
       const target = formatFloatingBallUrlLabel(b.item.savedUrl)
       const baseTip = b.item.savedUrl

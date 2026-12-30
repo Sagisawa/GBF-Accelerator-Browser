@@ -938,4 +938,26 @@ describe('createBookmarkOverlayController two-level sub-bookmark behavior', () =
 
     controller.dispose()
   })
+
+  it('uses custom bookmark icon overrides when overlay icons are enabled', () => {
+    const { rootEl, controller } = mountController()
+    const item: BookmarkItem = {
+      name: '古战场',
+      url: '#quest/assist',
+      background: '#c96883',
+      index: 1,
+      parent: 0,
+      keymap: '',
+      icon: 'flame',
+    }
+
+    controller.applyState(buildOverlayState([item], { showIcons: true }))
+    const anchor = rootEl.querySelector<HTMLAnchorElement>('a.bookmark-item-lacia[data-bookmark-index]')!
+    expect(anchor.querySelector('svg')?.dataset.iconKind).toBe('flame')
+
+    controller.applyState(buildOverlayState([{ ...item, icon: undefined }], { showIcons: true }))
+    expect(anchor.querySelector('svg')?.dataset.iconKind).toBe('quest')
+
+    controller.dispose()
+  })
 })

@@ -1,3 +1,5 @@
+import { isExternalBrowsingUrl } from './addressBar'
+import { sanitizeBookmarkCustomIcon, type CustomBookmarkIconKind } from './bookmarkIcons'
 import {
   DEFAULT_GAME_ENTRY,
   isGBFGamePageHost,
@@ -27,6 +29,8 @@ export interface BookmarkItem {
   index: number
   parent: number
   keymap: string
+  /** Optional custom vector icon override for non-external bookmarks; omitted means auto-match by URL. */
+  icon?: CustomBookmarkIconKind
   /** Whether to show in the floating side overlay (default: true when omitted). */
   showInOverlay?: boolean
   /** Whether to show in the top bookmark bar (default: true for parent===0, false for child items). */
@@ -1156,6 +1160,7 @@ export function sanitizeBookmarkItem(
   }
 
   const id = sanitizeBookmarkId(rec.id)
+  const icon = isExternalBrowsingUrl(url) ? undefined : sanitizeBookmarkCustomIcon(rec.icon)
   const showInOverlay = rec.showInOverlay === false ? false : undefined
   const defaultTopBar = parent === 0
   const showInTopBar =
@@ -1172,6 +1177,7 @@ export function sanitizeBookmarkItem(
     index,
     parent,
     keymap,
+    ...(icon ? { icon } : {}),
     ...(showInOverlay === false ? { showInOverlay: false } : {}),
     ...(showInTopBar !== undefined ? { showInTopBar } : {}),
   }
@@ -1600,6 +1606,7 @@ export function mergeOverlayBookmarkStatePreservingTopBar(
       const next: BookmarkItem = {
         ...item,
         ...(pinned.id ? { id: pinned.id } : {}),
+        ...(!item.icon && pinned.icon ? { icon: pinned.icon } : {}),
       }
       if (isTopLevel) {
         delete next.showInTopBar

@@ -18,15 +18,22 @@ import {
   assignFloatingBallKeymap,
   createDefaultFloatingBallItem,
   createDefaultFloatingBallState,
+  DEFAULT_FLOATING_BALL_ICON,
   DEFAULT_FLOATING_BALL_POSITION,
   FLOATING_BALL_MAX_COUNT,
+  FLOATING_BALL_SIZE_PX,
   formatFloatingBallUrlLabel,
+  resolveFloatingBallIcon,
+  resolveFloatingBallSize,
   sanitizeFloatingBallColor,
   sanitizeFloatingBallDisplayMode,
+  sanitizeFloatingBallIcon,
+  sanitizeFloatingBallIconText,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallName,
   sanitizeFloatingBallOpacity,
   sanitizeFloatingBallPosition,
+  sanitizeFloatingBallSize,
   sanitizeFloatingBallState,
   sanitizeFloatingBallUrl,
   type FloatingBallConfigPatch,
@@ -346,12 +353,20 @@ export class FloatingBallManager {
     }
     const base = createDefaultFloatingBallItem(this.state.balls.length + 1, this.state.balls)
     const keymap = sanitizeFloatingBallKeymap(input?.keymap)
+    const size = sanitizeFloatingBallSize(input?.size, FLOATING_BALL_SIZE_PX)
+    const iconText = sanitizeFloatingBallIconText(input?.iconText)
+    const icon = iconText
+      ? DEFAULT_FLOATING_BALL_ICON
+      : sanitizeFloatingBallIcon(input?.icon, DEFAULT_FLOATING_BALL_ICON)
     const nextBall: FloatingBallItem = {
       ...base,
       name: sanitizeFloatingBallName(input?.name, base.name),
       displayMode: sanitizeFloatingBallDisplayMode(input?.displayMode, base.displayMode),
       color: sanitizeFloatingBallColor(input?.color, base.color),
       opacity: sanitizeFloatingBallOpacity(input?.opacity, base.opacity),
+      ...(size !== FLOATING_BALL_SIZE_PX ? { size } : {}),
+      ...(icon !== DEFAULT_FLOATING_BALL_ICON ? { icon } : {}),
+      ...(iconText ? { iconText } : {}),
       keymap,
       position: input?.position ? sanitizeFloatingBallPosition(input.position) : base.position,
     }
@@ -372,23 +387,52 @@ export class FloatingBallManager {
     const current = this.state.balls[idx]
     const nextKeymap =
       patch.keymap !== undefined ? sanitizeFloatingBallKeymap(patch.keymap) : current.keymap
+    const nextSize =
+      patch.size !== undefined
+        ? sanitizeFloatingBallSize(patch.size, resolveFloatingBallSize(current.size))
+        : resolveFloatingBallSize(current.size)
+
+    let nextIconText =
+      patch.iconText !== undefined
+        ? sanitizeFloatingBallIconText(patch.iconText)
+        : sanitizeFloatingBallIconText(current.iconText)
+    let nextIcon =
+      patch.icon !== undefined
+        ? sanitizeFloatingBallIcon(patch.icon, resolveFloatingBallIcon(current.icon))
+        : resolveFloatingBallIcon(current.icon)
+
+    if (patch.icon !== undefined && patch.iconText === undefined) {
+      nextIconText = ''
+    } else if (patch.iconText !== undefined && nextIconText) {
+      nextIcon = DEFAULT_FLOATING_BALL_ICON
+    }
+
     const next: FloatingBallItem = {
-      ...current,
-      position: { ...current.position },
-      ...(patch.name !== undefined
-        ? { name: sanitizeFloatingBallName(patch.name, current.name) }
-        : {}),
-      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
-      ...(patch.displayMode !== undefined
-        ? { displayMode: sanitizeFloatingBallDisplayMode(patch.displayMode, current.displayMode) }
-        : {}),
-      ...(patch.color !== undefined
-        ? { color: sanitizeFloatingBallColor(patch.color, current.color) }
-        : {}),
-      ...(patch.opacity !== undefined
-        ? { opacity: sanitizeFloatingBallOpacity(patch.opacity, current.opacity) }
-        : {}),
+      id: current.id,
+      name:
+        patch.name !== undefined
+          ? sanitizeFloatingBallName(patch.name, current.name)
+          : current.name,
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled,
+      displayMode:
+        patch.displayMode !== undefined
+          ? sanitizeFloatingBallDisplayMode(patch.displayMode, current.displayMode)
+          : current.displayMode,
+      color:
+        patch.color !== undefined
+          ? sanitizeFloatingBallColor(patch.color, current.color)
+          : current.color,
+      opacity:
+        patch.opacity !== undefined
+          ? sanitizeFloatingBallOpacity(patch.opacity, current.opacity)
+          : current.opacity,
+      ...(nextSize !== FLOATING_BALL_SIZE_PX ? { size: nextSize } : {}),
+      ...(nextIcon !== DEFAULT_FLOATING_BALL_ICON ? { icon: nextIcon } : {}),
+      ...(nextIconText ? { iconText: nextIconText } : {}),
       keymap: nextKeymap,
+      savedUrl: current.savedUrl,
+      savedAt: current.savedAt,
+      position: { ...current.position },
     }
 
     if (patch.keymap !== undefined) {

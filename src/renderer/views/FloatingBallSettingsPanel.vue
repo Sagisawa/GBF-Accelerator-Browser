@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   AlertTriangle,
   Bookmark,
+  ChevronDown,
   CircleDot,
   Info,
   Keyboard,
@@ -18,15 +19,28 @@ import {
   formatBookmarkKeymapLabel,
   RIGHT_CLICK_KEYMAP,
 } from '@shared/bookmarks'
+import type { BookmarkIconSvgShape } from '@shared/bookmarkIcons'
 import {
+  DEFAULT_FLOATING_BALL_ICON,
+  FLOATING_BALL_ICON_IDS,
   FLOATING_BALL_MAX_COUNT,
   FLOATING_BALL_MAX_OPACITY,
+  FLOATING_BALL_MAX_SIZE_PX,
   FLOATING_BALL_MIN_OPACITY,
+  FLOATING_BALL_MIN_SIZE_PX,
   FLOATING_BALL_PRESET_COLORS,
+  FLOATING_BALL_SIZE_PX,
+  FLOATING_BALL_SIZE_STEP_PX,
   formatFloatingBallUrlLabel,
+  getFloatingBallIconSvgShapes,
   hexToRgb,
+  resolveFloatingBallSize,
+  resolveFloatingBallVisual,
+  sanitizeFloatingBallIconText,
   type FloatingBallDisplayMode,
+  type FloatingBallIconId,
   type FloatingBallItem,
+  type FloatingBallVisual,
 } from '@shared/floatingBall'
 import { useI18n } from '../i18n'
 import { useShellStore } from '../stores/shellStore'
@@ -40,6 +54,7 @@ import UiRange from '../components/ui/UiRange.vue'
 import UiSegmentedControl from '../components/ui/UiSegmentedControl.vue'
 import UiSettingRow from '../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
+import VectorShapeSvg from '../components/ui/VectorShapeSvg.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -53,6 +68,39 @@ const activeCount = computed(() => balls.value.filter((b) => b.enabled).length)
 const canAddMore = computed(() => balls.value.length < FLOATING_BALL_MAX_COUNT)
 const confirmDeleteBallId = ref<string | null>(null)
 const capturingBallId = ref<string | null>(null)
+const expandedIconBallId = ref<string | null>(null)
+const iconTextDraft = ref('')
+const lastSubmittedIconText = ref<string | null>(null)
+const focusedIconTextBallId = ref<string | null>(null)
+const composingIconTextBallId = ref<string | null>(null)
+
+function clearExpandedIconState(): void {
+  expandedIconBallId.value = null
+  iconTextDraft.value = ''
+  lastSubmittedIconText.value = null
+  focusedIconTextBallId.value = null
+  composingIconTextBallId.value = null
+}
+
+watch(
+  () => {
+    const id = expandedIconBallId.value
+    if (!id) return null
+    const found = balls.value.find((b) => b.id === id)
+    return found ? (found.iconText ?? '') : undefined
+  },
+  (nextText) => {
+    const id = expandedIconBallId.value
+    if (!id || nextText === null) return
+    if (nextText === undefined) {
+      clearExpandedIconState()
+      return
+    }
+    if (composingIconTextBallId.value === id || focusedIconTextBallId.value === id) return
+    iconTextDraft.value = nextText
+    lastSubmittedIconText.value = sanitizeFloatingBallIconText(nextText)
+  },
+)
 let suppressRightClickUntilRelease = false
 let suppressNextContextMenuUntil = 0
 let detachRightClickReleaseListener: (() => void) | null = null
@@ -212,6 +260,9 @@ function requestDeleteBall(ballId: string): void {
 
 function confirmDeleteBall(ballId: string): void {
   confirmDeleteBallId.value = null
+  if (expandedIconBallId.value === ballId) {
+    clearExpandedIconState()
+  }
   void store.removeFloatingBall(ballId)
 }
 
@@ -242,6 +293,172 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
     return
   }
   void store.updateFloatingBall(ball.id, { name: value })
+}
+
+const PRESET_ICON_TILES: ReadonlyArray<{
+  id: FloatingBallIconId
+  shapes: readonly BookmarkIconSvgShape[] | null
+}> = FLOATING_BALL_ICON_IDS.map((id) => ({
+  id,
+  shapes: getFloatingBallIconSvgShapes(id),
+}))
+
+interface BallCardViewModel {
+  ball: FloatingBallItem
+  visual: FloatingBallVisual
+  iconShapes: readonly BookmarkIconSvgShape[]
+  sizePx: number
+  glassPreviewStyle: Record<string, string>
+}
+
+const ballCards = computed<BallCardViewModel[]>(() =>
+  balls.value.map((ball) => {
+    const visual = resolveFloatingBallVisual(ball)
+    return {
+      ball,
+      visual,
+      iconShapes: visual.kind === 'icon' ? (getFloatingBallIconSvgShapes(visual.icon) ?? []) : [],
+      sizePx: resolveFloatingBallSize(ball.size),
+      glassPreviewStyle: buildGlassPreviewStyle(ball),
+    }
+  }),
+)
+
+function getIconTileAriaLabel(iconId: FloatingBallIconId): string {
+  return iconId === DEFAULT_FLOATING_BALL_ICON
+    ? t('settings.floatingBall.iconDefault')
+    : t(`common.iconNames.${iconId}`)
+}
+
+function isIconTileSelected(visual: FloatingBallVisual, iconId: FloatingBallIconId): boolean {
+  if (visual.kind === 'text') return false
+  if (iconId === DEFAULT_FLOATING_BALL_ICON) return visual.kind === 'default'
+  return visual.kind === 'icon' && visual.icon === iconId
+}
+
+function toggleIconPicker(ball: FloatingBallItem): void {
+  if (expandedIconBallId.value === ball.id) {
+    clearExpandedIconState()
+    return
+  }
+  expandedIconBallId.value = ball.id
+  const initial = ball.iconText ?? ''
+  iconTextDraft.value = initial
+  lastSubmittedIconText.value = sanitizeFloatingBallIconText(initial)
+  focusedIconTextBallId.value = null
+  composingIconTextBallId.value = null
+}
+
+function selectBallPresetIcon(ballId: string, iconId: FloatingBallIconId): void {
+  if (expandedIconBallId.value === ballId) {
+    iconTextDraft.value = ''
+    lastSubmittedIconText.value = ''
+  }
+  if (composingIconTextBallId.value === ballId) {
+    composingIconTextBallId.value = null
+  }
+  void store.updateFloatingBall(ballId, { icon: iconId, iconText: '' })
+}
+
+function resetBallIcon(ballId: string): void {
+  if (expandedIconBallId.value === ballId) {
+    iconTextDraft.value = ''
+    lastSubmittedIconText.value = ''
+  }
+  if (composingIconTextBallId.value === ballId) {
+    composingIconTextBallId.value = null
+  }
+  void store.updateFloatingBall(ballId, { icon: DEFAULT_FLOATING_BALL_ICON, iconText: '' })
+}
+
+function commitBallIconText(ball: FloatingBallItem, inputEl: HTMLInputElement): void {
+  const cleaned = sanitizeFloatingBallIconText(inputEl.value)
+  iconTextDraft.value = cleaned
+  if (inputEl.value !== cleaned) {
+    inputEl.value = cleaned
+  }
+  const baseline =
+    expandedIconBallId.value === ball.id && lastSubmittedIconText.value !== null
+      ? lastSubmittedIconText.value
+      : sanitizeFloatingBallIconText(ball.iconText)
+  if (cleaned === baseline) return
+  if (expandedIconBallId.value === ball.id) {
+    lastSubmittedIconText.value = cleaned
+  }
+  if (cleaned) {
+    void store.updateFloatingBall(ball.id, { icon: DEFAULT_FLOATING_BALL_ICON, iconText: cleaned })
+  } else {
+    void store.updateFloatingBall(ball.id, { iconText: '' })
+  }
+}
+
+function onIconTextFocus(ballId: string): void {
+  focusedIconTextBallId.value = ballId
+}
+
+function onIconTextInput(ball: FloatingBallItem, event: Event): void {
+  const inputEl = event.target as HTMLInputElement
+  if (composingIconTextBallId.value === ball.id) {
+    iconTextDraft.value = inputEl.value
+    return
+  }
+  commitBallIconText(ball, inputEl)
+}
+
+function onIconTextCompositionStart(ballId: string): void {
+  composingIconTextBallId.value = ballId
+}
+
+function onIconTextCompositionEnd(ball: FloatingBallItem, event: Event): void {
+  if (composingIconTextBallId.value === ball.id) {
+    composingIconTextBallId.value = null
+  }
+  commitBallIconText(ball, event.target as HTMLInputElement)
+}
+
+function onIconTextBlur(ball: FloatingBallItem, event: Event): void {
+  const wasComposing = composingIconTextBallId.value === ball.id
+  if (focusedIconTextBallId.value === ball.id) {
+    focusedIconTextBallId.value = null
+  }
+  if (wasComposing) {
+    composingIconTextBallId.value = null
+    const committed =
+      expandedIconBallId.value === ball.id && lastSubmittedIconText.value !== null
+        ? lastSubmittedIconText.value
+        : sanitizeFloatingBallIconText(ball.iconText)
+    iconTextDraft.value = committed
+    const inputEl = event.target as HTMLInputElement
+    if (inputEl.value !== committed) {
+      inputEl.value = committed
+    }
+    return
+  }
+  commitBallIconText(ball, event.target as HTMLInputElement)
+}
+
+function clearBallIconText(ballId: string): void {
+  const hadCommittedText =
+    (expandedIconBallId.value === ballId && Boolean(lastSubmittedIconText.value)) ||
+    Boolean(balls.value.find((b) => b.id === ballId)?.iconText)
+  if (expandedIconBallId.value === ballId) {
+    iconTextDraft.value = ''
+    lastSubmittedIconText.value = ''
+  }
+  if (composingIconTextBallId.value === ballId) {
+    composingIconTextBallId.value = null
+  }
+  if (hadCommittedText) {
+    void store.updateFloatingBall(ballId, { iconText: '' })
+  }
+}
+
+function onBallSizeChange(ballId: string, nextSize: number): void {
+  void store.updateFloatingBall(ballId, { size: nextSize })
+}
+
+function resetBallSize(ballId: string): void {
+  void store.updateFloatingBall(ballId, { size: FLOATING_BALL_SIZE_PX })
 }
 </script>
 
@@ -303,15 +520,22 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
     </UiInsetPanel>
 
     <!-- Individual Floating Ball Cards -->
-    <UiCard v-for="ball in balls" :key="ball.id">
+    <UiCard
+      v-for="{ ball, visual, iconShapes, sizePx, glassPreviewStyle } in ballCards"
+      :key="ball.id"
+    >
       <div class="flex items-center justify-between gap-2.5">
         <div class="flex items-center gap-2.5 min-w-0 flex-1">
           <!-- Mini iOS AssistiveTouch Liquid Glass Live Preview -->
           <div
+            :data-testid="`floating-ball-preview-${ball.id}`"
             class="shrink-0 w-9 h-9 rounded-[11px] border flex items-center justify-center backdrop-blur-md transition-all"
-            :style="buildGlassPreviewStyle(ball)"
+            :style="glassPreviewStyle"
           >
-            <div class="w-6 h-6 rounded-full bg-white/15 border border-white/20 flex items-center justify-center">
+            <div
+              v-if="visual.kind === 'default'"
+              class="w-6 h-6 rounded-full bg-white/15 border border-white/20 flex items-center justify-center"
+            >
               <div
                 class="w-3 h-3 rounded-full transition-all"
                 :class="
@@ -320,6 +544,31 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
                     : 'bg-white/45 border border-dashed border-white/60'
                 "
               />
+            </div>
+            <div
+              v-else-if="visual.kind === 'icon'"
+              class="w-6 h-6 rounded-md flex items-center justify-center border transition-all"
+              :class="
+                ball.savedUrl
+                  ? 'bg-white/18 border-white/55 text-white opacity-100'
+                  : 'bg-white/8 border-dashed border-white/40 text-white/70 opacity-70'
+              "
+            >
+              <VectorShapeSvg :shapes="iconShapes" stroke-width="2" class="w-3.5 h-3.5 shrink-0" />
+            </div>
+            <div
+              v-else
+              class="w-6 h-6 rounded-md flex items-center justify-center border font-bold leading-none whitespace-nowrap transition-all"
+              :class="[
+                ball.savedUrl
+                  ? 'bg-white/18 border-white/55 text-white opacity-100'
+                  : 'bg-white/8 border-dashed border-white/40 text-white/70 opacity-70',
+                visual.isCompactTwoChar
+                  ? 'text-fs-105'
+                  : 'text-fs-13',
+              ]"
+            >
+              {{ visual.text }}
             </div>
           </div>
 
@@ -423,6 +672,166 @@ function onNameChange(ball: FloatingBallItem, event: Event): void {
               {{ Math.round(ball.opacity * 100) }}%
             </span>
           </div>
+        </div>
+
+        <div v-if="ball.displayMode !== 'toolbar'" class="flex items-center justify-between gap-2">
+          <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.sizeLabel') }}</span>
+          <div class="flex items-center gap-1.5 flex-1 min-w-0 max-w-[200px]">
+            <UiRange
+              :data-testid="`floating-ball-size-range-${ball.id}`"
+              :aria-label="t('settings.floatingBall.sizeLabel')"
+              :min="FLOATING_BALL_MIN_SIZE_PX"
+              :max="FLOATING_BALL_MAX_SIZE_PX"
+              :step="FLOATING_BALL_SIZE_STEP_PX"
+              :model-value="sizePx"
+              class="flex-1 min-w-0"
+              @update:model-value="onBallSizeChange(ball.id, $event)"
+            />
+            <span
+              :data-testid="`floating-ball-size-value-${ball.id}`"
+              class="w-9 text-right font-mono tnum text-label-secondary shrink-0"
+            >
+              {{ sizePx }}px
+            </span>
+            <button
+              v-if="sizePx !== FLOATING_BALL_SIZE_PX"
+              type="button"
+              :data-testid="`floating-ball-size-reset-${ball.id}`"
+              class="w-5 h-5 shrink-0 rounded-md ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer"
+              :title="t('settings.floatingBall.sizeResetTip')"
+              :aria-label="t('settings.floatingBall.sizeResetTip')"
+              @click="resetBallSize(ball.id)"
+            >
+              <RotateCcw class="w-2.5 h-2.5" />
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-label-secondary shrink-0">{{ t('settings.floatingBall.iconLabel') }}</span>
+            <div class="flex items-center gap-1.5 justify-end">
+              <button
+                type="button"
+                :data-testid="`floating-ball-icon-toggle-${ball.id}`"
+                :aria-expanded="expandedIconBallId === ball.id"
+                :aria-label="t('settings.floatingBall.iconLabel')"
+                class="h-7 rounded-lg px-2.5 ui-control inline-flex items-center gap-1.5 cursor-pointer text-label-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                @click="toggleIconPicker(ball)"
+              >
+                <svg
+                  v-if="visual.kind === 'default'"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  class="w-3.5 h-3.5 shrink-0"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="18" height="18" rx="5" />
+                  <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+                </svg>
+                <VectorShapeSvg
+                  v-else-if="visual.kind === 'icon'"
+                  :shapes="iconShapes"
+                  class="w-3.5 h-3.5 shrink-0"
+                />
+                <span
+                  v-else
+                  class="min-w-[14px] text-center font-bold leading-none whitespace-nowrap"
+                  :class="visual.isCompactTwoChar ? 'text-fs-11' : 'text-fs-12'"
+                >
+                  {{ visual.text }}
+                </span>
+                <ChevronDown
+                  class="w-3.5 h-3.5 shrink-0 text-label-tertiary transition-transform duration-150"
+                  :class="expandedIconBallId === ball.id ? 'rotate-180' : ''"
+                />
+              </button>
+              <button
+                v-if="visual.kind !== 'default'"
+                type="button"
+                :data-testid="`floating-ball-icon-reset-${ball.id}`"
+                class="w-7 h-7 shrink-0 rounded-lg ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                :title="t('settings.floatingBall.iconResetTip')"
+                :aria-label="t('settings.floatingBall.iconResetTip')"
+                @click="resetBallIcon(ball.id)"
+              >
+                <RotateCcw class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          <UiInsetPanel
+            v-if="expandedIconBallId === ball.id"
+            :data-testid="`floating-ball-icon-editor-${ball.id}`"
+            class="p-2 flex flex-col gap-2 animate-fade-soft"
+          >
+            <div class="flex flex-col gap-1">
+              <div class="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  :data-testid="`floating-ball-icon-text-input-${ball.id}`"
+                  :value="iconTextDraft"
+                  maxlength="32"
+                  :placeholder="t('settings.floatingBall.iconTextPlaceholder')"
+                  class="ui-input min-w-0 flex-1 rounded-lg px-2 py-1 text-fs-12"
+                  @focus="onIconTextFocus(ball.id)"
+                  @input="onIconTextInput(ball, $event)"
+                  @compositionstart="onIconTextCompositionStart(ball.id)"
+                  @compositionend="onIconTextCompositionEnd(ball, $event)"
+                  @blur="onIconTextBlur(ball, $event)"
+                />
+                <button
+                  v-if="iconTextDraft || ball.iconText"
+                  type="button"
+                  :data-testid="`floating-ball-icon-text-clear-${ball.id}`"
+                  class="w-6 h-6 shrink-0 rounded-lg ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                  :title="t('settings.floatingBall.iconTextClearTip')"
+                  :aria-label="t('settings.floatingBall.iconTextClearTip')"
+                  @mousedown.prevent
+                  @click="clearBallIconText(ball.id)"
+                >
+                  <X class="w-3 h-3" />
+                </button>
+              </div>
+              <p class="text-fs-11 text-label-tertiary leading-snug">
+                {{ t('settings.floatingBall.iconTextHint') }}
+              </p>
+            </div>
+
+            <div class="grid grid-cols-6 gap-1">
+              <button
+                v-for="tile in PRESET_ICON_TILES"
+                :key="tile.id"
+                type="button"
+                :data-testid="`floating-ball-icon-option-${ball.id}-${tile.id}`"
+                :aria-pressed="isIconTileSelected(visual, tile.id)"
+                :aria-label="getIconTileAriaLabel(tile.id)"
+                class="h-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                :class="
+                  isIconTileSelected(visual, tile.id)
+                    ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-300'
+                    : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                "
+                @click="selectBallPresetIcon(ball.id, tile.id)"
+              >
+                <svg
+                  v-if="!tile.shapes"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  class="w-3.5 h-3.5 shrink-0"
+                  aria-hidden="true"
+                >
+                  <rect x="3" y="3" width="18" height="18" rx="5" />
+                  <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+                </svg>
+                <VectorShapeSvg v-else :shapes="tile.shapes" class="w-3.5 h-3.5 shrink-0" />
+              </button>
+            </div>
+          </UiInsetPanel>
         </div>
 
         <div class="flex flex-col gap-1">

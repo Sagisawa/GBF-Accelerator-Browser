@@ -87,6 +87,7 @@ export function createBookmarksActions(ctx: BookmarksActionsContext) {
       index: item.index,
       parent: item.parent,
       keymap: item.keymap,
+      ...(item.icon ? { icon: item.icon } : {}),
       ...(item.showInOverlay === false ? { showInOverlay: false } : {}),
       ...(typeof item.showInTopBar === 'boolean' ? { showInTopBar: item.showInTopBar } : {}),
     }))

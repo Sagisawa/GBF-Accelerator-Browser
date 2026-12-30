@@ -29,6 +29,63 @@ export type BookmarkSemanticIconKind =
   | 'profile'
   | 'quest'
   | 'bookmark'
+  | 'star'
+  | 'flame'
+  | 'zap'
+  | 'heart'
+  | 'bell'
+  | 'target'
+
+/**
+ * Curated selectable vector icons for in-game (non-external) GBF bookmarks.
+ * Ordered cleanly for a 6x5 picker grid (30 icons), excluding external-only `'globe'`.
+ */
+export const CUSTOM_BOOKMARK_ICON_KINDS = [
+  'quest',
+  'home',
+  'party',
+  'raid-id',
+  'coop',
+  'coop-room',
+  'sandbox',
+  'arcarum',
+  'drops',
+  'shop',
+  'gacha',
+  'present',
+  'inventory',
+  'upgrade',
+  'guild',
+  'trial',
+  'unclaimed',
+  'history',
+  'result',
+  'profile',
+  'settings',
+  'bookmark',
+  'folder',
+  'reload',
+  'star',
+  'flame',
+  'zap',
+  'heart',
+  'bell',
+  'target',
+] as const satisfies readonly BookmarkSemanticIconKind[]
+
+export type CustomBookmarkIconKind = (typeof CUSTOM_BOOKMARK_ICON_KINDS)[number]
+
+const CUSTOM_BOOKMARK_ICON_KIND_SET: ReadonlySet<string> = new Set(CUSTOM_BOOKMARK_ICON_KINDS)
+
+export function isCustomBookmarkIconKind(raw: unknown): raw is CustomBookmarkIconKind {
+  return typeof raw === 'string' && CUSTOM_BOOKMARK_ICON_KIND_SET.has(raw)
+}
+
+export function sanitizeBookmarkCustomIcon(raw: unknown): CustomBookmarkIconKind | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return isCustomBookmarkIconKind(trimmed) ? trimmed : undefined
+}
 
 function extractHashRoute(rawUrl: string): string {
   const trimmed = rawUrl.trim()
@@ -40,9 +97,12 @@ function extractHashRoute(rawUrl: string): string {
 export function resolveBookmarkSemanticIconKind(
   rawUrl: string,
   hasChildren = false,
+  customIcon?: BookmarkSemanticIconKind,
 ): BookmarkSemanticIconKind {
   const trimmed = (rawUrl || '').trim()
   if (isExternalBrowsingUrl(trimmed)) return 'globe'
+  const validCustom = sanitizeBookmarkCustomIcon(customIcon)
+  if (validCustom) return validCustom
   if (trimmed === 'reload') return 'reload'
   if (trimmed === 'back') return 'back'
   if (trimmed === 'forward') return 'forward'
@@ -197,6 +257,42 @@ const ICON_SHAPES: Record<BookmarkSemanticIconKind, readonly BookmarkIconSvgShap
     ['path', 'M14.5 6.5 18 3h3v3l-3.5 3.5M5 14l4 4M7 17l-3 3M3 19l2 2'],
   ],
   bookmark: [['path', 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z']],
+  star: [
+    [
+      'path',
+      'M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z',
+    ],
+  ],
+  flame: [
+    [
+      'path',
+      'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z',
+    ],
+  ],
+  zap: [
+    [
+      'path',
+      'M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z',
+    ],
+  ],
+  heart: [
+    [
+      'path',
+      'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
+    ],
+  ],
+  bell: [
+    ['path', 'M10.268 21a2 2 0 0 0 3.464 0'],
+    [
+      'path',
+      'M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326',
+    ],
+  ],
+  target: [
+    ['circle', 12, 12, 10],
+    ['circle', 12, 12, 6],
+    ['circle', 12, 12, 2],
+  ],
 }
 
 export function getBookmarkIconSvgShapes(

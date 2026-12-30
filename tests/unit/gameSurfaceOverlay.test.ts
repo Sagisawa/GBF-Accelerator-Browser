@@ -1319,4 +1319,76 @@ describe('GameSurfaceOverlay', () => {
       surface.dispose()
     }
   })
+
+  it('uses per-ball custom size for snapshot pixel positioning and Windows cursor hit-testing', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+    })
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      const baseState = createDefaultFloatingBallState()
+      const smallBall = {
+        ...baseState.balls[0]!,
+        id: 'ball-small',
+        size: 24,
+        position: { xRatio: 0, yRatio: 0 },
+      }
+      const largeBall = {
+        ...baseState.balls[0]!,
+        id: 'ball-large',
+        size: 64,
+        position: { xRatio: 1, yRatio: 1 },
+      }
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: { ...baseState, balls: [smallBall, largeBall] },
+        theme: 'dark',
+        language: 'zh',
+      })
+
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+      const snapshot = surface.floatingBall.getCurrentSnapshot()!
+      const smallPos = snapshot.balls.find((b) => b.item.id === 'ball-small')!.pixelPos
+      const largePos = snapshot.balls.find((b) => b.item.id === 'ball-large')!.pixelPos
+
+      // 24px ball at top-left (margin=10) -> (10, 10)
+      expect(smallPos).toEqual({ x: 10, y: 10 })
+      // 64px ball at bottom-right of CLIP_BOUNDS (margin=10)
+      expect(largePos).toEqual({
+        x: CLIP_BOUNDS.width - 64 - 10,
+        y: CLIP_BOUNDS.height - 64 - 10,
+      })
+
+      // Point at offset +16 hits inside the 24px ball
+      cursorState.x = CLIP_BOUNDS.x + smallPos.x + 16
+      cursorState.y = CLIP_BOUNDS.y + smallPos.y + 16
+      winCursorWatchState.emit(parent)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+
+      // Point at offset +30 from smallPos is outside the 24px ball (would have falsely stayed armed for 32px/46px balls)
+      cursorState.x = CLIP_BOUNDS.x + smallPos.x + 30
+      cursorState.y = CLIP_BOUNDS.y + smallPos.y + 30
+      winCursorWatchState.emit(win)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
+
+      // Point at offset +58 from largePos is inside the 64px ball (would have missed a 46px ball)
+      cursorState.x = CLIP_BOUNDS.x + largePos.x + 58
+      cursorState.y = CLIP_BOUNDS.y + largePos.y + 58
+      winCursorWatchState.emit(parent)
+      expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(false)
+    } finally {
+      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
 })

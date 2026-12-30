@@ -20,6 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next'
+import type { CustomBookmarkIconKind } from '@shared/bookmarkIcons'
 import {
   allocateAppendedTopBookmarkIndex,
   allocateBookmarkId,
@@ -174,6 +175,7 @@ interface TopBarDragPending {
   fromOriginalIndex: number
   name: string
   url: string
+  icon?: CustomBookmarkIconKind
   background: string
   captureEl: HTMLElement | null
   rows: VisualRow[]
@@ -192,6 +194,7 @@ const dropTarget = ref<TopBarDropTarget | null>(null)
 const dragGhost = ref<{
   name: string
   url: string
+  icon?: CustomBookmarkIconKind
   background: string
   x: number
   y: number
@@ -324,6 +327,7 @@ function onDragPointerMove(event: PointerEvent): void {
   dragGhost.value = {
     name: pendingDrag.name,
     url: pendingDrag.url,
+    icon: pendingDrag.icon,
     background: pendingDrag.background,
     x: event.clientX,
     y: event.clientY,
@@ -382,6 +386,7 @@ function onChipPointerDown(
     fromOriginalIndex: entry.originalIndex,
     name: entry.item.name || 'NoName',
     url: entry.item.url,
+    icon: entry.item.icon,
     background: entry.item.background || '#297fc8',
     captureEl: (event.currentTarget as HTMLElement | null) ?? null,
     rows: [],
@@ -882,6 +887,7 @@ onBeforeUnmount(() => {
             <TopBookmarkIcon
               :url="entry.item.url"
               :has-children="entry.hasChildren"
+              :icon="entry.item.icon"
               :favicons="store.quickSiteFavicons"
               size="sm"
             />
@@ -953,6 +959,7 @@ onBeforeUnmount(() => {
           >
             <TopBookmarkIcon
               :url="dragGhost.url"
+              :icon="dragGhost.icon"
               :favicons="store.quickSiteFavicons"
               size="sm"
             />
@@ -977,6 +984,7 @@ onBeforeUnmount(() => {
               <Plus class="w-3 h-3 shrink-0 text-label-tertiary" />
               <TopBookmarkIcon
                 :url="cand.item.url"
+                :icon="cand.item.icon"
                 :favicons="store.quickSiteFavicons"
                 size="sm"
               />

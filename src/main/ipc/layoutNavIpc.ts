@@ -1142,8 +1142,10 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
             runtime.windowManager.getGameTabInfo?.().url ?? '',
           ),
           getSiteIcon: (url) => ctx.quickSiteFaviconService?.getMenuIcon(url),
-          getSemanticIcon: (url, hasChildren) =>
-            getSemanticBookmarkMenuIcon(url, hasChildren, latestSettings?.theme ?? 'light'),
+          getSemanticIcon: (url, hasChildren, customIcon) =>
+            getSemanticBookmarkMenuIcon(url, hasChildren, latestSettings?.theme ?? 'light', {
+              customIcon,
+            }),
           getActionIcon: topBookmarkActionIcon,
           t: (key, params) => ctx.t(key, params),
           onActivateBookmark: (index) => {

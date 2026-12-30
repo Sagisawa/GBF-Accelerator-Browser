@@ -3057,8 +3057,8 @@ export class CompanionWindowManager {
         language: this.getLanguage(),
         canAddCurrentPage: canAddCurrentPageToTopBar(latestList, this.getEntryCurrentUrl(entry)),
         getSiteIcon: this.getQuickSiteIcon,
-        getSemanticIcon: (url, hasChildren) =>
-          getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme()),
+        getSemanticIcon: (url, hasChildren, customIcon) =>
+          getSemanticBookmarkMenuIcon(url, hasChildren, this.getTheme(), { customIcon }),
         getActionIcon: topBookmarkActionIcon,
         t: (key, params) => this.t(key, params),
         onActivateBookmark: (index) => {

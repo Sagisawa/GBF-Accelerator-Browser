@@ -1296,4 +1296,72 @@ describe('TopToolbar.vue', () => {
       })
     }
   })
+
+  it('renders default, custom vector icon, and custom short-text badges for toolbar-pinned floating balls', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive({
+      enabled: true,
+      reloadOnSameUrl: false,
+      balls: [
+        {
+          id: 'ball-default',
+          name: '默认',
+          enabled: true,
+          displayMode: 'toolbar',
+          color: '#38bdf8',
+          opacity: 0.78,
+          keymap: '',
+          savedUrl: 'https://game.granbluefantasy.jp/#mypage',
+          savedAt: 1000,
+          position: { xRatio: 0.96, yRatio: 0.72 },
+        },
+        {
+          id: 'ball-icon',
+          name: '火团',
+          enabled: true,
+          displayMode: 'toolbar',
+          color: '#fb7185',
+          opacity: 0.78,
+          icon: 'flame',
+          keymap: '',
+          savedUrl: 'https://game.granbluefantasy.jp/#quest/assist',
+          savedAt: 1000,
+          position: { xRatio: 0.96, yRatio: 0.58 },
+        },
+        {
+          id: 'ball-text',
+          name: 'FA',
+          enabled: true,
+          displayMode: 'toolbar',
+          color: '#34d399',
+          opacity: 0.78,
+          iconText: 'FA',
+          keymap: '',
+          savedUrl: null,
+          savedAt: null,
+          position: { xRatio: 0.96, yRatio: 0.44 },
+        },
+      ],
+    })
+
+    const wrapper = mount(TopToolbar, { global: { plugins: [pinia] } })
+
+    const defaultBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-default"]')
+    expect(defaultBtn.attributes('data-icon-kind')).toBe('default')
+    expect(defaultBtn.find('[data-testid="toolbar-floating-ball-custom-icon"]').exists()).toBe(false)
+
+    const iconBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-icon"]')
+    expect(iconBtn.attributes('data-icon-kind')).toBe('flame')
+    expect(iconBtn.find('[data-testid="toolbar-floating-ball-custom-icon"]').exists()).toBe(true)
+
+    const textBtn = wrapper.get('[data-testid="toolbar-floating-ball-btn-ball-text"]')
+    expect(textBtn.attributes('data-icon-kind')).toBe('text')
+    expect(textBtn.attributes('data-saved')).toBe('false')
+    expect(textBtn.get('[data-testid="toolbar-floating-ball-custom-text"]').text()).toBe('FA')
+
+    wrapper.unmount()
+  })
 })

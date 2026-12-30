@@ -29,6 +29,7 @@ describe('shell domain action modules', () => {
           index: 1,
           parent: 0,
           keymap: 'Digit1',
+          icon: 'star',
           showInTopBar: true,
         },
       ],
@@ -84,6 +85,8 @@ describe('shell domain action modules', () => {
     }
     const gbfShell = {
       updateFloatingBallConfig: vi.fn(async () => updatedState),
+      addFloatingBall: vi.fn(async () => updatedState),
+      updateFloatingBall: vi.fn(async () => updatedState),
       saveCurrentFloatingBallUrl: vi.fn(async () => ({ ok: true, state: updatedState })),
       popupFloatingBallToolbarContextMenu: vi.fn(async () => {}),
     }
@@ -94,6 +97,21 @@ describe('shell domain action modules', () => {
     await actions.setFloatingBallEnabled(false)
     expect(gbfShell.updateFloatingBallConfig).toHaveBeenCalledWith({ enabled: false })
     expect(state.floatingBallState.value.enabled).toBe(false)
+
+    await actions.addFloatingBall({ name: '火团', size: 54, icon: 'flame', iconText: '' })
+    expect(gbfShell.addFloatingBall).toHaveBeenCalledWith({
+      name: '火团',
+      size: 54,
+      icon: 'flame',
+      iconText: '',
+    })
+
+    await actions.updateFloatingBall('ball-1', { size: 36, icon: 'default', iconText: '古' })
+    expect(gbfShell.updateFloatingBall).toHaveBeenCalledWith('ball-1', {
+      size: 36,
+      icon: 'default',
+      iconText: '古',
+    })
 
     const saveRes = await actions.saveCurrentFloatingBallUrl('ball-1')
     expect(saveRes.ok).toBe(true)

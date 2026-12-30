@@ -220,4 +220,42 @@ describe('createFloatingBallOverlayController (happy-dom)', () => {
     h.controller.dispose()
     expect(h.controller.isInteracting()).toBe(false)
   })
+
+  it('applies custom size CSS variable, clamps drags using custom size, and switches default/icon/text visuals cleanly', () => {
+    const h = makeController({ isDarwin: false })
+    const snap = makeSnapshot()
+    snap.balls[0]!.item = { ...snap.balls[0]!.item, size: 60, icon: 'flame' }
+    snap.balls[0]!.pixelPos = { x: 410, y: 730 }
+    h.controller.applySnapshot(snap)
+
+    const btn = h.layerEl.querySelector<HTMLButtonElement>('.floating-ball-btn')!
+    expect(btn.style.getPropertyValue('--ball-size')).toBe('60px')
+    expect(btn.dataset.size).toBe('60')
+    expect(btn.dataset.iconKind).toBe('flame')
+    expect(btn.querySelector('.ball-glyph-svg')).not.toBeNull()
+    expect(btn.querySelector('.ios-ring-outer')).toBeNull()
+
+    // Drag to far bottom-right clamps against 60px ball width (480 - 60 - 10 = 410, 800 - 60 - 10 = 730)
+    btn.dispatchEvent(makePointerEvent('pointerdown', { clientX: 430, clientY: 750 }))
+    h.controller.handleWindowPointerMove(makePointerEvent('pointermove', { clientX: 700, clientY: 950 }))
+    h.controller.handleWindowPointerUp(makePointerEvent('pointerup', { clientX: 700, clientY: 950 }))
+    expect(h.mocks.commitPosition).toHaveBeenCalledWith('ball-1', { xRatio: 1, yRatio: 1 })
+
+    // Switch to 2-char custom text badge
+    const textSnap = makeSnapshot()
+    textSnap.balls[0]!.item = { ...textSnap.balls[0]!.item, size: 34, iconText: 'FA' }
+    h.controller.applySnapshot(textSnap)
+    expect(btn.style.getPropertyValue('--ball-size')).toBe('34px')
+    expect(btn.dataset.iconKind).toBe('text')
+    const glyphText = btn.querySelector<HTMLElement>('.ball-glyph-text')!
+    expect(glyphText.textContent).toBe('FA')
+    expect(glyphText.dataset.compact).toBe('true')
+
+    // Switch back to default AssistiveTouch orb
+    const defaultSnap = makeSnapshot()
+    h.controller.applySnapshot(defaultSnap)
+    expect(btn.style.getPropertyValue('--ball-size')).toBe('46px')
+    expect(btn.dataset.iconKind).toBe('default')
+    expect(btn.querySelector('.ios-ring-outer')).not.toBeNull()
+  })
 })

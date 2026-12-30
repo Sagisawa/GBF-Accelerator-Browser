@@ -261,4 +261,154 @@ describe('FloatingBallSettingsPanel.vue shortcuts', () => {
 
     wrapper.unmount()
   })
+
+  it('edits floating ball size (overlay only) and icon / short text with IME safety and live preview', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS, language: 'zh' })
+    store.floatingBallState = reactive(createDefaultFloatingBallState())
+
+    const updateSpy = vi
+      .spyOn(store, 'updateFloatingBall')
+      .mockImplementation(async (ballId, patch) => {
+        store.floatingBallState = {
+          ...store.floatingBallState,
+          balls: store.floatingBallState.balls.map((ball) => {
+            if (ball.id !== ballId) return ball
+            return {
+              ...ball,
+              ...(patch.displayMode !== undefined ? { displayMode: patch.displayMode } : {}),
+              ...(patch.size !== undefined ? { size: patch.size === 46 ? undefined : patch.size } : {}),
+              ...(patch.icon !== undefined ? { icon: patch.icon === 'default' ? undefined : patch.icon } : {}),
+              ...(patch.iconText !== undefined ? { iconText: patch.iconText || undefined } : {}),
+            }
+          }),
+        }
+        return store.floatingBallState
+      })
+
+    const wrapper = mount(FloatingBallSettingsPanel, { global: { plugins: [pinia] } })
+
+    // Overlay mode shows size range slider with default 46px and no reset button yet
+    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('46px')
+    expect(wrapper.find('[data-testid="floating-ball-size-reset-ball-1"]').exists()).toBe(false)
+
+    // Update size via range input -> shows reset button -> reset restores 46px
+    const sizeRange = wrapper.get('[data-testid="floating-ball-size-range-ball-1"]')
+    await sizeRange.setValue('56')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 56 })
+    expect(wrapper.get('[data-testid="floating-ball-size-value-ball-1"]').text()).toBe('56px')
+
+    await wrapper.get('[data-testid="floating-ball-size-reset-ball-1"]').trigger('click')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { size: 46 })
+
+    // Expand icon picker, pick preset icon 'flame'
+    await wrapper.get('[data-testid="floating-ball-icon-toggle-ball-1"]').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="floating-ball-icon-editor-ball-1"]').exists()).toBe(true)
+
+    await wrapper.get('[data-testid="floating-ball-icon-option-ball-1-flame"]').trigger('click')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { icon: 'flame', iconText: '' })
+    expect(wrapper.get('[data-testid="floating-ball-icon-toggle-ball-1"]').text().trim()).toBe('')
+    expect(
+      wrapper.get('[data-testid="floating-ball-icon-option-ball-1-flame"]').attributes('title'),
+    ).toBeUndefined()
+    expect(wrapper.get('[data-testid="floating-ball-preview-ball-1"]').find('svg').exists()).toBe(
+      true,
+    )
+
+    // IME composition does not commit intermediate pinyin until compositionend,
+    // and background state broadcasts must not wipe the in-progress draft
+    updateSpy.mockClear()
+    const textInput = wrapper.get('[data-testid="floating-ball-icon-text-input-ball-1"]')
+    await textInput.trigger('focus')
+    await textInput.trigger('compositionstart')
+    ;(textInput.element as HTMLInputElement).value = 'gu'
+    await textInput.trigger('input')
+    expect(updateSpy).not.toHaveBeenCalled()
+
+    store.floatingBallState.balls[0]!.savedUrl = 'https://game.granbluefantasy.jp/#mypage'
+    await wrapper.vm.$nextTick()
+    expect((textInput.element as HTMLInputElement).value).toBe('gu')
+
+    ;(textInput.element as HTMLInputElement).value = '古战场'
+    await textInput.trigger('compositionend')
+    await textInput.trigger('blur')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { icon: 'default', iconText: '古' })
+    expect(wrapper.get('[data-testid="floating-ball-preview-ball-1"]').text()).toContain('古')
+
+    // Reset icon back to default orb
+    await wrapper.get('[data-testid="floating-ball-icon-reset-ball-1"]').trigger('click')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).toHaveBeenCalledWith('ball-1', { icon: 'default', iconText: '' })
+
+    // Rapid type -> backspace while IPC is still in flight must still emit the clearing update
+    const delayed: { resolve?: () => void } = {}
+    updateSpy.mockClear()
+    updateSpy.mockImplementationOnce(
+      (ballId, patch) =>
+        new Promise((resolve) => {
+          delayed.resolve = () => {
+            store.floatingBallState = {
+              ...store.floatingBallState,
+              balls: store.floatingBallState.balls.map((ball) =>
+                ball.id === ballId ? { ...ball, iconText: patch.iconText || undefined } : ball,
+              ),
+            }
+            resolve(store.floatingBallState)
+          }
+        }),
+    )
+    const rapidInput = wrapper.get('[data-testid="floating-ball-icon-text-input-ball-1"]')
+    await rapidInput.trigger('focus')
+    ;(rapidInput.element as HTMLInputElement).value = 'A'
+    await rapidInput.trigger('input')
+    expect(updateSpy).toHaveBeenNthCalledWith(1, 'ball-1', { icon: 'default', iconText: 'A' })
+    // Store still has iconText === undefined because IPC #1 has not settled yet
+    ;(rapidInput.element as HTMLInputElement).value = ''
+    await rapidInput.trigger('input')
+    expect(updateSpy).toHaveBeenNthCalledWith(2, 'ball-1', { iconText: '' })
+    delayed.resolve?.()
+    await Promise.resolve()
+    await rapidInput.trigger('blur')
+    await wrapper.vm.$nextTick()
+
+    // Interrupted IME blur (without compositionend) must not commit raw pinyin or wipe preset icon
+    await wrapper.get('[data-testid="floating-ball-icon-option-ball-1-flame"]').trigger('click')
+    await Promise.resolve()
+    await wrapper.vm.$nextTick()
+    updateSpy.mockClear()
+    await rapidInput.trigger('focus')
+    await rapidInput.trigger('compositionstart')
+    ;(rapidInput.element as HTMLInputElement).value = 'gu'
+    await rapidInput.trigger('input')
+    await rapidInput.trigger('blur')
+    await wrapper.vm.$nextTick()
+    expect(updateSpy).not.toHaveBeenCalled()
+    expect((rapidInput.element as HTMLInputElement).value).toBe('')
+    expect(store.floatingBallState.balls[0]?.icon).toBe('flame')
+
+    // Switching to toolbar mode hides size range but keeps icon picker available
+    store.floatingBallState.balls[0]!.displayMode = 'toolbar'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="floating-ball-size-range-ball-1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="floating-ball-icon-toggle-ball-1"]').exists()).toBe(true)
+
+    // External removal of the expanded ball cleanly resets expanded icon picker state
+    store.floatingBallState = { ...store.floatingBallState, balls: [] }
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="floating-ball-icon-editor-ball-1"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
 })

@@ -45,6 +45,9 @@ export function createFloatingBallActions(ctx: FloatingBallActionsContext) {
           ...(input.displayMode !== undefined ? { displayMode: input.displayMode } : {}),
           ...(input.color !== undefined ? { color: String(input.color) } : {}),
           ...(input.opacity !== undefined ? { opacity: Number(input.opacity) } : {}),
+          ...(input.size !== undefined ? { size: Number(input.size) } : {}),
+          ...(input.icon !== undefined ? { icon: input.icon } : {}),
+          ...(input.iconText !== undefined ? { iconText: String(input.iconText) } : {}),
           ...(input.keymap !== undefined ? { keymap: String(input.keymap) } : {}),
           ...(input.position !== undefined ? { position: { ...input.position } } : {}),
         }
@@ -64,6 +67,9 @@ export function createFloatingBallActions(ctx: FloatingBallActionsContext) {
       ...(patch.displayMode !== undefined ? { displayMode: patch.displayMode } : {}),
       ...(patch.color !== undefined ? { color: String(patch.color) } : {}),
       ...(patch.opacity !== undefined ? { opacity: Number(patch.opacity) } : {}),
+      ...(patch.size !== undefined ? { size: Number(patch.size) } : {}),
+      ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
+      ...(patch.iconText !== undefined ? { iconText: String(patch.iconText) } : {}),
       ...(patch.keymap !== undefined ? { keymap: String(patch.keymap) } : {}),
     }
     const next = await window.gbfShell.updateFloatingBall(String(ballId), plainPatch)

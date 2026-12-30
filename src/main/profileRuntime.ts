@@ -375,6 +375,7 @@ export class ProfileRuntime {
 
     const floatingBallOpts = {
       profileDataDir: this.profileDataDir,
+      persistDebounceMs: 150,
       getLanguage: () => this.appSettingsManager.getSettings().language,
       getTheme: () => this.appSettingsManager.getSettings().theme,
       onCorruptStorage: this.reportCorruptStorage,

@@ -1364,4 +1364,109 @@ describe('BookmarksTab.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('allows selecting custom icons for GBF in-game bookmarks and hides icon picker for external URLs', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.bookmarkState = {
+      config: { ...DEFAULT_BOOKMARK_CONFIG, showIcons: true },
+      list: [
+        {
+          id: 'bm-raid',
+          name: '古战场',
+          url: '#quest/assist',
+          background: '#c96883',
+          index: 1,
+          parent: 0,
+          keymap: '',
+        },
+      ],
+    }
+
+    const setListSpy = vi.spyOn(store, 'setBookmarkList').mockImplementation(async (nextList) => {
+      store.bookmarkState = { ...store.bookmarkState, list: nextList }
+      return store.bookmarkState
+    })
+
+    const wrapper = mount(BookmarksTab, {
+      global: { plugins: [pinia] },
+    })
+
+    // Open editor for in-game bookmark
+    const editBtn = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('古战场'))!
+    await editBtn.trigger('click')
+    await nextTick()
+
+    // Expand icon picker and choose 'flame' (icon-only trigger, no semantic text description)
+    const iconToggle = wrapper.get('[data-testid="bookmark-icon-picker-toggle"]')
+    expect(iconToggle.text().trim()).toBe('')
+    await iconToggle.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-icon-picker-grid"]').exists()).toBe(true)
+
+    const flameOption = wrapper.get('[data-testid="bookmark-icon-option-flame"]')
+    expect(flameOption.attributes('title')).toBeUndefined()
+    await flameOption.trigger('click')
+    await nextTick()
+    expect(iconToggle.text().trim()).toBe('')
+    expect(wrapper.find('[data-testid="bookmark-icon-reset-btn"]').exists()).toBe(true)
+
+    // Escape closes the icon picker first without dismissing the whole editor modal
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-icon-picker-grid"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="bookmark-editor-card"]').exists()).toBe(true)
+
+    // Save -> persists custom icon
+    await wrapper
+      .get('[data-testid="bookmark-editor-card"]')
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'common.save'))!
+      .trigger('click')
+    await flushPromises()
+    expect(setListSpy).toHaveBeenCalledTimes(1)
+    expect(store.bookmarkState.list[0]?.icon).toBe('flame')
+
+    // Reopen -> preserves 'flame', then reset back to auto
+    const reopenBtn = wrapper
+      .get('[data-testid="bookmarks-overlay-section"]')
+      .findAll('button')
+      .find((b) => b.text().includes('古战场'))!
+    await reopenBtn.trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-icon-reset-btn"]').exists()).toBe(true)
+
+    // Typing an external https:// URL hides the in-game icon picker
+    await wrapper.get('[data-testid="bookmark-url-input"]').setValue('https://gbf.wiki/')
+    await nextTick()
+    expect(wrapper.find('[data-testid="bookmark-icon-picker-toggle"]').exists()).toBe(false)
+
+    // Clearing the URL shows the neutral bookmark icon (not home/#mypage) when auto-matched
+    await wrapper.get('[data-testid="bookmark-url-input"]').setValue('')
+    await nextTick()
+    await wrapper.get('[data-testid="bookmark-icon-reset-btn"]').trigger('click')
+    await nextTick()
+    expect(
+      wrapper
+        .get('[data-testid="bookmark-icon-picker-toggle"] [data-testid="top-bookmark-semantic-icon"]')
+        .attributes('data-icon-kind'),
+    ).toBe('bookmark')
+
+    // Switching back to #quest/assist restores picker; resetting to auto omits icon on save
+    await wrapper.get('[data-testid="bookmark-url-input"]').setValue('#quest/assist')
+    await nextTick()
+    await wrapper
+      .get('[data-testid="bookmark-editor-card"]')
+      .findAll('button')
+      .find((b) => b.text().trim() === translate('zh', 'common.save'))!
+      .trigger('click')
+    await flushPromises()
+    expect(store.bookmarkState.list[0]?.icon).toBeUndefined()
+
+    wrapper.unmount()
+  })
 })

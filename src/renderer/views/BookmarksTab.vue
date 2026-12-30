@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   Bookmark,
+  ChevronDown,
   Download,
   Edit3,
   Keyboard,
@@ -13,6 +14,11 @@ import {
   Upload,
   X,
 } from 'lucide-vue-next'
+import {
+  CUSTOM_BOOKMARK_ICON_KINDS,
+  sanitizeBookmarkCustomIcon,
+  type CustomBookmarkIconKind,
+} from '@shared/bookmarkIcons'
 import {
   allocateBookmarkId,
   assignBookmarkKeymap,
@@ -269,9 +275,12 @@ const draft = reactive({
   index: 1,
   parent: 0,
   keymap: '',
+  icon: '' as CustomBookmarkIconKind | '',
   showInOverlay: true,
   showInTopBar: false,
 })
+
+const iconPickerOpen = ref(false)
 
 const resolvedDraftUrl = computed<string | null>(() => {
   if (editorMinimalExternalTopBar.value) {
@@ -280,6 +289,15 @@ const resolvedDraftUrl = computed<string | null>(() => {
   return sanitizeBookmarkUrl(draft.url)
 })
 const draftUrlValid = computed(() => Boolean(resolvedDraftUrl.value))
+const draftIsExternalUrl = computed(() =>
+  isExternalBrowsingUrl(resolvedDraftUrl.value ?? draft.url),
+)
+const draftHasChildren = computed(
+  () =>
+    editorMode.value === 'edit' &&
+    (draft.parent | 0) === 0 &&
+    subGroupParentIds.value.has(draft.index | 0),
+)
 
 function isMinimalExternalTopBarBookmark(item: BookmarkItem): boolean {
   return (
@@ -337,8 +355,10 @@ function openAddModal(): void {
   draft.index = nextAvailableIndex()
   draft.parent = 0
   draft.keymap = ''
+  draft.icon = ''
   draft.showInOverlay = true
   draft.showInTopBar = false
+  iconPickerOpen.value = false
   awaitingKeyCapture.value = false
   editorOpen.value = true
   scrollEditorIntoView()
@@ -359,8 +379,12 @@ function openEditModal(listIndex: number): void {
   draft.index = item.index
   draft.parent = item.parent | 0
   draft.keymap = item.keymap || ''
+  draft.icon = isExternalBrowsingUrl(item.url)
+    ? ''
+    : (sanitizeBookmarkCustomIcon(item.icon) ?? '')
   draft.showInOverlay = isBookmarkShownInOverlay(item)
   draft.showInTopBar = isBookmarkShownInTopBar(item)
+  iconPickerOpen.value = false
   awaitingKeyCapture.value = false
   editorOpen.value = true
   scrollEditorIntoView()
@@ -369,6 +393,7 @@ function openEditModal(listIndex: number): void {
 function closeEditor(): void {
   editorOpen.value = false
   editorMinimalExternalTopBar.value = false
+  iconPickerOpen.value = false
   awaitingKeyCapture.value = false
 }
 
@@ -458,6 +483,10 @@ async function saveDraft(): Promise<void> {
     ? buildDefaultQuickSiteTitle(cleanedUrl, draft.name)
     : draft.name.trim() || cleanedUrl.replace(/^#/, '') || 'NoName'
 
+  const nextIcon = isExternalBrowsingUrl(cleanedUrl)
+    ? undefined
+    : sanitizeBookmarkCustomIcon(draft.icon)
+
   const nextItem: BookmarkItem = {
     ...(preservedId ? { id: preservedId } : {}),
     name: nextName,
@@ -466,6 +495,7 @@ async function saveDraft(): Promise<void> {
     index: Math.max(1, Math.min(100, Math.trunc(Number(draft.index) || 1))),
     parent: normalizedParent,
     keymap: draft.keymap.trim(),
+    ...(nextIcon ? { icon: nextIcon } : {}),
     ...(draft.showInOverlay ? {} : { showInOverlay: false }),
     ...(draft.showInTopBar !== defaultTopBar ? { showInTopBar: draft.showInTopBar } : {}),
   }
@@ -628,6 +658,10 @@ function onEditorKeydown(event: KeyboardEvent): void {
   event.stopPropagation()
   if (awaitingKeyCapture.value) {
     awaitingKeyCapture.value = false
+    return
+  }
+  if (iconPickerOpen.value) {
+    iconPickerOpen.value = false
     return
   }
   closeEditor()
@@ -815,6 +849,7 @@ onBeforeUnmount(() => {
                 v-if="isBookmarkOverlayIconsEnabled(config)"
                 :url="entry.item.url"
                 :has-children="subGroupParentIds.has(entry.item.index)"
+                :icon="entry.item.icon"
                 :favicons="store.quickSiteFavicons"
                 size="sm"
               />
@@ -888,6 +923,7 @@ onBeforeUnmount(() => {
             <TopBookmarkIcon
               v-if="isBookmarkOverlayIconsEnabled(config)"
               :url="entry.item.url"
+              :icon="entry.item.icon"
               :favicons="store.quickSiteFavicons"
               size="sm"
             />
@@ -955,6 +991,7 @@ onBeforeUnmount(() => {
             >
               <TopBookmarkIcon
                 :url="entry.item.url"
+                :icon="entry.item.icon"
                 :favicons="store.quickSiteFavicons"
                 size="sm"
               />
@@ -1350,6 +1387,94 @@ onBeforeUnmount(() => {
               {{ cmd }}
             </button>
           </div>
+
+          <template v-if="!draftIsExternalUrl">
+            <span class="text-label-secondary">{{ t('bookmarks.iconLabel') }}</span>
+            <div class="flex flex-col gap-2 min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  data-testid="bookmark-icon-picker-toggle"
+                  :aria-expanded="iconPickerOpen"
+                  :aria-label="t('bookmarks.iconLabel')"
+                  class="ui-control h-7 rounded-lg px-2.5 inline-flex items-center gap-1.5 cursor-pointer text-label-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                  @click="iconPickerOpen = !iconPickerOpen"
+                >
+                  <TopBookmarkIcon
+                    :url="resolvedDraftUrl ?? draft.url"
+                    :has-children="draftHasChildren"
+                    :icon="draft.icon || undefined"
+                    size="md"
+                  />
+                  <ChevronDown
+                    class="w-3.5 h-3.5 shrink-0 text-label-tertiary transition-transform duration-150"
+                    :class="iconPickerOpen ? 'rotate-180' : ''"
+                  />
+                </button>
+                <button
+                  v-if="draft.icon"
+                  type="button"
+                  data-testid="bookmark-icon-reset-btn"
+                  class="w-7 h-7 shrink-0 rounded-lg ui-control flex items-center justify-center text-label-secondary hover:text-label-primary cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                  :title="t('bookmarks.iconResetTip')"
+                  :aria-label="t('bookmarks.iconResetTip')"
+                  @click="draft.icon = ''"
+                >
+                  <RotateCcw class="w-3 h-3" />
+                </button>
+              </div>
+
+              <UiInsetPanel
+                v-if="iconPickerOpen"
+                data-testid="bookmark-icon-picker-grid"
+                class="p-2 flex flex-col gap-2 animate-fade-soft"
+              >
+                <button
+                  type="button"
+                  data-testid="bookmark-icon-option-auto"
+                  :aria-pressed="!draft.icon"
+                  class="w-full rounded-lg px-2 py-1 text-fs-115 flex items-center gap-1.5 border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                  :class="
+                    !draft.icon
+                      ? 'bg-sky-500/15 border-sky-500/55 text-sky-600 dark:text-sky-300 font-medium'
+                      : 'border-black/[0.08] dark:border-white/[0.10] text-label-secondary hover:text-label-primary hover:bg-black/[0.04] dark:hover:bg-white/[0.06]'
+                  "
+                  @click="draft.icon = ''"
+                >
+                  <TopBookmarkIcon
+                    :url="resolvedDraftUrl ?? draft.url"
+                    :has-children="draftHasChildren"
+                    size="sm"
+                  />
+                  <span class="truncate">{{ t('bookmarks.iconAuto') }}</span>
+                </button>
+
+                <div class="grid grid-cols-6 gap-1">
+                  <button
+                    v-for="iconKind in CUSTOM_BOOKMARK_ICON_KINDS"
+                    :key="iconKind"
+                    type="button"
+                    :data-testid="`bookmark-icon-option-${iconKind}`"
+                    :aria-pressed="draft.icon === iconKind"
+                    :aria-label="t(`common.iconNames.${iconKind}`)"
+                    class="h-7 rounded-lg flex items-center justify-center border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/55"
+                    :class="
+                      draft.icon === iconKind
+                        ? 'bg-sky-500/15 border-sky-500/60 text-sky-600 dark:text-sky-300'
+                        : 'border-transparent text-label-secondary hover:text-label-primary hover:bg-black/[0.06] dark:hover:bg-white/[0.08]'
+                    "
+                    @click="draft.icon = iconKind"
+                  >
+                    <TopBookmarkIcon
+                      url="#mypage"
+                      :icon="iconKind"
+                      size="md"
+                    />
+                  </button>
+                </div>
+              </UiInsetPanel>
+            </div>
+          </template>
 
           <span class="text-label-secondary">{{ t('bookmarks.colorLabel') }}</span>
           <div class="flex flex-wrap items-center gap-1.5 min-w-0">

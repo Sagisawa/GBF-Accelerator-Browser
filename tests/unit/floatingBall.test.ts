@@ -17,17 +17,29 @@ import {
   computeFloatingBallPixelPos,
   createDefaultFloatingBallState,
   DEFAULT_FLOATING_BALL_COLOR,
+  DEFAULT_FLOATING_BALL_ICON,
   DEFAULT_FLOATING_BALL_OPACITY,
   DEFAULT_FLOATING_BALL_POSITION,
+  FLOATING_BALL_ICON_IDS,
   FLOATING_BALL_MAX_COUNT,
+  FLOATING_BALL_MAX_SIZE_PX,
+  FLOATING_BALL_MIN_SIZE_PX,
+  FLOATING_BALL_SIZE_PX,
   formatFloatingBallUrlLabel,
+  getFloatingBallIconSvgShapes,
   hexToRgb,
   pixelPosToFloatingBallRatio,
+  resolveFloatingBallIcon,
+  resolveFloatingBallSize,
+  resolveFloatingBallVisual,
   sanitizeFloatingBallColor,
   sanitizeFloatingBallDisplayMode,
+  sanitizeFloatingBallIcon,
+  sanitizeFloatingBallIconText,
   sanitizeFloatingBallKeymap,
   sanitizeFloatingBallOpacity,
   sanitizeFloatingBallPosition,
+  sanitizeFloatingBallSize,
   sanitizeFloatingBallState,
   sanitizeFloatingBallUrl,
   type FloatingBallFeedback,
@@ -949,5 +961,112 @@ describe('FloatingBallManager', () => {
     expect(mgr.tryHandleRightClickTap('default')).toBe(false)
 
     mgr.dispose()
+  })
+
+  it('sanitizes per-ball size, preset icons, and short text/emoji badges and persists cleanly across reloads', () => {
+    // Size clamping and even-step rounding
+    expect(sanitizeFloatingBallSize(10)).toBe(FLOATING_BALL_MIN_SIZE_PX)
+    expect(sanitizeFloatingBallSize(99)).toBe(FLOATING_BALL_MAX_SIZE_PX)
+    expect(sanitizeFloatingBallSize(45)).toBe(46)
+    expect(sanitizeFloatingBallSize(52)).toBe(52)
+    expect(sanitizeFloatingBallSize(Number.NaN)).toBe(FLOATING_BALL_SIZE_PX)
+    expect(resolveFloatingBallSize(undefined)).toBe(FLOATING_BALL_SIZE_PX)
+
+    // Preset icons & SVG shape resolution
+    expect(FLOATING_BALL_ICON_IDS).toHaveLength(24)
+    expect(sanitizeFloatingBallIcon('star')).toBe('star')
+    expect(sanitizeFloatingBallIcon('invalid-icon')).toBe(DEFAULT_FLOATING_BALL_ICON)
+    expect(resolveFloatingBallIcon(undefined)).toBe(DEFAULT_FLOATING_BALL_ICON)
+    expect(getFloatingBallIconSvgShapes('default')).toBeNull()
+    expect(getFloatingBallIconSvgShapes('star')?.length).toBeGreaterThan(0)
+
+    // Short text / Emoji visual-width truncation and control-char filtering
+    expect(sanitizeFloatingBallIconText('古战场')).toBe('古')
+    expect(sanitizeFloatingBallIconText('  FA95  ')).toBe('FA')
+    expect(sanitizeFloatingBallIconText('A古')).toBe('A')
+    expect(sanitizeFloatingBallIconText('⚔️🔥')).toBe('⚔️')
+    expect(sanitizeFloatingBallIconText('👨‍👩‍👧‍👦🔥')).toBe('👨‍👩‍👧‍👦')
+    expect(sanitizeFloatingBallIconText('🏴󠁧󠁢󠁥󠁮󠁧󠁿!')).toBe('🏴󠁧󠁢󠁥󠁮󠁧󠁿')
+    expect(sanitizeFloatingBallIconText('\u200B\uFEFF\u202E古')).toBe('古')
+    expect(sanitizeFloatingBallIconText('\u200B\u200E\uFEFF')).toBe('')
+    expect(sanitizeFloatingBallIconText('\u200D')).toBe('')
+    expect(sanitizeFloatingBallIconText('\uFE0F')).toBe('')
+    expect(sanitizeFloatingBallIconText('\u200C\u2060\u034F')).toBe('')
+    expect(sanitizeFloatingBallIconText(`a${'\u0301'.repeat(40)}`)).toBe('')
+    expect(sanitizeFloatingBallIconText('\u0000\n\t 95')).toBe('95')
+    expect(sanitizeFloatingBallIconText('   ')).toBe('')
+
+    // Visual precedence: iconText > icon > default
+    expect(resolveFloatingBallVisual({})).toEqual({ kind: 'default' })
+    expect(resolveFloatingBallVisual({ icon: 'flame' })).toEqual({ kind: 'icon', icon: 'flame' })
+    expect(resolveFloatingBallVisual({ icon: 'flame', iconText: 'FA' })).toEqual({
+      kind: 'text',
+      text: 'FA',
+      isCompactTwoChar: true,
+    })
+    expect(resolveFloatingBallVisual({ iconText: '古' })).toEqual({
+      kind: 'text',
+      text: '古',
+      isCompactTwoChar: false,
+    })
+
+    // Sanitize persisted payload: defaults omitted, text clears conflicting icon
+    const sanitized = sanitizeFloatingBallState({
+      enabled: true,
+      balls: [
+        {
+          id: 'ball-1',
+          name: 'Default',
+          size: 46,
+          icon: 'default',
+          iconText: '',
+        },
+        {
+          id: 'ball-2',
+          name: 'Raid',
+          size: 60,
+          icon: 'quest',
+          iconText: '古战',
+        },
+      ],
+    })
+    expect(sanitized.balls[0]?.size).toBeUndefined()
+    expect(sanitized.balls[0]?.icon).toBeUndefined()
+    expect(sanitized.balls[0]?.iconText).toBeUndefined()
+    expect(sanitized.balls[1]?.size).toBe(60)
+    expect(sanitized.balls[1]?.icon).toBeUndefined()
+    expect(sanitized.balls[1]?.iconText).toBe('古')
+
+    // Manager addBall / updateBall persistence & mutual exclusivity roundtrip
+    const dir = makeTempDir('floating-ball-size-icon-')
+    const mgr = new FloatingBallManager({ profileDataDir: dir })
+    const added = mgr.addBall({ name: '火团', size: 58, icon: 'flame' })
+    const ball2 = added.balls[1]!
+    expect(ball2.size).toBe(58)
+    expect(ball2.icon).toBe('flame')
+    expect(ball2.iconText).toBeUndefined()
+
+    // Setting iconText clears preset icon
+    const withText = mgr.updateBall(ball2.id, { iconText: 'FA95' })
+    expect(withText.balls[1]?.iconText).toBe('FA')
+    expect(withText.balls[1]?.icon).toBeUndefined()
+
+    // Selecting a preset icon clears iconText
+    const withIcon = mgr.updateBall(ball2.id, { icon: 'target' })
+    expect(withIcon.balls[1]?.icon).toBe('target')
+    expect(withIcon.balls[1]?.iconText).toBeUndefined()
+
+    // Resetting size back to default omits size field
+    const resetSize = mgr.updateBall(ball2.id, { size: 46 })
+    expect(resetSize.balls[1]?.size).toBeUndefined()
+
+    mgr.updateBall(ball2.id, { size: 36, icon: 'star' })
+    mgr.flush()
+    mgr.dispose()
+
+    const reloaded = new FloatingBallManager({ profileDataDir: dir })
+    expect(reloaded.getState().balls[1]?.size).toBe(36)
+    expect(reloaded.getState().balls[1]?.icon).toBe('star')
+    reloaded.dispose()
   })
 })

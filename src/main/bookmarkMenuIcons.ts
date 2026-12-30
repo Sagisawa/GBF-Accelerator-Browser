@@ -30,6 +30,11 @@ export function rasterizeBookmarkIconToBgra(
   )
 }
 
+export interface SemanticBookmarkMenuIconOptions {
+  logicalSize?: number
+  customIcon?: BookmarkSemanticIconKind
+}
+
 /**
  * Returns a cached, theme-aware 1x/2x `NativeImage` for a bookmark's semantic icon
  * (matching `TopBookmarkIcon.vue`), for use in native Electron popup menus.
@@ -38,9 +43,14 @@ export function getSemanticBookmarkMenuIcon(
   url: string,
   hasChildren: boolean,
   theme: AppTheme = 'light',
-  logicalSize = MENU_ICON_DEFAULT_LOGICAL_SIZE,
+  options?: number | SemanticBookmarkMenuIconOptions,
 ): NativeImage | undefined {
-  const kind = resolveBookmarkSemanticIconKind(url, hasChildren)
+  const logicalSize =
+    typeof options === 'number'
+      ? options
+      : (options?.logicalSize ?? MENU_ICON_DEFAULT_LOGICAL_SIZE)
+  const customIcon = typeof options === 'number' ? undefined : options?.customIcon
+  const kind = resolveBookmarkSemanticIconKind(url, hasChildren, customIcon)
   return getCachedVectorMenuIcon(getBookmarkIconSvgShapes(kind), theme, { logicalSize })
 }
 

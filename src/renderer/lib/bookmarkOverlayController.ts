@@ -334,7 +334,7 @@ export function createBookmarkOverlayController(
       : item.name
     const labelText = item.name || 'NoName'
     const iconKind: BookmarkSemanticIconKind | null = flags.showIcons
-      ? resolveBookmarkSemanticIconKind(item.url, hasChildren)
+      ? resolveBookmarkSemanticIconKind(item.url, hasChildren, item.icon)
       : null
     const badgeText =
       flags.showKeymapBadges && item.keymap

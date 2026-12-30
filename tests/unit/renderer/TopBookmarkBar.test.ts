@@ -643,4 +643,48 @@ describe('TopBookmarkBar.vue', () => {
 
     wrapper.unmount()
   })
+
+  it('renders custom semantic icons for GBF in-game bookmarks while keeping external sites on globe/favicon', () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.appSettings = reactive({ ...DEFAULT_APP_SETTINGS })
+    store.bookmarkState = reactive({
+      config: { ...DEFAULT_BOOKMARK_CONFIG },
+      list: [
+        {
+          id: 'bm-flame',
+          name: '古战场',
+          url: '#quest/assist',
+          background: '#c96883',
+          index: 1,
+          parent: 0,
+          keymap: '',
+          icon: 'flame',
+        },
+        {
+          id: 'bm-ext',
+          name: 'GBF Wiki',
+          url: 'https://gbf.wiki/',
+          background: '#297fc8',
+          index: 2,
+          parent: 0,
+          keymap: '',
+          icon: 'star',
+        },
+      ],
+    })
+
+    const wrapper = mount(TopBookmarkBar, {
+      global: { plugins: [pinia] },
+    })
+
+    const items = wrapper.findAll('[data-testid="top-bookmark-item"]')
+    expect(
+      items[0]!.get('[data-testid="top-bookmark-semantic-icon"]').attributes('data-icon-kind'),
+    ).toBe('flame')
+    expect(items[1]!.find('[data-testid="top-bookmark-external-icon"]').exists()).toBe(true)
+
+    wrapper.unmount()
+  })
 })

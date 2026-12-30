@@ -8,7 +8,7 @@ import {
 } from '@shared/bookmarks'
 import {
   computeFloatingBallPixelPos,
-  FLOATING_BALL_SIZE_PX,
+  resolveFloatingBallSize,
   type FloatingBallFeedback,
   type FloatingBallNativeDragEvent,
   type FloatingBallOverlayBallSnapshot,
@@ -745,15 +745,16 @@ export class GameSurfaceOverlay {
       this.buildFloatingBallSnapshotFromLastLayout(this.floatingBallVisible)
     if (!snapshot) return false
     const minOffset = process.platform === 'darwin' ? -1 : 0
-    const maxOffset =
-      process.platform === 'darwin' ? FLOATING_BALL_SIZE_PX + 3 : FLOATING_BALL_SIZE_PX + 2
-    return snapshot.balls.some(
-      (b) =>
+    return snapshot.balls.some((b) => {
+      const ballSize = resolveFloatingBallSize(b.item.size)
+      const maxOffset = process.platform === 'darwin' ? ballSize + 3 : ballSize + 2
+      return (
         localX >= b.pixelPos.x + minOffset &&
         localX < b.pixelPos.x + maxOffset &&
         localY >= b.pixelPos.y + minOffset &&
-        localY < b.pixelPos.y + maxOffset,
-    )
+        localY < b.pixelPos.y + maxOffset
+      )
+    })
   }
 
   private setFloatingBallInteractive(interactive: boolean): void {
@@ -814,11 +815,14 @@ export class GameSurfaceOverlay {
       this.maybeRecycleIfIdleAndUnneeded()
       return
     }
+    const minActiveBallSize = Math.min(
+      ...activeBalls.map((ball) => resolveFloatingBallSize(ball.size)),
+    )
     if (
       !visible ||
       !clipBounds ||
-      clipBounds.width < FLOATING_BALL_SIZE_PX ||
-      clipBounds.height < FLOATING_BALL_SIZE_PX
+      clipBounds.width < minActiveBallSize ||
+      clipBounds.height < minActiveBallSize
     ) {
       this.hideFloatingBallLayer()
       return
@@ -952,6 +956,7 @@ export class GameSurfaceOverlay {
             pixelPos: computeFloatingBallPixelPos(
               { width: clipBounds.width, height: clipBounds.height },
               item.position,
+              resolveFloatingBallSize(item.size),
             ),
           }))
       : []

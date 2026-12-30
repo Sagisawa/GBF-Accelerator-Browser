@@ -4,17 +4,20 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   ArrowRight,
+  Bell,
   Bookmark,
   Compass,
   DoorOpen,
   Droplet,
   FastForward,
   Flag,
+  Flame,
   Folder,
   Gift,
   Globe,
   Handshake,
   Hash,
+  Heart,
   History,
   Home,
   Hourglass,
@@ -25,9 +28,12 @@ import {
   Shield,
   ShoppingBag,
   Sparkles,
+  Star,
   Swords,
+  Target,
   User,
   Wrench,
+  Zap,
 } from 'lucide-vue-next'
 import { isExternalBrowsingUrl, lookupQuickSiteFavicon } from '@shared/addressBar'
 import type { QuickSiteFaviconMap } from '@shared/types'
@@ -36,16 +42,19 @@ import {
   resolveBookmarkSemanticIconKind,
   type BookmarkSemanticIconKind,
 } from '../../lib/bookmarkIconSvg'
+import VectorShapeSvg from './VectorShapeSvg.vue'
 
 const props = withDefaults(
   defineProps<{
     url: string
     hasChildren?: boolean
+    icon?: BookmarkSemanticIconKind
     favicons?: QuickSiteFaviconMap
     size?: 'sm' | 'md'
   }>(),
   {
     hasChildren: false,
+    icon: undefined,
     favicons: undefined,
     size: 'md',
   },
@@ -89,12 +98,18 @@ const ICON_COMPONENT_MAP: Record<BookmarkSemanticIconKind, Component> = {
   profile: User,
   quest: Swords,
   bookmark: Bookmark,
+  star: Star,
+  flame: Flame,
+  zap: Zap,
+  heart: Heart,
+  bell: Bell,
+  target: Target,
 }
 
 const TRIAL_ICON_SHAPES = getBookmarkIconSvgShapes('trial')
 
 const semanticIcon = computed<{ kind: BookmarkSemanticIconKind; component: Component }>(() => {
-  const kind = resolveBookmarkSemanticIconKind(props.url, props.hasChildren)
+  const kind = resolveBookmarkSemanticIconKind(props.url, props.hasChildren, props.icon)
   return { kind, component: ICON_COMPONENT_MAP[kind] ?? Bookmark }
 })
 </script>
@@ -116,33 +131,15 @@ const semanticIcon = computed<{ kind: BookmarkSemanticIconKind; component: Compo
     :class="sizeClass"
     :stroke-width="1.8"
   />
-  <svg
+  <VectorShapeSvg
     v-else-if="semanticIcon.kind === 'trial'"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
+    :shapes="TRIAL_ICON_SHAPES"
     stroke-width="1.8"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
     data-testid="top-bookmark-semantic-icon"
     data-icon-kind="trial"
     class="shrink-0 opacity-75"
     :class="sizeClass"
-  >
-    <template v-for="(shape, idx) in TRIAL_ICON_SHAPES" :key="idx">
-      <path v-if="shape[0] === 'path'" :d="shape[1]" />
-      <circle v-else-if="shape[0] === 'circle'" :cx="shape[1]" :cy="shape[2]" :r="shape[3]" />
-      <rect
-        v-else-if="shape[0] === 'rect'"
-        :x="shape[1]"
-        :y="shape[2]"
-        :width="shape[3]"
-        :height="shape[4]"
-        :rx="shape[5]"
-      />
-    </template>
-  </svg>
+  />
   <component
     :is="semanticIcon.component"
     v-else

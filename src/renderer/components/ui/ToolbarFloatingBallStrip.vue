@@ -2,15 +2,20 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronsRight } from 'lucide-vue-next'
 import { formatBookmarkKeymapLabel } from '@shared/bookmarks'
+import type { BookmarkIconSvgShape } from '@shared/bookmarkIcons'
 import {
   FLOATING_BALL_LONG_PRESS_MS,
   formatFloatingBallUrlLabel,
+  getFloatingBallIconSvgShapes,
   hexToRgb,
+  resolveFloatingBallVisual,
   type FloatingBallItem,
   type FloatingBallState,
+  type FloatingBallVisual,
 } from '@shared/floatingBall'
 import { translate } from '@shared/i18n'
 import type { AppLanguage } from '@shared/types'
+import VectorShapeSvg from './VectorShapeSvg.vue'
 
 const CANCEL_MOVE_THRESHOLD_PX = 12
 const SAVED_FLASH_DURATION_MS = 700
@@ -124,6 +129,50 @@ function buildSavedTintFill(ball: FloatingBallItem): string {
   const { r, g, b } = hexToRgb(ball.color)
   return `rgba(${r}, ${g}, ${b}, 0.11)`
 }
+
+function buildCustomBadgeStyle(ball: FloatingBallItem): Record<string, string> {
+  const { r, g, b } = hexToRgb(ball.color)
+  if (ball.savedUrl) {
+    return {
+      color: ball.color,
+      backgroundColor: `rgba(${r}, ${g}, ${b}, 0.12)`,
+      borderColor: `rgba(${r}, ${g}, ${b}, 0.56)`,
+      opacity: '1',
+    }
+  }
+  return {
+    color: `rgba(${r}, ${g}, ${b}, 0.78)`,
+    backgroundColor: 'transparent',
+    borderColor: `rgba(${r}, ${g}, ${b}, 0.42)`,
+    borderStyle: 'dashed',
+    opacity: '0.66',
+  }
+}
+
+interface DirectBallRenderEntry {
+  ball: FloatingBallItem
+  visual: FloatingBallVisual
+  iconKindAttr: string
+  iconShapes: readonly BookmarkIconSvgShape[]
+  customBadgeStyle: Record<string, string>
+  savedTintFill: string
+  tooltip: string
+}
+
+const directBallEntries = computed<DirectBallRenderEntry[]>(() =>
+  directBalls.value.map((ball) => {
+    const visual = resolveFloatingBallVisual(ball)
+    return {
+      ball,
+      visual,
+      iconKindAttr: visual.kind === 'icon' ? visual.icon : visual.kind,
+      iconShapes: visual.kind === 'icon' ? (getFloatingBallIconSvgShapes(visual.icon) ?? []) : [],
+      customBadgeStyle: buildCustomBadgeStyle(ball),
+      savedTintFill: buildSavedTintFill(ball),
+      tooltip: formatTooltip(ball),
+    }
+  }),
+)
 
 function onWindowResize(): void {
   if (typeof window !== 'undefined') {
@@ -402,11 +451,12 @@ onBeforeUnmount(() => {
     />
 
     <button
-      v-for="ball in directBalls"
+      v-for="{ ball, visual, iconKindAttr, iconShapes, customBadgeStyle, savedTintFill, tooltip } in directBallEntries"
       :key="ball.id"
       type="button"
       :data-testid="`toolbar-floating-ball-btn-${ball.id}`"
       :data-saved="ball.savedUrl ? 'true' : 'false'"
+      :data-icon-kind="iconKindAttr"
       :data-pressing="pressingBallId === ball.id ? 'true' : 'false'"
       class="titlebar-no-drag relative rounded-lg flex items-center justify-center transition-all duration-150 cursor-pointer shrink-0 select-none"
       :class="[
@@ -417,8 +467,8 @@ onBeforeUnmount(() => {
           ? 'ring-2 ring-emerald-400/80 bg-emerald-500/15 scale-[1.04]'
           : '',
       ]"
-      :title="formatTooltip(ball)"
-      :aria-label="formatTooltip(ball)"
+      :title="tooltip"
+      :aria-label="tooltip"
       @pointerdown="onBallPointerDown(ball.id, $event)"
       @pointermove="onBallPointerMove(ball.id, $event)"
       @pointerleave="onBallPointerLeave(ball.id)"
@@ -448,8 +498,9 @@ onBeforeUnmount(() => {
         />
       </svg>
 
-      <!-- Crisp 14px line-art AssistiveTouch icon matching the toolbar's Lucide stroke weight -->
+      <!-- Crisp 14px line-art AssistiveTouch icon (default) or custom vector icon / short text badge -->
       <svg
+        v-if="visual.kind === 'default'"
         viewBox="0 0 24 24"
         class="w-3.5 h-3.5 shrink-0 pointer-events-none"
         aria-hidden="true"
@@ -461,7 +512,7 @@ onBeforeUnmount(() => {
             width="19"
             height="19"
             rx="5.5"
-            :fill="buildSavedTintFill(ball)"
+            :fill="savedTintFill"
             :stroke="ball.color"
             stroke-width="1.8"
           />
@@ -490,6 +541,33 @@ onBeforeUnmount(() => {
           />
         </template>
       </svg>
+      <span
+        v-else-if="visual.kind === 'icon'"
+        data-testid="toolbar-floating-ball-custom-icon"
+        class="w-4 h-4 min-[360px]:w-[18px] min-[360px]:h-[18px] rounded-[4px] min-[360px]:rounded-[5px] border flex items-center justify-center shrink-0 pointer-events-none transition-colors"
+        :style="customBadgeStyle"
+        aria-hidden="true"
+      >
+        <VectorShapeSvg
+          :shapes="iconShapes"
+          stroke-width="2"
+          class="w-2.5 h-2.5 min-[360px]:w-3 min-[360px]:h-3 shrink-0"
+        />
+      </span>
+      <span
+        v-else
+        data-testid="toolbar-floating-ball-custom-text"
+        class="w-4 h-4 min-[360px]:w-[18px] min-[360px]:h-[18px] rounded-[4px] min-[360px]:rounded-[5px] border flex items-center justify-center shrink-0 pointer-events-none font-bold leading-none whitespace-nowrap transition-colors"
+        :class="
+          visual.isCompactTwoChar
+            ? 'text-[8px] min-[360px]:text-[9px] tracking-tighter'
+            : 'text-[9px] min-[360px]:text-[10px]'
+        "
+        :style="customBadgeStyle"
+        aria-hidden="true"
+      >
+        {{ visual.text }}
+      </span>
     </button>
 
     <button

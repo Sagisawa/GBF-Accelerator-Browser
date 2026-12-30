@@ -1,6 +1,27 @@
 import type { AppLanguage, AppTheme } from './types'
+import { isUnsupportedMouseKeymap, normalizeLegacyNumpadDigitKeymap } from './bookmarks'
+import {
+  DEFAULT_FLOATING_BALL_ICON,
+  isFloatingBallIconId,
+  type CustomFloatingBallIconId,
+  type FloatingBallIconId,
+} from './floatingBallIcons'
+import { isGBFGamePageHost } from './types'
+
+export {
+  DEFAULT_FLOATING_BALL_ICON,
+  FLOATING_BALL_ICON_IDS,
+  getFloatingBallIconSvgShapes,
+  isFloatingBallIconId,
+  type CustomFloatingBallIconId,
+  type FloatingBallIconId,
+} from './floatingBallIcons'
 
 export const FLOATING_BALL_SIZE_PX = 46
+export const FLOATING_BALL_MIN_SIZE_PX = 24
+export const FLOATING_BALL_MAX_SIZE_PX = 64
+export const FLOATING_BALL_SIZE_STEP_PX = 2
+export const FLOATING_BALL_ICON_TEXT_MAX_WIDTH = 2
 export const FLOATING_BALL_MARGIN_PX = 10
 export const FLOATING_BALL_LONG_PRESS_MS = 550
 export const FLOATING_BALL_DRAG_THRESHOLD_PX = 5
@@ -20,9 +41,6 @@ export const FLOATING_BALL_PRESET_COLORS: readonly string[] = [
   '#a78bfa',
 ]
 
-import { isUnsupportedMouseKeymap, normalizeLegacyNumpadDigitKeymap } from './bookmarks'
-import { isGBFGamePageHost } from './types'
-
 export type FloatingBallDisplayMode = 'overlay' | 'toolbar'
 
 export const DEFAULT_FLOATING_BALL_DISPLAY_MODE: FloatingBallDisplayMode = 'overlay'
@@ -39,11 +57,22 @@ export interface FloatingBallItem {
   displayMode: FloatingBallDisplayMode
   color: string
   opacity: number
+  /** Optional diameter in px for overlay mode (24..64, step 2). Omitted when equal to default 46. */
+  size?: number
+  /** Optional preset vector icon id. Omitted when equal to `'default'`. */
+  icon?: FloatingBallIconId
+  /** Optional short text or emoji badge (visual width <= 2: 1 CJK/emoji or 2 ASCII chars). Omitted when empty. */
+  iconText?: string
   keymap: string
   savedUrl: string | null
   savedAt: number | null
   position: FloatingBallPosition
 }
+
+export type FloatingBallVisual =
+  | { kind: 'default' }
+  | { kind: 'icon'; icon: CustomFloatingBallIconId }
+  | { kind: 'text'; text: string; isCompactTwoChar: boolean }
 
 export interface FloatingBallState {
   enabled: boolean
@@ -61,6 +90,9 @@ export interface FloatingBallCreateInput {
   displayMode?: FloatingBallDisplayMode
   color?: string
   opacity?: number
+  size?: number
+  icon?: FloatingBallIconId
+  iconText?: string
   keymap?: string
   position?: FloatingBallPosition
 }
@@ -71,6 +103,9 @@ export interface FloatingBallItemPatch {
   displayMode?: FloatingBallDisplayMode
   color?: string
   opacity?: number
+  size?: number
+  icon?: FloatingBallIconId
+  iconText?: string
   keymap?: string
 }
 
@@ -215,6 +250,145 @@ export function sanitizeFloatingBallOpacity(
   return Math.round(clamped * 100) / 100
 }
 
+export function sanitizeFloatingBallSize(
+  raw: unknown,
+  fallback = FLOATING_BALL_SIZE_PX,
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return fallback
+  }
+  const clamped = Math.min(FLOATING_BALL_MAX_SIZE_PX, Math.max(FLOATING_BALL_MIN_SIZE_PX, raw))
+  const stepped =
+    Math.round((clamped - FLOATING_BALL_MIN_SIZE_PX) / FLOATING_BALL_SIZE_STEP_PX) *
+      FLOATING_BALL_SIZE_STEP_PX +
+    FLOATING_BALL_MIN_SIZE_PX
+  return Math.min(FLOATING_BALL_MAX_SIZE_PX, Math.max(FLOATING_BALL_MIN_SIZE_PX, stepped))
+}
+
+export function resolveFloatingBallSize(size?: number): number {
+  return sanitizeFloatingBallSize(size, FLOATING_BALL_SIZE_PX)
+}
+
+export function sanitizeFloatingBallIcon(
+  raw: unknown,
+  fallback: FloatingBallIconId = DEFAULT_FLOATING_BALL_ICON,
+): FloatingBallIconId {
+  if (typeof raw !== 'string') return fallback
+  const trimmed = raw.trim()
+  return isFloatingBallIconId(trimmed) ? trimmed : fallback
+}
+
+export function resolveFloatingBallIcon(icon?: FloatingBallIconId): FloatingBallIconId {
+  return sanitizeFloatingBallIcon(icon, DEFAULT_FLOATING_BALL_ICON)
+}
+
+const NARROW_ASCII_RE = /^[\x21-\x7E]$/
+const FAST_CLEAN_ASCII_RE = /^[\x21-\x7E]{1,2}$/
+const MAX_ICON_TEXT_RAW_LEN = 128
+const MAX_ICON_TEXT_GRAPHEME_LEN = 24
+const INVISIBLE_GRAPHEME_RE = /^[\p{Cf}\p{Mn}\p{Me}]+$/u
+
+let cachedGraphemeSegmenter: Intl.Segmenter | null | undefined
+
+function getGraphemeSegmenter(): Intl.Segmenter | null {
+  if (cachedGraphemeSegmenter === undefined) {
+    cachedGraphemeSegmenter =
+      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null
+  }
+  return cachedGraphemeSegmenter
+}
+
+function stripControlChars(raw: string): string {
+  let out = ''
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i)
+    if (
+      code <= 0x1f ||
+      (code >= 0x7f && code <= 0x9f) ||
+      code === 0x034f ||
+      code === 0x200b ||
+      code === 0x200c ||
+      code === 0x200e ||
+      code === 0x200f ||
+      (code >= 0x202a && code <= 0x202e) ||
+      code === 0x2060 ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
+    ) {
+      continue
+    }
+    out += raw[i]
+  }
+  return out
+}
+
+function splitGraphemes(text: string): string[] {
+  const segmenter = getGraphemeSegmenter()
+  if (segmenter) {
+    const out: string[] = []
+    for (const part of segmenter.segment(text)) {
+      if (part.segment) out.push(part.segment)
+    }
+    return out
+  }
+  return Array.from(text)
+}
+
+export function sanitizeFloatingBallIconText(raw: unknown): string {
+  if (typeof raw !== 'string') return ''
+  if (FAST_CLEAN_ASCII_RE.test(raw)) return raw
+  const bounded = raw.trim().slice(0, MAX_ICON_TEXT_RAW_LEN)
+  if (!bounded) return ''
+  if (FAST_CLEAN_ASCII_RE.test(bounded)) return bounded
+  const cleaned = stripControlChars(bounded).trim()
+  if (!cleaned) return ''
+  if (FAST_CLEAN_ASCII_RE.test(cleaned)) return cleaned
+
+  let out = ''
+  let usedWidth = 0
+  for (const grapheme of splitGraphemes(cleaned)) {
+    if (
+      !grapheme.trim() ||
+      grapheme.length > MAX_ICON_TEXT_GRAPHEME_LEN ||
+      INVISIBLE_GRAPHEME_RE.test(grapheme)
+    ) {
+      continue
+    }
+    const width = NARROW_ASCII_RE.test(grapheme) ? 1 : 2
+    if (usedWidth + width > FLOATING_BALL_ICON_TEXT_MAX_WIDTH) {
+      break
+    }
+    out += grapheme
+    usedWidth += width
+    if (usedWidth >= FLOATING_BALL_ICON_TEXT_MAX_WIDTH) {
+      break
+    }
+  }
+  return out
+}
+
+export function resolveFloatingBallVisual(
+  item: Pick<FloatingBallItem, 'icon' | 'iconText'>,
+): FloatingBallVisual {
+  const text = sanitizeFloatingBallIconText(item.iconText)
+  if (text) {
+    // Since max visual width is 2 and non-ASCII graphemes have width 2, a 2-grapheme badge
+    // occurs if and only if it consists of two printable narrow ASCII characters.
+    return {
+      kind: 'text',
+      text,
+      isCompactTwoChar: text.length === 2 && FAST_CLEAN_ASCII_RE.test(text),
+    }
+  }
+  const icon = resolveFloatingBallIcon(item.icon)
+  if (icon !== DEFAULT_FLOATING_BALL_ICON) {
+    return { kind: 'icon', icon }
+  }
+  return { kind: 'default' }
+}
+
 export function sanitizeFloatingBallUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null
   const trimmed = raw.trim()
@@ -319,6 +493,10 @@ export function sanitizeFloatingBallItem(
       ? Math.round(obj.savedAt)
       : null
 
+  const size = sanitizeFloatingBallSize(obj.size)
+  const iconText = sanitizeFloatingBallIconText(obj.iconText)
+  const icon = iconText ? DEFAULT_FLOATING_BALL_ICON : sanitizeFloatingBallIcon(obj.icon)
+
   return {
     id,
     name: sanitizeFloatingBallName(obj.name, `#${fallbackIndex}`),
@@ -326,6 +504,9 @@ export function sanitizeFloatingBallItem(
     displayMode: sanitizeFloatingBallDisplayMode(obj.displayMode, fallbackDisplayMode),
     color: sanitizeFloatingBallColor(obj.color),
     opacity: sanitizeFloatingBallOpacity(obj.opacity),
+    ...(size !== FLOATING_BALL_SIZE_PX ? { size } : {}),
+    ...(icon !== DEFAULT_FLOATING_BALL_ICON ? { icon } : {}),
+    ...(iconText ? { iconText } : {}),
     keymap: sanitizeFloatingBallKeymap(obj.keymap),
     savedUrl,
     savedAt: savedUrl ? rawSavedAt : null,

@@ -12,6 +12,11 @@ vi.mock('electron', () => ({
 import { BookmarkManager } from '../../src/main/bookmarkManager'
 import { unfreezeStoragePath } from '../../src/main/atomicFile'
 import {
+  CUSTOM_BOOKMARK_ICON_KINDS,
+  resolveBookmarkSemanticIconKind,
+  sanitizeBookmarkCustomIcon,
+} from '../../src/shared/bookmarkIcons'
+import {
   allocateAppendedTopBookmarkIndex,
   assignBookmarkKeymap,
   BOOKMARK_EXPORT_SCHEMA_VERSION,
@@ -2464,5 +2469,79 @@ describe('bookmarks', () => {
       { ...DEFAULT_BOOKMARK_CONFIG },
     )
     expect(merged.config.topBarOverflowMode).toBe('scroll')
+  })
+
+  it('sanitizes and resolves custom icons for GBF in-game bookmarks while stripping invalid or external-URL icons', () => {
+    expect(CUSTOM_BOOKMARK_ICON_KINDS).toHaveLength(30)
+    expect(sanitizeBookmarkCustomIcon('star')).toBe('star')
+    expect(sanitizeBookmarkCustomIcon('globe')).toBeUndefined()
+    expect(sanitizeBookmarkCustomIcon('unknown-icon')).toBeUndefined()
+
+    expect(resolveBookmarkSemanticIconKind('#mypage', false, 'flame')).toBe('flame')
+    expect(resolveBookmarkSemanticIconKind('none', true, 'target')).toBe('target')
+    expect(resolveBookmarkSemanticIconKind('https://gbf.wiki/', false, 'flame')).toBe('globe')
+
+    const validInGame = sanitizeBookmarkItem({
+      name: '古战场',
+      url: '#quest/assist',
+      background: '#c96883',
+      index: 1,
+      parent: 0,
+      keymap: '',
+      icon: 'flame',
+    })
+    expect(validInGame?.icon).toBe('flame')
+
+    const invalidIcon = sanitizeBookmarkItem({
+      name: '主页',
+      url: '#mypage',
+      background: '#297fc8',
+      index: 2,
+      parent: 0,
+      keymap: '',
+      icon: 'not-a-valid-icon',
+    })
+    expect(invalidIcon?.icon).toBeUndefined()
+
+    const externalWithIcon = sanitizeBookmarkItem({
+      name: 'GBF Wiki',
+      url: 'https://gbf.wiki/',
+      background: '#297fc8',
+      index: 3,
+      parent: 0,
+      keymap: '',
+      icon: 'star',
+    })
+    expect(externalWithIcon?.icon).toBeUndefined()
+
+    // Full import/export preserves custom bookmark icon
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bookmark-custom-icon-'))
+    tempDirs.push(dir)
+    const mgr = new BookmarkManager({ userDataDir: dir })
+    mgr.setList([validInGame!])
+    const exported = mgr.exportPayload()
+    expect(exported.data[0]?.icon).toBe('flame')
+
+    const importRes = mgr.importFromJsonText(JSON.stringify(exported), { preserveTopBar: false })
+    expect(importRes.ok).toBe(true)
+    expect(importRes.state.list[0]?.icon).toBe('flame')
+
+    // Preserving top bar during legacy overlay import / scoped reset keeps pinned custom icon
+    const mergedLegacy = mergeOverlayBookmarkStatePreservingTopBar(
+      mgr.getState(),
+      [
+        {
+          name: '古战场',
+          url: '#quest/assist',
+          background: '#c96883',
+          index: 1,
+          parent: 0,
+          keymap: '',
+        },
+      ],
+      { ...DEFAULT_BOOKMARK_CONFIG },
+    )
+    expect(mergedLegacy.list.find((b) => b.url === '#quest/assist')?.icon).toBe('flame')
+    mgr.dispose()
   })
 })

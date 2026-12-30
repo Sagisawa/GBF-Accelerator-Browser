@@ -420,13 +420,14 @@
         --ball-g: 116;
         --ball-b: 139;
         --ball-alpha: 0.78;
+        --ball-size: 46px;
         position: absolute;
         left: 0;
         top: 0;
-        width: 46px;
-        height: 46px;
+        width: var(--ball-size);
+        height: var(--ball-size);
         padding: 0;
-        border-radius: 13px;
+        border-radius: calc(var(--ball-size) * 0.2826);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -474,10 +475,20 @@
         will-change: transform;
       }
 
+      .ball-content-slot {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+
       .ios-ring-outer {
         position: relative;
-        width: 32px;
-        height: 32px;
+        box-sizing: border-box;
+        width: calc(var(--ball-size) * 0.6956);
+        height: calc(var(--ball-size) * 0.6956);
         border-radius: 9999px;
         display: flex;
         align-items: center;
@@ -489,8 +500,8 @@
       }
 
       .ios-ring-mid {
-        width: 24px;
-        height: 24px;
+        width: calc(var(--ball-size) * 0.5217);
+        height: calc(var(--ball-size) * 0.5217);
         border-radius: 9999px;
         display: flex;
         align-items: center;
@@ -501,8 +512,9 @@
       }
 
       .ios-core {
-        width: 15px;
-        height: 15px;
+        box-sizing: border-box;
+        width: calc(var(--ball-size) * 0.3261);
+        height: calc(var(--ball-size) * 0.3261);
         border-radius: 9999px;
         background: radial-gradient(
           circle at 35% 30%,
@@ -529,11 +541,69 @@
           inset 0 1px 1px #ffffff;
       }
 
+      .ball-glyph-plate {
+        box-sizing: border-box;
+        width: calc(var(--ball-size) * 0.72);
+        height: calc(var(--ball-size) * 0.72);
+        border-radius: calc(var(--ball-size) * 0.2);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px dashed rgba(255, 255, 255, 0.42);
+        color: rgba(248, 250, 252, 0.72);
+        opacity: 0.72;
+        transition: all 0.18s ease;
+        pointer-events: none;
+      }
+
+      .floating-ball-btn[data-saved="true"] .ball-glyph-plate {
+        background: rgba(255, 255, 255, 0.16);
+        border: 1px solid rgba(255, 255, 255, 0.58);
+        box-shadow:
+          0 0 10px rgba(var(--ball-r), var(--ball-g), var(--ball-b), 0.36),
+          inset 0 1px 1px rgba(255, 255, 255, 0.36);
+        color: #ffffff;
+        opacity: 1;
+      }
+
+      .ball-glyph-svg {
+        width: calc(var(--ball-size) * 0.48);
+        height: calc(var(--ball-size) * 0.48);
+        display: block;
+        pointer-events: none;
+      }
+
+      .floating-ball-btn[data-saved="true"] .ball-glyph-svg {
+        filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.45));
+      }
+
+      .ball-glyph-text {
+        font-size: calc(var(--ball-size) * 0.42);
+        line-height: 1;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        text-align: center;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+
+      .ball-glyph-text[data-compact="true"] {
+        font-size: calc(var(--ball-size) * 0.33);
+        letter-spacing: -0.04em;
+      }
+
+      .floating-ball-btn[data-saved="true"] .ball-glyph-text {
+        text-shadow:
+          0 1px 4px rgba(0, 0, 0, 0.32),
+          0 0 8px rgba(255, 255, 255, 0.4);
+      }
+
       .ball-progress-svg {
         position: absolute;
         inset: -1px;
-        width: 46px;
-        height: 46px;
+        width: var(--ball-size);
+        height: var(--ball-size);
         pointer-events: none;
       }
 

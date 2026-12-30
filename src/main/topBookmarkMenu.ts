@@ -1,6 +1,9 @@
 import type { MenuItemConstructorOptions, NativeImage } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
-import { resolveBookmarkSemanticIconKind } from '@shared/bookmarkIcons'
+import {
+  resolveBookmarkSemanticIconKind,
+  type BookmarkSemanticIconKind,
+} from '@shared/bookmarkIcons'
 import type {
   BookmarkOverflowMenuEntry,
   BookmarkOverflowRenderPayload,
@@ -131,7 +134,11 @@ export interface TopBookmarkPopupMenuOptions {
   /** Synchronous, memory-only icon lookup for external bookmark URLs. */
   getSiteIcon?: (url: string) => NativeImage | undefined
   /** Synchronous, memory-only semantic fallback icon lookup for internal / uncached bookmarks. */
-  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined
+  getSemanticIcon?: (
+    url: string,
+    hasChildren: boolean,
+    customIcon?: BookmarkSemanticIconKind,
+  ) => NativeImage | undefined
   /** Synchronous, memory-only vector icon lookup for management and curation action items. */
   getActionIcon?: (action: TopBookmarkMenuActionIcon) => NativeImage | undefined
   t: (key: string, params?: Record<string, string | number>) => string
@@ -168,13 +175,18 @@ function lookupBookmarkMenuIcon(
   url: string,
   hasChildren: boolean,
   getSiteIcon?: (url: string) => NativeImage | undefined,
-  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined,
+  getSemanticIcon?: (
+    url: string,
+    hasChildren: boolean,
+    customIcon?: BookmarkSemanticIconKind,
+  ) => NativeImage | undefined,
+  customIcon?: BookmarkSemanticIconKind,
 ): NativeImage | undefined {
   if (isExternalBrowsingUrl(url)) {
     const siteIcon = getSiteIcon?.(url)
     if (siteIcon) return siteIcon
   }
-  return getSemanticIcon?.(url, hasChildren)
+  return getSemanticIcon?.(url, hasChildren, customIcon)
 }
 
 function buildBookmarkMenuItem(
@@ -184,7 +196,11 @@ function buildBookmarkMenuItem(
   onActivateBookmark: (index: number) => void,
   language: AppLanguage,
   getSiteIcon?: (url: string) => NativeImage | undefined,
-  getSemanticIcon?: (url: string, hasChildren: boolean) => NativeImage | undefined,
+  getSemanticIcon?: (
+    url: string,
+    hasChildren: boolean,
+    customIcon?: BookmarkSemanticIconKind,
+  ) => NativeImage | undefined,
 ): MenuItemConstructorOptions {
   const children =
     entry.parent === 0 && entry.index > 0
@@ -197,6 +213,7 @@ function buildBookmarkMenuItem(
     children.length > 0,
     getSiteIcon,
     getSemanticIcon,
+    entry.icon,
   )
   if (children.length > 0) {
     const submenu: MenuItemConstructorOptions[] = []
@@ -213,7 +230,13 @@ function buildBookmarkMenuItem(
       )
     }
     for (const { entry: child, idx: childIdx } of children) {
-      const childIcon = lookupBookmarkMenuIcon(child.url, false, getSiteIcon, getSemanticIcon)
+      const childIcon = lookupBookmarkMenuIcon(
+        child.url,
+        false,
+        getSiteIcon,
+        getSemanticIcon,
+        child.icon,
+      )
       submenu.push({
         label: formatBookmarkMenuLabel(child.name, child.keymap, language),
         enabled: child.url !== 'none',
@@ -282,6 +305,7 @@ export function buildTopBookmarkPopupMenuTemplate(
             true,
             options.getSiteIcon,
             options.getSemanticIcon,
+            item.icon,
           )
           template.push({
             label: escapeMenuLabel(item.name),
@@ -292,6 +316,7 @@ export function buildTopBookmarkPopupMenuTemplate(
                 false,
                 options.getSiteIcon,
                 options.getSemanticIcon,
+                entry.icon,
               )
               return {
                 label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
@@ -385,6 +410,7 @@ export function buildTopBookmarkPopupMenuTemplate(
         false,
         options.getSiteIcon,
         options.getSemanticIcon,
+        parentEntry.entry.icon,
       )
       template.push({
         label: formatBookmarkMenuLabel(parentEntry.entry.name, parentEntry.entry.keymap, language),
@@ -403,6 +429,7 @@ export function buildTopBookmarkPopupMenuTemplate(
         false,
         options.getSiteIcon,
         options.getSemanticIcon,
+        entry.icon,
       )
       template.push({
         label: formatBookmarkMenuLabel(entry.name, entry.keymap, language),
@@ -528,7 +555,7 @@ function buildOverflowEntry(
     ...(keymapLabel ? { keymapLabel } : {}),
     disabled: item.url === 'none' && !hasChildren,
     canOpenInCompanion: isNavigableUrl(item.url),
-    semanticIcon: resolveBookmarkSemanticIconKind(item.url, hasChildren),
+    semanticIcon: resolveBookmarkSemanticIconKind(item.url, hasChildren, item.icon),
     ...(faviconDataUrl ? { faviconDataUrl } : {}),
     ...(children && children.length > 0 ? { children } : {}),
   }

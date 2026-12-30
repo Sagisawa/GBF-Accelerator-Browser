@@ -812,6 +812,7 @@ onBeforeUnmount(() => {
               <TopBookmarkIcon
                 :url="entry.item.url"
                 :has-children="entry.hasChildren"
+                :icon="entry.item.icon"
                 :favicons="favicons"
                 size="md"
               />

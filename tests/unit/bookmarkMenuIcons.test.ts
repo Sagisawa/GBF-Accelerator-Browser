@@ -113,4 +113,26 @@ describe('bookmarkMenuIcons', () => {
     expect(recovered).toBeDefined()
     expect(nativeImageMock.composites).toHaveLength(1)
   })
+
+  it('uses customIcon overrides for in-game bookmarks and ignores them for external URLs', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+
+    const autoHome = getSemanticBookmarkMenuIcon('#mypage', false, 'light')
+    const customStar = getSemanticBookmarkMenuIcon('#mypage', false, 'light', {
+      customIcon: 'star',
+    })
+    const customStarAgain = getSemanticBookmarkMenuIcon('#quest/assist', false, 'light', {
+      customIcon: 'star',
+    })
+    const externalAuto = getSemanticBookmarkMenuIcon('https://gbf.wiki/', false, 'light')
+    const externalWithCustom = getSemanticBookmarkMenuIcon('https://gbf.wiki/', false, 'light', {
+      customIcon: 'star',
+    })
+
+    expect(autoHome).toBeDefined()
+    expect(customStar).toBeDefined()
+    expect(customStar).not.toBe(autoHome)
+    expect(customStarAgain).toBe(customStar)
+    expect(externalWithCustom).toBe(externalAuto)
+  })
 })
