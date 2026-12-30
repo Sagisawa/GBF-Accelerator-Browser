@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BaseWindow } from 'electron'
+import type { BaseWindow, Rectangle } from 'electron'
 import {
   IMMERSIVE_HOVER_POLL_MS,
+  IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX,
   IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   ImmersiveHoverController,
   type ImmersiveHoverControllerHost,
@@ -10,9 +11,12 @@ import {
 function createHarness(options: {
   platform: NodeJS.Platform
   bounds?: { x: number; y: number; width: number; height: number }
+  mainTopZoneWidth?: number
   initialTriggerMode?: 'handle' | 'hover' | 'shortcut'
   initialHoverDelayMs?: number
   initialHoverArea?: 'center' | 'full'
+  initialHoverCenterAnchor?: 'main' | 'window'
+  initialToolbarHideDelayMs?: number
   macMonitorActive?: boolean
   winCursorSupported?: boolean
 }) {
@@ -63,6 +67,13 @@ function createHarness(options: {
     isDraggingOrResizing: () => state.draggingOrResizing,
     isHandleDragging: () => state.handleDragging,
     getRevealedToolbarHeight: () => state.revealedHeight,
+    getMainTopZoneBounds:
+      options.mainTopZoneWidth !== undefined
+        ? (contentBounds: Rectangle) => ({
+            ...contentBounds,
+            width: options.mainTopZoneWidth!,
+          })
+        : undefined,
     setToolbarRevealed,
   }
 
@@ -71,6 +82,8 @@ function createHarness(options: {
     initialTriggerMode: options.initialTriggerMode ?? 'hover',
     initialHoverDelayMs: options.initialHoverDelayMs ?? 200,
     initialHoverArea: options.initialHoverArea ?? 'center',
+    initialHoverCenterAnchor: options.initialHoverCenterAnchor,
+    initialToolbarHideDelayMs: options.initialToolbarHideDelayMs,
     deps: {
       getPlatform: () => options.platform,
       getCursorScreenPoint: () => ({ ...state.cursor }),
@@ -246,6 +259,121 @@ describe('ImmersiveHoverController', () => {
       h.ctrl.stop()
       expect(h.winListeners.size).toBe(0)
       expect(h.ctrl.getPollTimer()).toBeNull()
+    } finally {
+      h.ctrl.dispose()
+    }
+  })
+
+  it('centers top-center hotzone on main window by default when inline panel is open, switches to full window, and keeps full-width revealed band', () => {
+    vi.useFakeTimers()
+    // Full window: x=100..1100 (width=1000, center=600, window hotzone=[440, 760])
+    // Main column: x=100..600 (width=500, center=350, main hotzone=[250, 450])
+    const h = createHarness({
+      platform: 'win32',
+      bounds: { x: 100, y: 100, width: 1000, height: 800 },
+      mainTopZoneWidth: 500,
+      initialHoverDelayMs: 0,
+      initialHoverArea: 'center',
+    })
+
+    try {
+      h.ctrl.syncWatch()
+      expect(h.ctrl.getHoverCenterAnchor()).toBe('main')
+
+      // Under 'main' anchor, full-window center (x=600) is outside main hotzone [250, 450]
+      h.state.cursor = { x: 600, y: 102 }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      // Main-window center (x=350) reveals immediately
+      h.state.cursor = { x: 350, y: 102 }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(true)
+
+      // Once revealed, moving to top-right controls above inline panel keeps toolbar open
+      h.state.cursor = { x: 1060, y: 112 }
+      h.emitWinMove()
+      vi.advanceTimersByTime(500)
+      expect(h.state.toolbarRevealed).toBe(true)
+
+      // Moving below toolbar hides it
+      h.state.cursor = { x: 1060, y: 240 }
+      h.emitWinMove()
+      vi.advanceTimersByTime(IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      // Switching anchor to 'window' centers hotzone across full window [440, 760]
+      expect(h.ctrl.setHoverCenterAnchor('window')).toBe(true)
+      h.state.cursor = { x: 350, y: 102 }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      h.state.cursor = { x: 600, y: 102 }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(true)
+    } finally {
+      h.ctrl.dispose()
+    }
+  })
+
+  it('supports customizable toolbar auto-hide delay (0ms immediate through 3000ms) in hover and handle modes', () => {
+    vi.useFakeTimers()
+    const h = createHarness({
+      platform: 'win32',
+      initialTriggerMode: 'hover',
+      initialHoverDelayMs: 0,
+      initialToolbarHideDelayMs: 1200,
+    })
+
+    try {
+      h.ctrl.syncWatch()
+      expect(h.ctrl.getToolbarHideDelayMs()).toBe(1200)
+
+      // Reveal at top outer tolerance (bounds.y - 8)
+      h.state.cursor = { x: 600, y: 100 - IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(true)
+
+      // Staying at top outer tolerance must NOT start hiding even with 0ms hide delay
+      h.ctrl.setToolbarHideDelayMs(0)
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(true)
+
+      // Leaving revealed band with 0ms hide delay collapses immediately
+      h.state.cursor = { x: 600, y: 240 }
+      h.emitWinMove()
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      // Custom 1500ms hide delay applies in handle mode as well
+      h.ctrl.setTriggerMode('handle')
+      h.ctrl.setToolbarHideDelayMs(1500)
+      h.state.toolbarRevealed = true
+      h.ctrl.syncWatch()
+      h.state.cursor = { x: 600, y: 240 }
+      h.emitWinMove()
+      vi.advanceTimersByTime(1499)
+      expect(h.state.toolbarRevealed).toBe(true)
+      vi.advanceTimersByTime(1)
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      // armFocusRevealGrace() protects a 0ms-hide-delay reveal until cleared or expired
+      h.ctrl.setToolbarHideDelayMs(0)
+      h.ctrl.armFocusRevealGrace(500)
+      h.state.toolbarRevealed = true
+      h.ctrl.syncWatch()
+      expect(h.state.toolbarRevealed).toBe(true)
+      vi.advanceTimersByTime(499)
+      expect(h.state.toolbarRevealed).toBe(true)
+      vi.advanceTimersByTime(1)
+      expect(h.state.toolbarRevealed).toBe(false)
+
+      // clearFocusRevealGrace() lets subsequent evaluation collapse immediately
+      h.ctrl.armFocusRevealGrace(500)
+      h.state.toolbarRevealed = true
+      h.ctrl.syncWatch()
+      h.ctrl.clearFocusRevealGrace()
+      h.ctrl.evaluateIfEventDriven()
+      expect(h.state.toolbarRevealed).toBe(false)
     } finally {
       h.ctrl.dispose()
     }

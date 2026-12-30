@@ -139,6 +139,18 @@ describe('WindowBehaviorCard.vue', () => {
         store.appSettings.immersiveHoverDelayMs = delayMs
         return { ...store.appSettings }
       })
+    const setCenterAnchorSpy = vi
+      .spyOn(store, 'setImmersiveHoverCenterAnchor')
+      .mockImplementation(async (anchor) => {
+        store.appSettings.immersiveHoverCenterAnchor = anchor
+        return { ...store.appSettings }
+      })
+    const setHideDelaySpy = vi
+      .spyOn(store, 'setImmersiveToolbarHideDelayMs')
+      .mockImplementation(async (delayMs) => {
+        store.appSettings.immersiveToolbarHideDelayMs = delayMs
+        return { ...store.appSettings }
+      })
 
     const wrapper = mount(WindowBehaviorCard, {
       global: { plugins: [pinia] },
@@ -152,6 +164,9 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.text()).toContain(translate('zh', 'settings.window.immersiveTriggerHintHandle'))
     expect(wrapper.text()).toContain('顶部拉手不透明度')
     expect(wrapper.get('[data-testid="immersive-handle-opacity-reset"]').text()).toBe('50%')
+    // Auto-hide delay is shown in handle mode as well (defaults to 0.2s)
+    expect(wrapper.find('[data-testid="immersive-toolbar-hide-delay-row"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0.2s')
     // Hover-specific controls stay hidden until hover mode is selected
     expect(wrapper.text()).not.toContain('悬停触发范围')
     expect(wrapper.text()).not.toContain('悬停停留时间')
@@ -167,11 +182,56 @@ describe('WindowBehaviorCard.vue', () => {
     expect(wrapper.text()).toContain('整条顶边')
     expect(wrapper.text()).toContain('悬停停留时间')
     expect(wrapper.text()).toContain('0.2s')
+    // Center anchor sub-option stays hidden in detached mode
+    expect(wrapper.find('[data-testid="immersive-hover-center-anchor-row"]').exists()).toBe(false)
+
+    // In inline mode + top-center hover area, center anchor selector appears and forwards changes
+    store.appSettings.toolPanelAttachment = 'inline'
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-testid="immersive-hover-center-anchor-row"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('居中基准')
+    const windowAnchorBtn = wrapper
+      .findAll('button')
+      .find((btn) => btn.text().trim() === '整窗（含面板）')
+    expect(windowAnchorBtn).toBeDefined()
+    await windowAnchorBtn!.trigger('click')
+    expect(setCenterAnchorSpy).toHaveBeenCalledWith('window')
+
+    // Auto-hide delay slider previews on input without IPC spam and commits once on change
+    const hideDelayRange = wrapper.get('[data-testid="immersive-toolbar-hide-delay-range"]')
+    expect(hideDelayRange.attributes('aria-label')).toBe('移出收起延迟')
+    const hideDelayInputEl = hideDelayRange.element as HTMLInputElement
+    hideDelayInputEl.value = '900'
+    await hideDelayRange.trigger('input')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0.9s')
+    expect(setHideDelaySpy).not.toHaveBeenCalled()
+
+    hideDelayInputEl.value = '1500'
+    await hideDelayRange.trigger('input')
+    await hideDelayRange.trigger('change')
+    expect(setHideDelaySpy).toHaveBeenCalledTimes(1)
+    expect(setHideDelaySpy).toHaveBeenLastCalledWith(1500)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('1.5s')
+
+    await hideDelayRange.setValue('0')
+    expect(setHideDelaySpy).toHaveBeenLastCalledWith(0)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0s')
+
+    await wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').trigger('click')
+    expect(setHideDelaySpy).toHaveBeenLastCalledWith(200)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-testid="immersive-toolbar-hide-delay-reset"]').text()).toBe('0.2s')
 
     const fullAreaBtn = wrapper.findAll('button').find((btn) => btn.text().trim() === '整条顶边')
     expect(fullAreaBtn).toBeDefined()
     await fullAreaBtn!.trigger('click')
     expect(setAreaSpy).toHaveBeenCalledWith('full')
+    await wrapper.vm.$nextTick()
+    // Center anchor sub-option hides when full top edge is selected
+    expect(wrapper.find('[data-testid="immersive-hover-center-anchor-row"]').exists()).toBe(false)
 
     await wrapper.get('[data-testid="immersive-hover-delay-inc"]').trigger('click')
     expect(setDelaySpy).toHaveBeenLastCalledWith(300)
@@ -195,6 +255,7 @@ describe('WindowBehaviorCard.vue', () => {
     expect(setTriggerSpy).toHaveBeenCalledWith('shortcut')
     await wrapper.vm.$nextTick()
     expect(wrapper.text()).not.toContain('悬停触发范围')
+    expect(wrapper.find('[data-testid="immersive-toolbar-hide-delay-row"]').exists()).toBe(false)
     expect(wrapper.text()).toContain(
       translate('zh', 'settings.window.immersiveTriggerHintShortcut', {
         shortcut: 'Ctrl+Shift+F',

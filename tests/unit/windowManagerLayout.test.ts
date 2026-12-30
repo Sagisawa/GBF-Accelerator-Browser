@@ -3774,9 +3774,16 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
         vi.advanceTimersByTime(200)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
 
-        // With hoverArea='center', the hotzone is centered on the full main window width
+        // With hoverArea='center', the default anchor ('main') centers the hotzone on the left main window area
         wm2.setImmersiveHoverArea('center')
+        const mainCenterX = inlineAnchor!.x + Math.floor(inlineAnchor!.width / 2)
         const fullCenterX = inlineFullBounds.x + Math.floor(inlineFullBounds.width / 2)
+        const mainHotWidth = Math.min(
+          inlineAnchor!.width,
+          Math.max(140, Math.min(320, Math.round(inlineAnchor!.width * 0.4))),
+        )
+        const mainHotRight =
+          inlineAnchor!.x + Math.floor((inlineAnchor!.width - mainHotWidth) / 2) + mainHotWidth
         cursorMock.mockReturnValue({ x: inlineFullBounds.x + 8, y: inlineFullBounds.y + 2 })
         vi.advanceTimersByTime(200)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
@@ -3786,12 +3793,55 @@ describe('WindowManager shell hover & tooltip clearing across immersive/gameView
         })
         vi.advanceTimersByTime(200)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
-        cursorMock.mockReturnValue({ x: fullCenterX, y: inlineFullBounds.y + 2 })
+        // Point inside full-window center hotzone but right of main-window hotzone must NOT trigger under 'main' anchor
+        const fullCenterOutsideMainX = Math.max(fullCenterX, mainHotRight + 10)
+        cursorMock.mockReturnValue({ x: fullCenterOutsideMainX, y: inlineFullBounds.y + 2 })
+        vi.advanceTimersByTime(200)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        // Main-window center triggers reveal
+        cursorMock.mockReturnValue({ x: mainCenterX, y: inlineFullBounds.y + 2 })
         vi.advanceTimersByTime(110)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
-        cursorMock.mockReturnValue({ x: fullCenterX, y: inlineFullBounds.y + 120 })
+        // Custom hide delay (600ms) keeps toolbar open until >=600ms after leaving
+        wm2.setImmersiveToolbarHideDelayMs(600)
+        cursorMock.mockReturnValue({ x: mainCenterX, y: inlineFullBounds.y + 120 })
+        vi.advanceTimersByTime(450)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
         vi.advanceTimersByTime(350)
         expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        wm2.setImmersiveToolbarHideDelayMs(200)
+
+        // Switching center anchor to 'window' centers the hotzone on the full window (main + inline panel),
+        // so the exact coordinate that did not trigger under 'main' now triggers reveal
+        wm2.setImmersiveHoverCenterAnchor('window')
+        cursorMock.mockReturnValue({ x: fullCenterOutsideMainX, y: inlineFullBounds.y + 2 })
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        cursorMock.mockReturnValue({ x: fullCenterOutsideMainX, y: inlineFullBounds.y + 120 })
+        vi.advanceTimersByTime(350)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        wm2.setImmersiveHoverCenterAnchor('main')
+
+        // With 0ms auto-hide delay, focusAddressBar() while cursor is over game keeps toolbar revealed
+        // during focus handoff, stays open while focused, and collapses immediately on blur
+        wm2.setImmersiveToolbarHideDelayMs(0)
+        cursorMock.mockReturnValue({ x: mainCenterX, y: inlineFullBounds.y + 240 })
+        wm2.focusAddressBar()
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        vi.advanceTimersByTime(150)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        wm2.setAddressBarFocused(true)
+        vi.advanceTimersByTime(600)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        wm2.setAddressBarFocused(false)
+        vi.advanceTimersByTime(110)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        // If renderer never confirms focus, the handoff grace expires and auto-hides the toolbar
+        wm2.focusAddressBar()
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(true)
+        vi.advanceTimersByTime(650)
+        expect(wm2.getLayoutState().immersiveToolbarRevealed).toBe(false)
+        wm2.setImmersiveToolbarHideDelayMs(200)
 
         // Hovering over the left game slot top edge also continues to trigger toolbar reveal
         wm2.setImmersiveHoverArea('full')

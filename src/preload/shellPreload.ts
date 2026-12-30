@@ -29,6 +29,7 @@ import type {
   GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHoverArea,
+  ImmersiveHoverCenterAnchor,
   ImmersiveToolbarTriggerMode,
   LayoutState,
   LogEntry,
@@ -165,6 +166,8 @@ export interface GbfShellApi {
   setImmersiveToolbarTrigger(mode: ImmersiveToolbarTriggerMode): Promise<AppSettings>
   setImmersiveHoverDelayMs(delayMs: number): Promise<AppSettings>
   setImmersiveHoverArea(area: ImmersiveHoverArea): Promise<AppSettings>
+  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): Promise<AppSettings>
+  setImmersiveToolbarHideDelayMs(delayMs: number): Promise<AppSettings>
   setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings>
   setImmersiveHandleOpacity(opacity: number): Promise<AppSettings>
   setWindowOpacity(opacity: number): Promise<AppSettings>
@@ -468,6 +471,10 @@ const api: GbfShellApi = {
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS, delayMs),
   setImmersiveHoverArea: (area) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA, area),
+  setImmersiveHoverCenterAnchor: (anchor) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, anchor),
+  setImmersiveToolbarHideDelayMs: (delayMs) =>
+    ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, delayMs),
   setImmersiveDragAreaHeightPx: (heightPx) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, heightPx),
   setImmersiveHandleOpacity: (opacity) =>

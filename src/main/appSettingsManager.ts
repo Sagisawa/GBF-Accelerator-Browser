@@ -17,6 +17,7 @@ import {
   clampPanelFontScale,
   clampWindowOpacity,
   clampImmersiveHoverDelayMs,
+  clampImmersiveToolbarHideDelayMs,
   DEFAULT_APP_SETTINGS,
   DEFAULT_BOSS_KEY_CONFIG,
   DEFAULT_COMPANION_START_PAGE,
@@ -39,6 +40,7 @@ import {
   type GameEntryId,
   type HomePageConfig,
   type ImmersiveHoverArea,
+  type ImmersiveHoverCenterAnchor,
   type ImmersiveToolbarTriggerMode,
   type QuickSiteItem,
   type ToolPanelAttachmentMode,
@@ -91,6 +93,8 @@ interface PersistedAppSettings {
   immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
   immersiveHoverDelayMs?: number
   immersiveHoverArea?: ImmersiveHoverArea
+  immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
+  immersiveToolbarHideDelayMs?: number
   immersiveDragAreaHeightPx?: number
   immersiveHandleOpacity?: number
   windowOpacity?: number
@@ -142,8 +146,16 @@ export function sanitizeImmersiveHoverArea(raw: unknown): ImmersiveHoverArea {
   return raw === 'full' ? 'full' : 'center'
 }
 
+export function sanitizeImmersiveHoverCenterAnchor(raw: unknown): ImmersiveHoverCenterAnchor {
+  return raw === 'window' ? 'window' : 'main'
+}
+
 export function sanitizeImmersiveHoverDelayMs(raw: unknown): number {
   return clampImmersiveHoverDelayMs(raw)
+}
+
+export function sanitizeImmersiveToolbarHideDelayMs(raw: unknown): number {
+  return clampImmersiveToolbarHideDelayMs(raw)
 }
 
 export function sanitizeImmersiveDragAreaHeightPx(raw: unknown): number {
@@ -273,6 +285,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
     immersiveToolbarTrigger: sanitizeImmersiveToolbarTrigger(obj.immersiveToolbarTrigger),
     immersiveHoverDelayMs: sanitizeImmersiveHoverDelayMs(obj.immersiveHoverDelayMs),
     immersiveHoverArea: sanitizeImmersiveHoverArea(obj.immersiveHoverArea),
+    immersiveHoverCenterAnchor: sanitizeImmersiveHoverCenterAnchor(obj.immersiveHoverCenterAnchor),
+    immersiveToolbarHideDelayMs: sanitizeImmersiveToolbarHideDelayMs(obj.immersiveToolbarHideDelayMs),
     immersiveDragAreaHeightPx: sanitizeImmersiveDragAreaHeightPx(obj.immersiveDragAreaHeightPx),
     immersiveHandleOpacity: sanitizeImmersiveHandleOpacity(obj.immersiveHandleOpacity),
     windowOpacity: sanitizeWindowOpacity(obj.windowOpacity),
@@ -401,6 +415,8 @@ export class AppSettingsManager {
       immersiveToolbarTrigger: target.immersiveToolbarTrigger,
       immersiveHoverDelayMs: target.immersiveHoverDelayMs,
       immersiveHoverArea: target.immersiveHoverArea,
+      immersiveHoverCenterAnchor: target.immersiveHoverCenterAnchor,
+      immersiveToolbarHideDelayMs: target.immersiveToolbarHideDelayMs,
       immersiveDragAreaHeightPx: target.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: target.immersiveHandleOpacity,
       windowOpacity: target.windowOpacity,
@@ -448,6 +464,8 @@ export class AppSettingsManager {
       immersiveToolbarTrigger: this.settings.immersiveToolbarTrigger,
       immersiveHoverDelayMs: this.settings.immersiveHoverDelayMs,
       immersiveHoverArea: this.settings.immersiveHoverArea,
+      immersiveHoverCenterAnchor: this.settings.immersiveHoverCenterAnchor,
+      immersiveToolbarHideDelayMs: this.settings.immersiveToolbarHideDelayMs,
       immersiveDragAreaHeightPx: this.settings.immersiveDragAreaHeightPx,
       immersiveHandleOpacity: this.settings.immersiveHandleOpacity,
       windowOpacity: this.settings.windowOpacity,
@@ -969,6 +987,34 @@ export class AppSettingsManager {
     return this.getSettings()
   }
 
+  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): AppSettings {
+    const next = sanitizeImmersiveHoverCenterAnchor(anchor)
+    if (this.settings.immersiveHoverCenterAnchor === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveHoverCenterAnchor: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
+  setImmersiveToolbarHideDelayMs(delayMs: number): AppSettings {
+    const next = sanitizeImmersiveToolbarHideDelayMs(delayMs)
+    if (this.settings.immersiveToolbarHideDelayMs === next) {
+      return this.getSettings()
+    }
+    this.settings = {
+      ...this.settings,
+      immersiveToolbarHideDelayMs: next,
+    }
+    this.persist()
+    this.emitChanged()
+    return this.getSettings()
+  }
+
   setImmersiveDragAreaHeightPx(heightPx: number): AppSettings {
     const next = sanitizeImmersiveDragAreaHeightPx(heightPx)
     if (this.settings.immersiveDragAreaHeightPx === next) {
@@ -1074,6 +1120,8 @@ export class AppSettingsManager {
     immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
     immersiveHoverDelayMs?: number
     immersiveHoverArea?: ImmersiveHoverArea
+    immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
+    immersiveToolbarHideDelayMs?: number
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
     windowOpacity?: number
@@ -1170,6 +1218,14 @@ export class AppSettingsManager {
         input.immersiveHoverArea !== undefined
           ? sanitizeImmersiveHoverArea(input.immersiveHoverArea)
           : this.settings.immersiveHoverArea,
+      immersiveHoverCenterAnchor:
+        input.immersiveHoverCenterAnchor !== undefined
+          ? sanitizeImmersiveHoverCenterAnchor(input.immersiveHoverCenterAnchor)
+          : this.settings.immersiveHoverCenterAnchor,
+      immersiveToolbarHideDelayMs:
+        input.immersiveToolbarHideDelayMs !== undefined
+          ? sanitizeImmersiveToolbarHideDelayMs(input.immersiveToolbarHideDelayMs)
+          : this.settings.immersiveToolbarHideDelayMs,
       immersiveDragAreaHeightPx:
         input.immersiveDragAreaHeightPx !== undefined
           ? sanitizeImmersiveDragAreaHeightPx(input.immersiveDragAreaHeightPx)

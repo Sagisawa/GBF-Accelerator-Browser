@@ -78,6 +78,7 @@ import type {
   ImmersiveHandleDragSource,
   ImmersiveHandleOverlayState,
   ImmersiveHoverArea,
+  ImmersiveHoverCenterAnchor,
   ImmersiveToolbarTriggerMode,
   LayoutState,
   LogEntry,
@@ -299,6 +300,14 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_DELAY_MS]: { args: [delayMs: number]; result: AppSettings }
   [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA]: {
     args: [area: ImmersiveHoverArea]
+    result: AppSettings
+  }
+  [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR]: {
+    args: [anchor: ImmersiveHoverCenterAnchor]
+    result: AppSettings
+  }
+  [IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS]: {
+    args: [delayMs: number]
     result: AppSettings
   }
   [IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX]: {

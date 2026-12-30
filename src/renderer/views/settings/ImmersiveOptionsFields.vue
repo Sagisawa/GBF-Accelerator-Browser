@@ -1,23 +1,29 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Minus, Plus } from 'lucide-vue-next'
 import {
   clampImmersiveDragAreaHeightPx,
   clampImmersiveHandleOpacity,
   clampImmersiveHoverDelayMs,
+  clampImmersiveToolbarHideDelayMs,
   DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   DEFAULT_IMMERSIVE_HANDLE_OPACITY,
   DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+  DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
   IMMERSIVE_HANDLE_OPACITY_STEP,
   IMMERSIVE_HOVER_DELAY_STEP_MS,
+  IMMERSIVE_TOOLBAR_HIDE_DELAY_STEP_MS,
   MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MAX_IMMERSIVE_HANDLE_OPACITY,
   MAX_IMMERSIVE_HOVER_DELAY_MS,
+  MAX_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   MIN_IMMERSIVE_HANDLE_OPACITY,
   MIN_IMMERSIVE_HOVER_DELAY_MS,
+  MIN_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   type ImmersiveHoverArea,
+  type ImmersiveHoverCenterAnchor,
   type ImmersiveToolbarTriggerMode,
 } from '@shared/types'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
@@ -43,17 +49,73 @@ const immersiveHoverAreaOptions = computed<
   { value: 'center', label: t('settings.window.immersiveHoverAreaCenter') },
   { value: 'full', label: t('settings.window.immersiveHoverAreaFull') },
 ])
+const immersiveHoverCenterAnchorOptions = computed<
+  ReadonlyArray<{ value: ImmersiveHoverCenterAnchor; label: string }>
+>(() => [
+  { value: 'main', label: t('settings.window.immersiveHoverCenterAnchorMain') },
+  { value: 'window', label: t('settings.window.immersiveHoverCenterAnchorWindow') },
+])
+const showImmersiveHoverCenterAnchor = computed(
+  () =>
+    store.appSettings.immersiveHoverArea === 'center' &&
+    store.appSettings.toolPanelAttachment === 'inline',
+)
+function formatDelaySeconds(ms: number): string {
+  return (ms / 1000).toFixed(1)
+}
 const immersiveHoverDelayMs = computed(() =>
   clampImmersiveHoverDelayMs(store.appSettings.immersiveHoverDelayMs),
 )
 const immersiveHoverDelaySecondsText = computed(() =>
-  (immersiveHoverDelayMs.value / 1000).toFixed(1),
+  formatDelaySeconds(immersiveHoverDelayMs.value),
 )
 const immersiveHoverDelayDisplay = computed(() =>
   immersiveHoverDelayMs.value === 0
     ? `0s (${t('settings.window.immersiveHoverDelayInstant')})`
     : `${immersiveHoverDelaySecondsText.value}s`,
 )
+const draftToolbarHideDelayMs = ref<number | null>(null)
+watch(
+  () => store.appSettings.immersiveToolbarHideDelayMs,
+  () => {
+    draftToolbarHideDelayMs.value = null
+  },
+)
+const immersiveToolbarHideDelayMs = computed(() =>
+  clampImmersiveToolbarHideDelayMs(
+    draftToolbarHideDelayMs.value ?? store.appSettings.immersiveToolbarHideDelayMs,
+  ),
+)
+const immersiveToolbarHideDelaySecondsText = computed(() =>
+  formatDelaySeconds(immersiveToolbarHideDelayMs.value),
+)
+const immersiveToolbarHideDelayDisplay = computed(() =>
+  immersiveToolbarHideDelayMs.value === 0 ? '0s' : `${immersiveToolbarHideDelaySecondsText.value}s`,
+)
+function onToolbarHideDelayInput(value: number): void {
+  draftToolbarHideDelayMs.value = clampImmersiveToolbarHideDelayMs(value)
+}
+function commitToolbarHideDelay(event: Event): void {
+  const target = event.target as HTMLInputElement | null
+  const raw = target ? Number(target.value) : draftToolbarHideDelayMs.value
+  const next = clampImmersiveToolbarHideDelayMs(
+    raw ?? store.appSettings.immersiveToolbarHideDelayMs,
+  )
+  if (next === clampImmersiveToolbarHideDelayMs(store.appSettings.immersiveToolbarHideDelayMs)) {
+    draftToolbarHideDelayMs.value = null
+    return
+  }
+  draftToolbarHideDelayMs.value = next
+  void Promise.resolve(store.setImmersiveToolbarHideDelayMs(next)).finally(() => {
+    if (draftToolbarHideDelayMs.value === next) {
+      draftToolbarHideDelayMs.value = null
+    }
+  })
+}
+function resetToolbarHideDelay(): void {
+  draftToolbarHideDelayMs.value = null
+  void store.setImmersiveToolbarHideDelayMs(DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)
+}
 const immersiveDragAreaHeightPx = computed(() =>
   clampImmersiveDragAreaHeightPx(store.appSettings.immersiveDragAreaHeightPx),
 )
@@ -165,6 +227,30 @@ const immersiveTriggerHint = computed(() => {
         />
       </div>
 
+      <div
+        v-if="showImmersiveHoverCenterAnchor"
+        data-testid="immersive-hover-center-anchor-row"
+        class="flex flex-col gap-1"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+          <span class="text-label-secondary font-medium shrink-0">{{
+            t('settings.window.immersiveHoverCenterAnchorLabel')
+          }}</span>
+          <UiSegmentedControl
+            class="max-w-full ml-auto"
+            size="xs"
+            :model-value="store.appSettings.immersiveHoverCenterAnchor"
+            :options="immersiveHoverCenterAnchorOptions"
+            @update:model-value="
+              store.setImmersiveHoverCenterAnchor($event as ImmersiveHoverCenterAnchor)
+            "
+          />
+        </div>
+        <p class="text-fs-11 text-label-tertiary leading-snug">
+          {{ t('settings.window.immersiveHoverCenterAnchorHint') }}
+        </p>
+      </div>
+
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <span class="text-label-secondary font-medium shrink-0">{{
           t('settings.window.immersiveHoverDelayLabel')
@@ -215,6 +301,47 @@ const immersiveTriggerHint = computed(() => {
           </button>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="store.appSettings.immersiveToolbarTrigger !== 'shortcut'"
+      data-testid="immersive-toolbar-hide-delay-row"
+      class="hairline-t pt-2.5 flex flex-col gap-1"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+        <span class="text-label-secondary font-medium shrink-0">{{
+          t('settings.window.immersiveToolbarHideDelayLabel')
+        }}</span>
+        <div class="flex items-center gap-2 flex-1 min-w-[140px] max-w-[210px] ml-auto">
+          <UiRange
+            data-testid="immersive-toolbar-hide-delay-range"
+            :aria-label="t('settings.window.immersiveToolbarHideDelayLabel')"
+            :min="MIN_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS"
+            :max="MAX_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS"
+            :step="IMMERSIVE_TOOLBAR_HIDE_DELAY_STEP_MS"
+            :model-value="immersiveToolbarHideDelayMs"
+            class="flex-1 min-w-0"
+            @update:model-value="onToolbarHideDelayInput"
+            @change="commitToolbarHideDelay"
+          />
+          <button
+            type="button"
+            data-testid="immersive-toolbar-hide-delay-reset"
+            class="px-2 min-h-6 py-0.5 min-w-[48px] text-center rounded-lg text-label-primary hover:bg-slate-500/10 font-mono tnum font-semibold cursor-pointer whitespace-nowrap"
+            :title="
+              t('settings.window.immersiveToolbarHideDelayResetTip', {
+                seconds: immersiveToolbarHideDelaySecondsText,
+              })
+            "
+            @click="resetToolbarHideDelay"
+          >
+            {{ immersiveToolbarHideDelayDisplay }}
+          </button>
+        </div>
+      </div>
+      <p class="text-fs-11 text-label-tertiary leading-snug">
+        {{ t('settings.window.immersiveToolbarHideDelayHint') }}
+      </p>
     </div>
 
     <div class="hairline-t pt-2.5 flex flex-col gap-1">

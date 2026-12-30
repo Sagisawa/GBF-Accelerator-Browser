@@ -29,6 +29,8 @@ export interface AppSettingsChangeSet {
   immersiveToolbarTrigger: boolean
   immersiveHoverDelayMs: boolean
   immersiveHoverArea: boolean
+  immersiveHoverCenterAnchor: boolean
+  immersiveToolbarHideDelayMs: boolean
   /** Drag-band height or handle opacity; both are read by `syncImmersiveHandleOverlay`. */
   immersiveHandle: boolean
   /** Window opacity slider or its "only when unfocused" mode changed. */
@@ -84,6 +86,8 @@ function allChanges(next: AppSettings): AppSettingsChangeSet {
     immersiveToolbarTrigger: true,
     immersiveHoverDelayMs: true,
     immersiveHoverArea: true,
+    immersiveHoverCenterAnchor: true,
+    immersiveToolbarHideDelayMs: true,
     immersiveHandle: true,
     windowOpacity: true,
     homePage: true,
@@ -126,6 +130,9 @@ export function diffAppSettingsChanges(
     immersiveToolbarTrigger: prev.immersiveToolbarTrigger !== next.immersiveToolbarTrigger,
     immersiveHoverDelayMs: prev.immersiveHoverDelayMs !== next.immersiveHoverDelayMs,
     immersiveHoverArea: prev.immersiveHoverArea !== next.immersiveHoverArea,
+    immersiveHoverCenterAnchor: prev.immersiveHoverCenterAnchor !== next.immersiveHoverCenterAnchor,
+    immersiveToolbarHideDelayMs:
+      prev.immersiveToolbarHideDelayMs !== next.immersiveToolbarHideDelayMs,
     immersiveHandle:
       prev.immersiveDragAreaHeightPx !== next.immersiveDragAreaHeightPx ||
       prev.immersiveHandleOpacity !== next.immersiveHandleOpacity,

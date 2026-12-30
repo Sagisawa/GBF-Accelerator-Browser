@@ -353,6 +353,14 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
           ...appSettings,
           windowAutoSnapEnabled,
         })),
+        setImmersiveHoverCenterAnchor: vi.fn((immersiveHoverCenterAnchor: string) => ({
+          ...appSettings,
+          immersiveHoverCenterAnchor,
+        })),
+        setImmersiveToolbarHideDelayMs: vi.fn((immersiveToolbarHideDelayMs: number) => ({
+          ...appSettings,
+          immersiveToolbarHideDelayMs,
+        })),
         setTopChromeTier: vi.fn((topChromeTier: number) => ({
           ...appSettings,
           topChromeTier,
@@ -928,6 +936,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       [IPC_CHANNELS.APP_SET_PANEL_FONT_SCALE, () => [1.3]],
       [IPC_CHANNELS.APP_SET_DEBUG_MODE, () => [true]],
       [IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED, () => [false]],
+      [IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, () => ['window']],
+      [IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, () => [1200]],
       [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],
       [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
       [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
@@ -983,6 +993,16 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ipcHandlers.get(IPC_CHANNELS.APP_SET_WINDOW_AUTO_SNAP_ENABLED)!(shellEvent, false),
     ).toMatchObject({
       windowAutoSnapEnabled: false,
+    })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR)!(shellEvent, 'window'),
+    ).toMatchObject({
+      immersiveHoverCenterAnchor: 'window',
+    })
+    expect(
+      ipcHandlers.get(IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)!(shellEvent, 1200),
+    ).toMatchObject({
+      immersiveToolbarHideDelayMs: 1200,
     })
     expect(ipcHandlers.get(IPC_CHANNELS.GESTURE_UPDATE_CONFIG)!(shellEvent, { enabled: true })).toEqual({
       ok: true,

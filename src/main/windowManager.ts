@@ -19,6 +19,7 @@ import type {
   GameEntryId,
   GreeTouchEmulationMode,
   ImmersiveHoverArea,
+  ImmersiveHoverCenterAnchor,
   ImmersiveToolbarTriggerMode,
   LayoutState,
   PersistedWindowBounds,
@@ -136,6 +137,7 @@ const MIN_CENTER_WIDTH = 320
 const MIN_PERSISTED_WINDOW_SIZE = 200
 const DEFAULT_GAME_COLUMN_ESTIMATE = 480
 const MAIN_WINDOW_DRAG_THRESHOLD_PX = 4
+const ADDRESS_BAR_FOCUS_HANDOFF_GRACE_MS = 500
 // Ignore Windows DWM invisible resize border overhang (<= 8 DIP per edge; <= 16 DIP
 // across both edges for full-width/full-height snaps) when checking whether a restored
 // snapped window was meaningfully clamped by a display change.
@@ -490,6 +492,7 @@ export class WindowManager {
           this.boundsCtrl.isUserResizingOrMoving(),
         isHandleDragging: () => this.immersiveHandleDragging,
         getRevealedToolbarHeight: () => this.getEffectiveTopBarHeight(),
+        getMainTopZoneBounds: (contentBounds) => this.getImmersiveTopZoneBounds(contentBounds),
         setToolbarRevealed: (revealed) => {
           this.setImmersiveToolbarRevealed(revealed)
         },
@@ -497,6 +500,10 @@ export class WindowManager {
       initialTriggerMode: options.appSettingsManager?.getSettings().immersiveToolbarTrigger,
       initialHoverDelayMs: options.appSettingsManager?.getSettings().immersiveHoverDelayMs,
       initialHoverArea: options.appSettingsManager?.getSettings().immersiveHoverArea,
+      initialHoverCenterAnchor:
+        options.appSettingsManager?.getSettings().immersiveHoverCenterAnchor,
+      initialToolbarHideDelayMs:
+        options.appSettingsManager?.getSettings().immersiveToolbarHideDelayMs,
       minRevealedBandHeight: TITLE_BAR_HEIGHT,
     })
     this.titleSync = new WindowTitleSync({
@@ -607,7 +614,7 @@ export class WindowManager {
         },
         onBeforeMouseEvent: (mouse, source) => {
           if (source === 'game' && mouse.type === 'mouseDown') {
-            this.addressBarFocused = false
+            this.clearAddressBarFocus()
           }
           if (
             source === 'game' &&
@@ -632,7 +639,7 @@ export class WindowManager {
         onOverlayBoundsChanged: () => this.onOverlayBoundsChanged?.(),
         onGameWebContentsCreated: (wc) => {
           wc.on('focus', () => {
-            this.addressBarFocused = false
+            this.clearAddressBarFocus()
           })
           this.onGameWebContentsCreated?.(wc)
         },
@@ -1157,6 +1164,14 @@ export class WindowManager {
 
   setImmersiveHoverArea(area: ImmersiveHoverArea): void {
     this.immersiveHoverCtrl.setHoverArea(area)
+  }
+
+  setImmersiveHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): void {
+    this.immersiveHoverCtrl.setHoverCenterAnchor(anchor)
+  }
+
+  setImmersiveToolbarHideDelayMs(delayMs: number): void {
+    this.immersiveHoverCtrl.setToolbarHideDelayMs(delayMs)
   }
 
   setImmersiveHandleDragging(dragging: boolean): void {
@@ -2602,7 +2617,7 @@ export class WindowManager {
       this.onOverlayBoundsChanged?.()
     })
     mainWindow.on('blur', () => {
-      this.addressBarFocused = false
+      this.clearAddressBarFocus()
       if (this.shellHoverActive || this.inlineToolPanelHoverActive) {
         this.clearShellHoverState({ includeInlinePanel: true })
       }
@@ -3496,7 +3511,7 @@ export class WindowManager {
     if (next) {
       this.endMainWindowDrag({ force: true })
     } else {
-      this.addressBarFocused = false
+      this.clearAddressBarFocus()
       this.clearShellHoverState()
     }
     this.diagnosticsSink?.({
@@ -3894,19 +3909,27 @@ export class WindowManager {
     this.navigate(this.getDefaultEntryUrl())
   }
 
-  setAddressBarFocused(focused: boolean): void {
-    const next = Boolean(focused)
-    this.addressBarFocused = next
-    if (next) {
-      this.immersiveHoverCtrl.resetHide()
-    } else {
+  private clearAddressBarFocus(options?: { evaluate?: boolean }): void {
+    this.addressBarFocused = false
+    this.immersiveHoverCtrl.clearFocusRevealGrace()
+    if (options?.evaluate) {
       this.immersiveHoverCtrl.evaluateIfEventDriven()
     }
   }
 
+  setAddressBarFocused(focused: boolean): void {
+    const next = Boolean(focused)
+    if (next) {
+      this.addressBarFocused = true
+      this.immersiveHoverCtrl.clearFocusRevealGrace()
+      this.immersiveHoverCtrl.resetHide()
+    } else {
+      this.clearAddressBarFocus({ evaluate: true })
+    }
+  }
+
   focusGameView(): void {
-    this.addressBarFocused = false
-    this.immersiveHoverCtrl.evaluateIfEventDriven()
+    this.clearAddressBarFocus({ evaluate: true })
     const wc = this.gameViewCtrl.getAliveGameWebContents()
     if (wc && !wc.isDestroyed()) {
       wc.focus()
@@ -3915,8 +3938,11 @@ export class WindowManager {
 
   focusAddressBar(): void {
     if (this.onboardingActive || this.isClosing || this.isDisposed) return
-    if (this.immersiveMode && !this.immersiveToolbarRevealed) {
-      this.setImmersiveToolbarRevealed(true)
+    if (this.immersiveMode) {
+      this.immersiveHoverCtrl.armFocusRevealGrace(ADDRESS_BAR_FOCUS_HANDOFF_GRACE_MS)
+      if (!this.immersiveToolbarRevealed) {
+        this.setImmersiveToolbarRevealed(true)
+      }
     }
     const win = this.mainWindow
     if (win && !win.isDestroyed()) {
@@ -4035,7 +4061,11 @@ export class WindowManager {
       mobileViewportMode,
       metrics: this.gameViewCtrl.getGameMetrics(),
     })
+    const prevEffectiveRightWidth = this.lastEffectiveRightWidth
     this.lastEffectiveRightWidth = layout.effectiveRightWidth
+    if (prevEffectiveRightWidth !== layout.effectiveRightWidth) {
+      this.immersiveHoverCtrl.resetDwell()
+    }
 
     const hideCenter =
       this.isDragging ||

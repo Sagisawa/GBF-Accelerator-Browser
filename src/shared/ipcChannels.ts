@@ -120,6 +120,8 @@ export const IPC_CHANNELS = {
   APP_SET_IMMERSIVE_TOOLBAR_TRIGGER: 'app:setImmersiveToolbarTrigger',
   APP_SET_IMMERSIVE_HOVER_DELAY_MS: 'app:setImmersiveHoverDelayMs',
   APP_SET_IMMERSIVE_HOVER_AREA: 'app:setImmersiveHoverArea',
+  APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR: 'app:setImmersiveHoverCenterAnchor',
+  APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS: 'app:setImmersiveToolbarHideDelayMs',
   APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX: 'app:setImmersiveDragAreaHeightPx',
   APP_SET_IMMERSIVE_HANDLE_OPACITY: 'app:setImmersiveHandleOpacity',
   APP_SET_WINDOW_OPACITY: 'app:setWindowOpacity',

@@ -1,8 +1,11 @@
-import { screen, type BaseWindow } from 'electron'
+import { screen, type BaseWindow, type Rectangle } from 'electron'
 import {
   clampImmersiveHoverDelayMs,
+  clampImmersiveToolbarHideDelayMs,
   DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+  DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   type ImmersiveHoverArea,
+  type ImmersiveHoverCenterAnchor,
   type ImmersiveToolbarTriggerMode,
 } from '@shared/types'
 import {
@@ -12,7 +15,7 @@ import {
 import { registerWinCursorMoveListener } from '../winSnapHelper'
 
 export const IMMERSIVE_HOVER_POLL_MS = 100
-export const IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = 200
+export const IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS
 export const IMMERSIVE_HOVER_HOTZONE_MIN_WIDTH = 140
 export const IMMERSIVE_HOVER_HOTZONE_MAX_WIDTH = 320
 export const IMMERSIVE_HOVER_HOTZONE_RATIO = 0.4
@@ -31,6 +34,7 @@ export interface ImmersiveHoverControllerHost {
   isDraggingOrResizing: () => boolean
   isHandleDragging: () => boolean
   getRevealedToolbarHeight: () => number
+  getMainTopZoneBounds?: (contentBounds: Rectangle) => Rectangle
   setToolbarRevealed: (revealed: boolean) => void
 }
 
@@ -48,6 +52,8 @@ export interface ImmersiveHoverControllerOptions {
   initialTriggerMode?: ImmersiveToolbarTriggerMode
   initialHoverDelayMs?: number
   initialHoverArea?: ImmersiveHoverArea
+  initialHoverCenterAnchor?: ImmersiveHoverCenterAnchor
+  initialToolbarHideDelayMs?: number
   minRevealedBandHeight?: number
   deps?: ImmersiveHoverControllerDeps
 }
@@ -65,9 +71,12 @@ export class ImmersiveHoverController {
   private triggerMode: ImmersiveToolbarTriggerMode
   private hoverDelayMs: number
   private hoverArea: ImmersiveHoverArea
+  private hoverCenterAnchor: ImmersiveHoverCenterAnchor
+  private toolbarHideDelayMs: number
   private pollTimer: NodeJS.Timeout | null = null
   private dwellTimer: NodeJS.Timeout | null = null
   private hideTimer: NodeJS.Timeout | null = null
+  private focusRevealGraceTimer: NodeJS.Timeout | null = null
   private unregisterCursorListener: (() => void) | null = null
   private hoverEnterAt: number | null = null
   private toolbarLeaveAt: number | null = null
@@ -82,6 +91,10 @@ export class ImmersiveHoverController {
       options.initialHoverDelayMs ?? DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
     )
     this.hoverArea = options.initialHoverArea === 'full' ? 'full' : 'center'
+    this.hoverCenterAnchor = options.initialHoverCenterAnchor === 'window' ? 'window' : 'main'
+    this.toolbarHideDelayMs = clampImmersiveToolbarHideDelayMs(
+      options.initialToolbarHideDelayMs ?? DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
+    )
   }
 
   private normalizeTriggerMode(mode?: ImmersiveToolbarTriggerMode): ImmersiveToolbarTriggerMode {
@@ -152,6 +165,32 @@ export class ImmersiveHoverController {
     return true
   }
 
+  getHoverCenterAnchor(): ImmersiveHoverCenterAnchor {
+    return this.hoverCenterAnchor
+  }
+
+  setHoverCenterAnchor(anchor: ImmersiveHoverCenterAnchor): boolean {
+    const next: ImmersiveHoverCenterAnchor = anchor === 'window' ? 'window' : 'main'
+    if (this.hoverCenterAnchor === next) return false
+    this.hoverCenterAnchor = next
+    this.resetDwell()
+    this.evaluateIfEventDriven()
+    return true
+  }
+
+  getToolbarHideDelayMs(): number {
+    return this.toolbarHideDelayMs
+  }
+
+  setToolbarHideDelayMs(delayMs: number): boolean {
+    const next = clampImmersiveToolbarHideDelayMs(delayMs)
+    if (this.toolbarHideDelayMs === next) return false
+    this.toolbarHideDelayMs = next
+    this.resetHide()
+    this.evaluateIfEventDriven()
+    return true
+  }
+
   getPollTimer(): NodeJS.Timeout | null {
     return this.pollTimer
   }
@@ -173,6 +212,27 @@ export class ImmersiveHoverController {
   resetHide(): void {
     this.toolbarLeaveAt = null
     this.clearHideTimer()
+  }
+
+  /**
+   * Temporarily suppresses auto-hide while focus is handed off to a toolbar input
+   * (e.g. keyboard address-bar shortcut revealing the toolbar while cursor is over the game).
+   */
+  armFocusRevealGrace(durationMs: number): void {
+    this.clearFocusRevealGrace()
+    if (!Number.isFinite(durationMs) || durationMs <= 0) return
+    this.focusRevealGraceTimer = setTimeout(() => {
+      this.focusRevealGraceTimer = null
+      this.evaluateIfEventDriven()
+    }, durationMs)
+    this.focusRevealGraceTimer.unref?.()
+  }
+
+  clearFocusRevealGrace(): void {
+    if (this.focusRevealGraceTimer) {
+      clearTimeout(this.focusRevealGraceTimer)
+      this.focusRevealGraceTimer = null
+    }
   }
 
   resetTransientState(): void {
@@ -251,17 +311,26 @@ export class ImmersiveHoverController {
 
     if (this.host.isToolbarRevealed()) {
       this.resetDwell()
-      if (this.host.isDraggingOrResizing() || this.host.isAddressBarFocused()) {
+      if (
+        this.host.isDraggingOrResizing() ||
+        this.host.isAddressBarFocused() ||
+        this.focusRevealGraceTimer !== null
+      ) {
         this.resetHide()
         return
       }
       const withinX = pt.x >= bounds.x && pt.x <= bounds.x + bounds.width
       const withinRevealedBand =
         withinX &&
-        pt.y >= bounds.y - 4 &&
+        pt.y >= bounds.y - IMMERSIVE_HOVER_TOP_OUTER_TOLERANCE_PX &&
         pt.y <= bounds.y + Math.max(this.minRevealedBandHeight, this.host.getRevealedToolbarHeight()) + 8
       if (withinRevealedBand) {
         this.resetHide()
+        return
+      }
+      if (this.toolbarHideDelayMs <= 0) {
+        this.resetHide()
+        this.host.setToolbarRevealed(false)
         return
       }
       const now = this.now()
@@ -271,20 +340,20 @@ export class ImmersiveHoverController {
           this.hideTimer = setTimeout(() => {
             this.hideTimer = null
             this.evaluate()
-          }, IMMERSIVE_TOOLBAR_HIDE_DELAY_MS)
+          }, this.toolbarHideDelayMs)
           this.hideTimer.unref?.()
         }
         return
       }
       const elapsed = now - this.toolbarLeaveAt
-      if (elapsed >= IMMERSIVE_TOOLBAR_HIDE_DELAY_MS) {
+      if (elapsed >= this.toolbarHideDelayMs) {
         this.resetHide()
         this.host.setToolbarRevealed(false)
       } else if (!this.pollTimer && !this.hideTimer) {
         this.hideTimer = setTimeout(() => {
           this.hideTimer = null
           this.evaluate()
-        }, Math.max(1, IMMERSIVE_TOOLBAR_HIDE_DELAY_MS - elapsed))
+        }, Math.max(1, this.toolbarHideDelayMs - elapsed))
         this.hideTimer.unref?.()
       }
       return
@@ -301,7 +370,12 @@ export class ImmersiveHoverController {
       return
     }
 
-    const hoverBounds = bounds
+    const hoverBounds =
+      this.hoverArea === 'center' &&
+      this.hoverCenterAnchor === 'main' &&
+      this.host.getMainTopZoneBounds
+        ? this.host.getMainTopZoneBounds(bounds)
+        : bounds
     let inHotzoneX: boolean
     if (this.hoverArea === 'full') {
       inHotzoneX = pt.x >= hoverBounds.x && pt.x <= hoverBounds.x + hoverBounds.width
@@ -360,6 +434,7 @@ export class ImmersiveHoverController {
   }
 
   stop(): void {
+    this.clearFocusRevealGrace()
     this.resetTransientState()
     this.stopPollTimer()
     this.unregisterCursorListener?.()

@@ -163,6 +163,12 @@ export function registerSystemIpc(ctx: IpcContext): void {
   handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_AREA, (_event, area) =>
     ctx.appSettingsManager.setImmersiveHoverArea(area),
   )
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_HOVER_CENTER_ANCHOR, (_event, anchor) =>
+    ctx.appSettingsManager.setImmersiveHoverCenterAnchor(anchor),
+  )
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS, (_event, delayMs) =>
+    ctx.appSettingsManager.setImmersiveToolbarHideDelayMs(delayMs),
+  )
   handleTypedIpc(ctx, IPC_CHANNELS.APP_SET_IMMERSIVE_DRAG_AREA_HEIGHT_PX, (_event, heightPx) =>
     ctx.appSettingsManager.setImmersiveDragAreaHeightPx(heightPx),
   )

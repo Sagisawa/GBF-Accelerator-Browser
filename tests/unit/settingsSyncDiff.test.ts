@@ -40,7 +40,9 @@ describe('diffAppSettingsChanges', () => {
         'homePage',
         'immersiveHandle',
         'immersiveHoverArea',
+        'immersiveHoverCenterAnchor',
         'immersiveHoverDelayMs',
+        'immersiveToolbarHideDelayMs',
         'immersiveToolbarTrigger',
         'keepRunningInBackground',
         'language',
@@ -248,6 +250,8 @@ describe('diffAppSettingsChanges', () => {
     )
     expect(dragChanged.immersiveHandle).toBe(true)
     expect(dragChanged.immersiveToolbarTrigger).toBe(false)
+    expect(dragChanged.immersiveHoverCenterAnchor).toBe(false)
+    expect(dragChanged.immersiveToolbarHideDelayMs).toBe(false)
 
     const opacityChanged = diffAppSettingsChanges(
       prev,
@@ -261,6 +265,24 @@ describe('diffAppSettingsChanges', () => {
     )
     expect(triggerChanged.immersiveToolbarTrigger).toBe(true)
     expect(triggerChanged.immersiveHandle).toBe(false)
+  })
+
+  it('tracks immersive hover center anchor and toolbar hide delay independently', () => {
+    const prev = makeSettings({
+      immersiveHoverCenterAnchor: 'main',
+      immersiveToolbarHideDelayMs: 200,
+    })
+
+    expect(
+      changedGroups(
+        diffAppSettingsChanges(prev, makeSettings({ ...prev, immersiveHoverCenterAnchor: 'window' })),
+      ),
+    ).toEqual(['immersiveHoverCenterAnchor'])
+    expect(
+      changedGroups(
+        diffAppSettingsChanges(prev, makeSettings({ ...prev, immersiveToolbarHideDelayMs: 1200 })),
+      ),
+    ).toEqual(['immersiveToolbarHideDelayMs'])
   })
 
   it('re-syncs the immersive handle for theme, language and onboarding changes too', () => {

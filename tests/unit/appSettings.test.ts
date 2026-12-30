@@ -216,6 +216,8 @@ describe('AppSettingsManager', () => {
       immersiveToolbarTrigger: 'handle',
       immersiveHoverDelayMs: 200,
       immersiveHoverArea: 'center',
+      immersiveHoverCenterAnchor: 'main',
+      immersiveToolbarHideDelayMs: 200,
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
       windowOpacity: 1,
@@ -274,6 +276,8 @@ describe('AppSettingsManager', () => {
       immersiveToolbarTrigger: 'handle',
       immersiveHoverDelayMs: 200,
       immersiveHoverArea: 'center',
+      immersiveHoverCenterAnchor: 'main',
+      immersiveToolbarHideDelayMs: 200,
       immersiveDragAreaHeightPx: 12,
       immersiveHandleOpacity: 0.5,
       windowOpacity: 1,
@@ -863,20 +867,46 @@ describe('AppSettingsManager', () => {
     const mgr = new AppSettingsManager({ userDataDir: dir })
     expect(mgr.getSettings().immersiveHoverDelayMs).toBe(200)
     expect(mgr.getSettings().immersiveHoverArea).toBe('center')
+    expect(mgr.getSettings().immersiveHoverCenterAnchor).toBe('main')
+    expect(mgr.getSettings().immersiveToolbarHideDelayMs).toBe(200)
 
     expect(mgr.setImmersiveHoverDelayMs(0).immersiveHoverDelayMs).toBe(0)
     expect(mgr.setImmersiveHoverDelayMs(540).immersiveHoverDelayMs).toBe(500)
     expect(mgr.setImmersiveHoverDelayMs(9999).immersiveHoverDelayMs).toBe(1000)
     expect(mgr.setImmersiveHoverDelayMs(-100).immersiveHoverDelayMs).toBe(0)
     expect(mgr.setImmersiveHoverArea('full').immersiveHoverArea).toBe('full')
+    expect(mgr.setImmersiveHoverCenterAnchor('window').immersiveHoverCenterAnchor).toBe('window')
+    expect(mgr.setImmersiveToolbarHideDelayMs(0).immersiveToolbarHideDelayMs).toBe(0)
+    expect(mgr.setImmersiveToolbarHideDelayMs(1540).immersiveToolbarHideDelayMs).toBe(1500)
+    expect(mgr.setImmersiveToolbarHideDelayMs(9999).immersiveToolbarHideDelayMs).toBe(3000)
+    expect(mgr.setImmersiveToolbarHideDelayMs(-50).immersiveToolbarHideDelayMs).toBe(0)
+    expect(mgr.setImmersiveToolbarHideDelayMs(1200).immersiveToolbarHideDelayMs).toBe(1200)
 
     const reloaded = new AppSettingsManager({ userDataDir: dir })
     expect(reloaded.getSettings().immersiveHoverDelayMs).toBe(0)
     expect(reloaded.getSettings().immersiveHoverArea).toBe('full')
+    expect(reloaded.getSettings().immersiveHoverCenterAnchor).toBe('window')
+    expect(reloaded.getSettings().immersiveToolbarHideDelayMs).toBe(1200)
 
     // @ts-expect-error testing invalid runtime input sanitization
     expect(reloaded.setImmersiveHoverArea('invalid').immersiveHoverArea).toBe('center')
     expect(reloaded.setImmersiveHoverDelayMs(Number.NaN).immersiveHoverDelayMs).toBe(200)
+    expect(
+      // @ts-expect-error testing invalid runtime input sanitization
+      reloaded.setImmersiveHoverCenterAnchor('invalid').immersiveHoverCenterAnchor,
+    ).toBe('main')
+    expect(reloaded.setImmersiveToolbarHideDelayMs(Number.NaN).immersiveToolbarHideDelayMs).toBe(
+      200,
+    )
+    expect(
+      reloaded.applyImportedSettings({
+        immersiveHoverCenterAnchor: 'window',
+        immersiveToolbarHideDelayMs: 2500,
+      }),
+    ).toMatchObject({
+      immersiveHoverCenterAnchor: 'window',
+      immersiveToolbarHideDelayMs: 2500,
+    })
   })
 
   it('defaults immersiveDragAreaHeightPx to 12, clamps to 0..40 in 4px steps, and persists', () => {

@@ -13,6 +13,7 @@ import type {
   GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHoverArea,
+  ImmersiveHoverCenterAnchor,
   ImmersiveToolbarTriggerMode,
   QuickSiteItem,
   ToolPanelAttachmentMode,
@@ -120,6 +121,8 @@ export interface BrowserConfigBundle {
     immersiveToolbarTrigger?: ImmersiveToolbarTriggerMode
     immersiveHoverDelayMs?: number
     immersiveHoverArea?: ImmersiveHoverArea
+    immersiveHoverCenterAnchor?: ImmersiveHoverCenterAnchor
+    immersiveToolbarHideDelayMs?: number
     immersiveDragAreaHeightPx?: number
     immersiveHandleOpacity?: number
     windowOpacity?: number

@@ -23,6 +23,7 @@ import type {
   GreeTouchEmulationMode,
   HomePageConfig,
   ImmersiveHoverArea,
+  ImmersiveHoverCenterAnchor,
   ImmersiveToolbarTriggerMode,
   LayoutState,
   OpenCompanionInput,
@@ -598,6 +599,20 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     return next
   }
 
+  async function setImmersiveHoverCenterAnchor(
+    anchor: ImmersiveHoverCenterAnchor,
+  ): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveHoverCenterAnchor(anchor)
+    appSettings.value = next
+    return next
+  }
+
+  async function setImmersiveToolbarHideDelayMs(delayMs: number): Promise<AppSettings> {
+    const next = await window.gbfShell.setImmersiveToolbarHideDelayMs(delayMs)
+    appSettings.value = next
+    return next
+  }
+
   async function setImmersiveDragAreaHeightPx(heightPx: number): Promise<AppSettings> {
     const next = await window.gbfShell.setImmersiveDragAreaHeightPx(heightPx)
     appSettings.value = next
@@ -918,6 +933,8 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     setImmersiveToolbarTrigger,
     setImmersiveHoverDelayMs,
     setImmersiveHoverArea,
+    setImmersiveHoverCenterAnchor,
+    setImmersiveToolbarHideDelayMs,
     setImmersiveDragAreaHeightPx,
     setImmersiveHandleOpacity,
     setWindowOpacity,

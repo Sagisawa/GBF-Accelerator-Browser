@@ -1119,6 +1119,12 @@ async function bootstrap(): Promise<void> {
         if (changes.immersiveHoverArea) {
           runtime.windowManager.setImmersiveHoverArea(settings.immersiveHoverArea)
         }
+        if (changes.immersiveHoverCenterAnchor) {
+          runtime.windowManager.setImmersiveHoverCenterAnchor(settings.immersiveHoverCenterAnchor)
+        }
+        if (changes.immersiveToolbarHideDelayMs) {
+          runtime.windowManager.setImmersiveToolbarHideDelayMs(settings.immersiveToolbarHideDelayMs)
+        }
         // The handle overlay bakes in the current theme (pill colour), the localised shortcut
         // tip and the onboarding-gated anchor, and none of setTheme / setLanguage /
         // setOnboardingActive re-syncs it — see shouldResyncImmersiveHandle().

@@ -52,7 +52,9 @@ import {
   sanitizeImmersiveDragAreaHeightPx,
   sanitizeImmersiveHandleOpacity,
   sanitizeImmersiveHoverArea,
+  sanitizeImmersiveHoverCenterAnchor,
   sanitizeImmersiveHoverDelayMs,
+  sanitizeImmersiveToolbarHideDelayMs,
   sanitizeImmersiveToolbarTrigger,
   sanitizePanelFontScale,
   sanitizeToolPanelAttachment,
@@ -708,6 +710,8 @@ export class DataManagementService {
         immersiveToolbarTrigger: settings.immersiveToolbarTrigger,
         immersiveHoverDelayMs: settings.immersiveHoverDelayMs,
         immersiveHoverArea: settings.immersiveHoverArea,
+        immersiveHoverCenterAnchor: settings.immersiveHoverCenterAnchor,
+        immersiveToolbarHideDelayMs: settings.immersiveToolbarHideDelayMs,
         immersiveDragAreaHeightPx: settings.immersiveDragAreaHeightPx,
         immersiveHandleOpacity: settings.immersiveHandleOpacity,
         windowOpacity: settings.windowOpacity,
@@ -866,6 +870,20 @@ export class DataManagementService {
           : {}),
         ...(s.immersiveHoverArea !== undefined
           ? { immersiveHoverArea: sanitizeImmersiveHoverArea(s.immersiveHoverArea) }
+          : {}),
+        ...(s.immersiveHoverCenterAnchor !== undefined
+          ? {
+              immersiveHoverCenterAnchor: sanitizeImmersiveHoverCenterAnchor(
+                s.immersiveHoverCenterAnchor,
+              ),
+            }
+          : {}),
+        ...(s.immersiveToolbarHideDelayMs !== undefined
+          ? {
+              immersiveToolbarHideDelayMs: sanitizeImmersiveToolbarHideDelayMs(
+                s.immersiveToolbarHideDelayMs,
+              ),
+            }
           : {}),
         ...(s.immersiveDragAreaHeightPx !== undefined
           ? {

@@ -385,6 +385,26 @@ describe('WindowManager native drag & event-driven immersive hover', () => {
       vi.advanceTimersByTime(210)
       expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(false)
 
+      // With 0ms hide delay in event-driven mode, focusAddressBar() while cursor is over game
+      // must NOT synchronously collapse during syncWatch(), and collapses immediately upon blur
+      wm.setImmersiveToolbarHideDelayMs(0)
+      cursorState.y = bounds.y + 200
+      wm.focusAddressBar()
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+      winSnapMockState.emitCursorMove()
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+      wm.setAddressBarFocused(true)
+      vi.advanceTimersByTime(600)
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+      wm.setAddressBarFocused(false)
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(false)
+      // Grace expires cleanly if focus never arrives
+      wm.focusAddressBar()
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(true)
+      vi.advanceTimersByTime(500)
+      expect(wm.getLayoutState().immersiveToolbarRevealed).toBe(false)
+      wm.setImmersiveToolbarHideDelayMs(200)
+
       // Exiting immersive mode unsubscribes native cursor watch
       wm.toggleImmersiveMode()
       expect(winSnapMockState.cursorListeners.size).toBe(0)

@@ -311,6 +311,21 @@ export function resolveTopChromeToggleTransition(
 }
 
 export type ImmersiveHoverArea = 'center' | 'full'
+export type ImmersiveHoverCenterAnchor = 'main' | 'window'
+
+function clampSteppedInteger(
+  raw: unknown,
+  min: number,
+  max: number,
+  step: number,
+  fallback: number,
+): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
+    return fallback
+  }
+  const clamped = Math.min(max, Math.max(min, raw))
+  return Math.round(clamped / step) * step
+}
 
 export const DEFAULT_IMMERSIVE_HOVER_DELAY_MS = 200
 export const MIN_IMMERSIVE_HOVER_DELAY_MS = 0
@@ -318,11 +333,29 @@ export const MAX_IMMERSIVE_HOVER_DELAY_MS = 1000
 export const IMMERSIVE_HOVER_DELAY_STEP_MS = 100
 
 export function clampImmersiveHoverDelayMs(raw: unknown): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-    return DEFAULT_IMMERSIVE_HOVER_DELAY_MS
-  }
-  const clamped = Math.min(MAX_IMMERSIVE_HOVER_DELAY_MS, Math.max(MIN_IMMERSIVE_HOVER_DELAY_MS, raw))
-  return Math.round(clamped / IMMERSIVE_HOVER_DELAY_STEP_MS) * IMMERSIVE_HOVER_DELAY_STEP_MS
+  return clampSteppedInteger(
+    raw,
+    MIN_IMMERSIVE_HOVER_DELAY_MS,
+    MAX_IMMERSIVE_HOVER_DELAY_MS,
+    IMMERSIVE_HOVER_DELAY_STEP_MS,
+    DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
+  )
+}
+
+/** Auto-hide delay (ms) after cursor leaves the revealed top toolbar in immersive mode (0..3000). */
+export const DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = 200
+export const MIN_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = 0
+export const MAX_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS = 3000
+export const IMMERSIVE_TOOLBAR_HIDE_DELAY_STEP_MS = 100
+
+export function clampImmersiveToolbarHideDelayMs(raw: unknown): number {
+  return clampSteppedInteger(
+    raw,
+    MIN_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
+    MAX_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
+    IMMERSIVE_TOOLBAR_HIDE_DELAY_STEP_MS,
+    DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
+  )
 }
 
 /** Height (CSS px) of the top-edge window drag band in immersive mode; 0 disables it. */
@@ -332,14 +365,13 @@ export const MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX = 40
 export const IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX = 4
 
 export function clampImmersiveDragAreaHeightPx(raw: unknown): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-    return DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX
-  }
-  const clamped = Math.min(
+  return clampSteppedInteger(
+    raw,
+    MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
     MAX_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
-    Math.max(MIN_IMMERSIVE_DRAG_AREA_HEIGHT_PX, raw),
+    IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX,
+    DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   )
-  return Math.round(clamped / IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX) * IMMERSIVE_DRAG_AREA_HEIGHT_STEP_PX
 }
 
 /** Resting opacity (0.00..1.00) of the immersive top-center handle pill. */
@@ -951,6 +983,10 @@ export interface AppSettings {
   immersiveHoverDelayMs: number
   /** Horizontal trigger area for immersive hover mode: top-center or full top edge. */
   immersiveHoverArea: ImmersiveHoverArea
+  /** Center anchor for top-center hover hotzone when inline tool panel is expanded. */
+  immersiveHoverCenterAnchor: ImmersiveHoverCenterAnchor
+  /** Auto-hide delay in milliseconds after cursor leaves the revealed immersive toolbar (0..3000). */
+  immersiveToolbarHideDelayMs: number
   /** Top-edge drag band height in immersive mode (0..40 px, 0 disables window dragging). */
   immersiveDragAreaHeightPx: number
   /** Resting opacity of the immersive top-center handle pill (0.00..1.00). */
@@ -1012,6 +1048,8 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   immersiveToolbarTrigger: 'handle',
   immersiveHoverDelayMs: DEFAULT_IMMERSIVE_HOVER_DELAY_MS,
   immersiveHoverArea: 'center',
+  immersiveHoverCenterAnchor: 'main',
+  immersiveToolbarHideDelayMs: DEFAULT_IMMERSIVE_TOOLBAR_HIDE_DELAY_MS,
   immersiveDragAreaHeightPx: DEFAULT_IMMERSIVE_DRAG_AREA_HEIGHT_PX,
   immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
   windowOpacity: DEFAULT_WINDOW_OPACITY,
