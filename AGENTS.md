@@ -42,4 +42,5 @@
   `pnpm lint; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm typecheck; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm test; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm build; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`
   持久化改动跑 `pnpm test:coverage`（各指标 ≥ 70%）；改动 `gamePreload.ts` / 视图裁切 / 扩展宿主须补跑带 `timeout` 的 `spawnSync` 无头 Electron 探针；联动改动 `go-Accelerator` 时在 `engine/` 补跑 `go test -count=1 ./...` 与 `go vet ./...`。
 - **登录回归（人工，必做）**: 凡升级 Electron/Chromium，或改动登录、Cookie 清洗、权限、代理代码，必须按 `docs/login-regression.md` 让用户手动回归至少「正常登录 + 切换账号」两项并在汇报写明结果；未回归前不得宣称登录已修复。
+- **发版前性能回归（L0–L3）**: 凡准备发版（升版本、写 Release Notes、打 tag）或重大启动/代理/多窗重构，除常规校验外须自动补跑 `pnpm bundle:budget:check`、`pnpm test:e2e`、`pnpm test:soak` 与离线回环 `pnpm bench:runtime:compare`（均隔离临时 `userData` 与 `127.0.0.1` Mock，0 外网请求、严禁对真实账号跑自动化脚本）；`benchmarks/baselines.json` 保持公开仓干净模板（勿推送带背景负载的个人机器跑分），汇报须区分本地可控基准（`Automated Verified`）与人工按 `docs/login-regression.md` 顺带记录的真实 GBF 遥测（`Live Verified`）。
 - **Commit 与汇报**: Git Commit（Title + Body）100% 英文 Conventional Commits（禁止中文）；用户汇报、Release Notes 与本规范保持客观严谨中文并 `git diff` 自检。
