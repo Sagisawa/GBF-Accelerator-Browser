@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "note": "Local deterministic runtime benchmark baselines (offline loopback mock + real Go sidecar; not live GBF network telemetry). Record machine-local baselines via `node scripts/bench-runtime.mjs --record`.",
+  "entries": []
+}

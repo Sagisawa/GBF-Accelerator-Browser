@@ -44,6 +44,11 @@ import {
 } from './appIcon'
 import { installMacApplicationMenu } from './appMenu'
 import { BackgroundPowerBlocker } from './backgroundPowerBlocker'
+import {
+  createBenchProbeSession,
+  resolveBenchUserDataDir,
+  summarizeBenchProcessMetrics,
+} from './benchProbe'
 import { BookmarkManager } from './bookmarkManager'
 import { CacheDirMigrationService } from './cacheDirMigration'
 import { assessCacheDirRisk } from './cacheDirSafety'
@@ -91,15 +96,20 @@ if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
 }
 
-const portableDataDir = resolvePortableUserDataDir({
-  isPackaged: app.isPackaged,
-  platform: process.platform,
-  execPath: process.execPath,
-})
-if (portableDataDir) {
-  app.setPath('userData', portableDataDir)
-  app.setPath('sessionData', portableDataDir)
+const benchUserDataDir = resolveBenchUserDataDir(app.isPackaged)
+const portableDataDir = benchUserDataDir
+  ? null
+  : resolvePortableUserDataDir({
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      execPath: process.execPath,
+    })
+const overriddenUserDataDir = benchUserDataDir ?? portableDataDir
+if (overriddenUserDataDir) {
+  app.setPath('userData', overriddenUserDataDir)
+  app.setPath('sessionData', overriddenUserDataDir)
 }
+const benchProbe = createBenchProbeSession({ isPackaged: app.isPackaged })
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
 app.commandLine.appendSwitch('overscroll-history-navigation', '0')
@@ -548,6 +558,8 @@ async function launchProfileRuntime(
     quickSiteFaviconService: quickSiteFaviconService ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
     engineReadyForSession: engineSessionReady,
+    startupNavigationUrl: benchProbe?.startUrl ?? undefined,
+    onStartupSummary: benchProbe ? (summary) => benchProbe.onStartupSummary(summary) : undefined,
     onToolPanelShown: (win) => {
       ipcBridge?.prewarmTabOverflowMenuForWindow(win)
     },
@@ -1026,6 +1038,7 @@ function syncNativeTheme(theme: AppTheme): void {
 }
 
 async function bootstrap(): Promise<void> {
+  benchProbe?.mark('bootstrapStart')
   const cleanFallbackUa = buildCleanChromeUserAgent(app.userAgentFallback)
   if (cleanFallbackUa) {
     app.userAgentFallback = cleanFallbackUa
@@ -1279,7 +1292,7 @@ async function bootstrap(): Promise<void> {
     },
     diagnosticsSink: diagnostics.getSink(),
     deps: {
-      attachPortCheckFn: isTcpPortOpen,
+      attachPortCheckFn: benchProbe?.disableAttach ? async () => false : isTcpPortOpen,
       fastProbeFn: probeConfigReady,
       statusDetailFn: probeRunningEngine,
       resolveInitialUpstreamFn: (selfPorts) =>
@@ -1375,6 +1388,7 @@ async function bootstrap(): Promise<void> {
   // Shell/window creation must not wait for the engine. The first managed-proxy
   // sync is chained here because syncIfNeeded() is a no-op until mode=spawned.
   engineSessionReady = engineStartPromise.then(async (info) => {
+    benchProbe?.markEngineReady(info.mode)
     if (info.mode !== 'unavailable') {
       void engineManager
         ?.getOrLoadPinnedCa({ proxyPort: info.proxyPort, controlPort: info.controlPort })
@@ -1386,6 +1400,7 @@ async function bootstrap(): Promise<void> {
       .catch((err) => {
         console.warn('[ManagedProxy] Initial sync failed:', err)
       })
+    benchProbe?.mark('sessionReady')
   })
 
   const coordinator: RuntimeCoordinator = {
@@ -1611,13 +1626,35 @@ async function bootstrap(): Promise<void> {
   await engineManager.waitForBootstrapDispatch(150)
   const startupProfile = profileManager.getStartupProfile()
   await launchProfileRuntime(startupProfile.id)
+  benchProbe?.mark('bootstrapDone')
   diagnostics.record({
     category: 'app',
     event: 'startup-timing',
     data: { phase: 'bootstrap-done', atMs: Math.round(process.uptime() * 1000) },
   })
   diagnostics.start()
-  updaterManager.scheduleStartupCheck()
+  if (benchProbe) {
+    benchProbe.attachRunner({
+      getPrimaryRuntime,
+      getRuntimeCount: () => runtimes.size,
+      createSecondaryProfile: (name) =>
+        profileManager
+          ? profileManager.createProfile({ name })
+          : { ok: false, profiles: [], error: 'ProfileManager unavailable' },
+      openProfile,
+      hibernateProfile: (profileId) => hibernateProfile(profileId, null),
+      collectProcessMetrics: () => summarizeBenchProcessMetrics(app.getAppMetrics()),
+      shutdownAndExit: async (code) => {
+        try {
+          await shutdown()
+        } finally {
+          app.exit(code)
+        }
+      },
+    })
+  } else {
+    updaterManager.scheduleStartupCheck()
+  }
 
   app.on('browser-window-focus', () => {
     windowOpacityController?.handleWindowFocus()
@@ -1738,6 +1775,7 @@ async function shutdown(options?: { keepUpdaterAlive?: boolean }): Promise<void>
 if (gotLock) {
   void app.whenReady().then(async () => {
     if (!gotLock) return
+    benchProbe?.mark('appReady')
     crashDumpController.schedulePruning()
     applyMacDockIcon()
     void ensureWindowsAppUserModelRegistration(APP_USER_MODEL_ID, APP_DISPLAY_NAME)

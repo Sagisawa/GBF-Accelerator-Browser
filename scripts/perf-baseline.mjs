@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * Build artifact footprint & sandbox preload budget reporter.
+ * Build artifact budget & sandbox preload invariant checker (Tier L0).
  *
- * Scans `out/` and prints categorized sizes (Main / Preload / Renderer JS / CSS / Fonts / Native)
- * so regressions in bundle bloat or chunk splitting are caught early.
+ * Scans `out/` and prints categorized bundle sizes (Main / Preload / Renderer JS / CSS / Fonts / Native)
+ * so regressions in bundle bloat or sandbox preload chunk splitting are caught early in CI.
+ * Note: This checks static build artifact budgets only; for runtime startup, proxy cache
+ * acceleration, and multi-window memory benchmarks, run `pnpm bench:runtime` / `pnpm test:soak`.
  *
  * Usage:
- *   pnpm build && pnpm perf:baseline
+ *   pnpm build && pnpm bundle:budget
+ *   pnpm build && pnpm perf:baseline      # backward-compatible alias
  *   node scripts/perf-baseline.mjs --json
  *   node scripts/perf-baseline.mjs --check
  */
@@ -58,7 +61,7 @@ function sumBytes(files, pred) {
 }
 
 if (!fs.existsSync(OUT_DIR)) {
-  console.error('[perf:baseline] Missing `out/` directory. Run `pnpm build` first.')
+  console.error('[bundle:budget] Missing `out/` directory. Run `pnpm build` first.')
   process.exit(1)
 }
 
@@ -138,7 +141,7 @@ if (args.has('--check')) {
 if (args.has('--json')) {
   console.log(JSON.stringify({ ...report, budgetLimitsKb: BUDGET_LIMITS_KB, failures }, null, 2))
 } else {
-  console.log('[perf:baseline] Build Artifact Summary')
+  console.log('[bundle:budget] Build Artifact Budget Summary (static footprint, not runtime perf)')
   console.log(
     `  Main:     ${report.main.indexKb} KB (index.js) / ${report.main.totalKb} KB total (${report.main.fileCount} files)`,
   )
@@ -161,7 +164,7 @@ if (args.has('--json')) {
 
 if (failures.length > 0) {
   for (const msg of failures) {
-    console.error(`[perf:baseline] FAIL: ${msg}`)
+    console.error(`[bundle:budget] FAIL: ${msg}`)
   }
   process.exit(1)
 }

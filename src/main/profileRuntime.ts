@@ -17,6 +17,7 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { AppSettingsManager } from './appSettingsManager'
 import type { BookmarkManager } from './bookmarkManager'
 import type { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
+import type { StartupTimingSummary } from './benchProbe'
 import { CompanionWindowManager } from './companionWindow'
 import type { LocalCaBundle } from './certVerifier'
 import { DownloadManager } from './downloadManager'
@@ -117,6 +118,13 @@ export interface ProfileRuntimeOptions {
    */
   engineReadyForSession?: Promise<void>
   /**
+   * Optional loopback URL override used exclusively by unpackaged local benchmark runs
+   * so startup/multi-window benchmarks never navigate to external game hosts.
+   */
+  startupNavigationUrl?: string
+  /** Optional observer invoked once when initial game document `did-finish-load` fires. */
+  onStartupSummary?: (summary: StartupTimingSummary) => void
+  /**
    * Optional dependency factories for behavioural lifecycle tests without changing
    * production instantiation order or defaults.
    */
@@ -154,6 +162,8 @@ export class ProfileRuntime {
   private readonly onSessionConfigureFailed?: (error: unknown) => void
   private readonly diagnosticsSink?: DiagnosticsSink
   private readonly engineReadyForSession?: Promise<void>
+  private readonly startupNavigationUrl?: string
+  private readonly onStartupSummary?: (summary: StartupTimingSummary) => void
   private readonly reportCorruptStorage = (report: CorruptJsonFileReport): void => {
     this.diagnosticsSink?.({
       category: 'app',
@@ -187,6 +197,8 @@ export class ProfileRuntime {
     this.onSessionConfigureFailed = options.onSessionConfigureFailed
     this.diagnosticsSink = options.diagnosticsSink
     this.engineReadyForSession = options.engineReadyForSession
+    this.startupNavigationUrl = options.startupNavigationUrl
+    this.onStartupSummary = options.onStartupSummary
 
     fs.mkdirSync(this.profileDataDir, { recursive: true })
     const f = options.factories
@@ -1063,6 +1075,15 @@ export class ProfileRuntime {
     wc?.once('did-finish-load', () => {
       const marks = this.windowManager.getStartupMarks()
       const gameLoadedAtMs = Math.round(process.uptime() * 1000)
+      const summary: StartupTimingSummary = {
+        engineMode,
+        engineWaitMs: this.startupEngineWaitMs,
+        windowShownMs: marks.shownAtMs,
+        shellLoadedMs: marks.shellLoadedAtMs,
+        windowsCreatedMs: this.startupWindowsCreatedMs,
+        navigationCommittedMs,
+        gameLoadedMs: gameLoadedAtMs,
+      }
       this.diagnosticsSink?.({
         category: 'app',
         event: 'startup-timing',
@@ -1071,19 +1092,12 @@ export class ProfileRuntime {
       this.diagnosticsSink?.({
         category: 'app',
         event: 'startup-summary',
-        data: {
-          engineMode,
-          engineWaitMs: this.startupEngineWaitMs,
-          windowShownMs: marks.shownAtMs,
-          shellLoadedMs: marks.shellLoadedAtMs,
-          windowsCreatedMs: this.startupWindowsCreatedMs,
-          navigationCommittedMs,
-          gameLoadedMs: gameLoadedAtMs,
-        },
+        data: { ...summary },
       })
+      this.onStartupSummary?.(summary)
     })
     this.windowManager.syncGameUserAgent(this.sessionCtrl.getEffectiveUserAgent())
-    this.windowManager.commitGameNavigation()
+    this.windowManager.commitGameNavigation(this.startupNavigationUrl)
     navigationCommittedMs = Math.round(process.uptime() * 1000)
     this.diagnosticsSink?.({
       category: 'app',

@@ -316,8 +316,9 @@ pnpm exec electron-builder --mac --arm64 --dir
 | 效率工具、下载与主题图标 | 书签、悬浮球、鼠标手势、透明浮窗、顶部 Toast、救援码点击自动粘贴 (`raidIdAutoPaste`)、下载管理 (`downloadManager`)、夜间图标与主题过渡 (`appIcon` / `themeTransition`) | **PASS** |
 | 更新、原子持久化与诊断 | NSIS / Windows 便携 / macOS 更新流程 (`updaterManager` / `portableUpdater`)、便携数据分流、原子写入与损坏隔离 (`atomicFile` / `storageQuarantine`)、数据备份、诊断采集 | **PASS** |
 | 渲染层组件与 Store (`tests/unit/renderer/`) | 覆盖 `TopToolbar`、`TopAddressBar`、`TopBookmarkBar`、`CompanionTitlebarApp`、`ToolPanelWorkspace`、`AppInlinePanel`、`BookmarksTab`、`AccountsTab`、`AcceleratorTab`、`ProxyStrategyCard`、`EngineLogsCard`、`UserscriptsCard`、`CustomExtensionsCard`、`ExtensionNotificationsCard`、`UpdateCard`、`WindowBehaviorCard`、`SettingsCenterTab`、`OnboardingOverlay`、`TarouHostPanel`、`shellStore`、`engineActions` 等 | **PASS** |
-| Sandboxed Preload 单文件守卫 | `electron.vite.config.mts` 构建期强校验 `out/preload/` 全部 **11 个** 入口零共享 `chunks/` | **PASS** |
+| Sandboxed Preload 单文件与产物预算 (`pnpm bundle:budget:check`) | `electron.vite.config.mts` 与 `scripts/perf-baseline.mjs` 强校验 `out/preload/` 全部 **11 个** 入口零共享 `chunks/` 及静态包体积预算 | **PASS** |
 | 无头 Electron E2E 烟雾 (`pnpm test:e2e`) | 真实 Chromium 视口裁切与 `resizeCount === 0`、窄工具栏不重叠、共享浮层探针、自定义扩展 fail-closed、以及原生 `.node` 插件 ABI 冒烟 | **PASS** |
+| 本地运行期基准与长时压测 (`pnpm bench:runtime` / `pnpm test:soak`) | 离线回环冷启动分段、120ms 模拟 RTT + 真实 Go 侧车缓存加速（Miss / Disk / RAM / 壳开销）、多窗/副号休眠内存阶梯与高频重载稳态斜率（发版前按需运行，基线见 [benchmarks/README.md](benchmarks/README.md)） | **On-Demand** |
 
 ### 验证边界 (Verification Boundaries)
 
@@ -334,6 +335,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 ```text
 .
 ├── .github/workflows/       # Windows / macOS 双平台自动化校验与 Release 工作流
+├── benchmarks/              # 本地确定性运行期性能基线说明与版本趋势摘要 (baselines.json)
 ├── build/                   # 应用图标资源 (icon.ico / icon.icns / icon-mac*.png / icon.png)
 ├── docs/
 │   ├── images/              # 中/日/英三语界面截图与赞赏图片
@@ -341,7 +343,7 @@ pnpm exec electron-builder --mac --arm64 --dir
 ├── engine-ref.txt           # 锁定的上游 Go 加速引擎参考版本
 ├── native/                  # 原生平台插件（macOS mac_clip.mm 裁切/停靠/手势 & Windows win_snap.cc 贴靠与拖动）
 ├── resources/               # 运行时附带资源 (engine/ Go 侧车二进制, native/ .node 插件, 浅/深图标)
-├── scripts/                 # sync-engine、build-mac-clip/win-snap、e2e-smoke、perf-baseline 与 e2e-soak 辅助脚本
+├── scripts/                 # sync-engine、build-mac-clip/win-snap、e2e-smoke、perf-baseline (bundle budget)、bench-runtime 与 e2e-soak 辅助脚本
 ├── src/
 │   ├── main/                # Electron 主进程（引擎、CA 钉扎、视口、多入口、MV3 扩展/用户脚本宿主、停靠、更新、诊断、原子存储）
 │   ├── preload/             # 11 个沙箱 Preload 入口（单文件打包，构建期强校验零 chunks/）
