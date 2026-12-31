@@ -5,6 +5,9 @@ import { app, BaseWindow, clipboard, dialog, shell } from 'electron'
 import { translate } from '@shared/i18n'
 import { compareSemver, normalizeVersionString } from '@shared/semver'
 import {
+  APP_PATCH_REPO_SLUG,
+  APP_PATCH_REPO_URL,
+  APP_PATCH_TAG_PREFIX,
   APP_REPO_SLUG,
   APP_REPO_URL,
   type AppLanguage,
@@ -17,8 +20,9 @@ import {
   allocateUniqueFilePath,
   buildWindowsPortableSwapScript,
   classifyReleaseAssets,
-  downloadAssetToFile,
   fetchTrustedWithManualRedirects,
+  hasCompleteElectronRuntime,
+  isAllowedPatchAssetUrl,
   isTrustedGithubDownloadUrl,
   launchWindowsPortableSwapper,
   parseSha256SumsFile,
@@ -26,9 +30,16 @@ import {
   stageWindowsPortableZip,
 } from './portableUpdater'
 import {
+  readBoundedResponseBytes,
+  runPortableFullZipUpdate,
+  runPortableLayeredUpdate,
+  type StagedPortableUpdate,
+} from './portableUpdateRunner'
+import {
   hasWindowsNsisUninstaller,
   isDirectoryWritable,
 } from './portableUserData'
+import { getRawFs } from './rawFs'
 
 export interface AutoUpdaterLike {
   autoDownload: boolean
@@ -56,6 +67,14 @@ export interface UpdaterManagerOptions {
   customFeedUrl?: string | null
   repoSlug?: string
   repoUrl?: string
+  electronVersion?: string | null
+  patchRepoSlug?: string | null
+  patchRepoUrl?: string | null
+  patchTagPrefix?: string
+  /** Loopback test hook for overriding `https://api.github.com` (never set in production). */
+  githubApiBaseUrl?: string
+  /** Loopback test hook for trusting a local portable patch server (never set in production). */
+  extraAllowedDownloadOrigin?: string | null
   getAutoCheckUpdates: () => boolean
   getIgnoredVersion: () => string | null
   setIgnoredVersion: (version: string | null) => void
@@ -83,6 +102,7 @@ export interface UpdaterManagerOptions {
   fsReaddirSync?: (p: string) => string[]
   isDirWritableFn?: (dirPath: string) => boolean
   stagePortableZipFn?: typeof stageWindowsPortableZip
+  runPortableLayeredUpdateFn?: typeof runPortableLayeredUpdate
   launchPortableSwapperFn?: typeof launchWindowsPortableSwapper
   getCacheDirRisk?: () => CacheDirRiskInfo | null
   confirmInstallWithCacheRiskFn?: (options: {
@@ -95,6 +115,7 @@ export interface UpdaterManagerOptions {
 export { compareSemver, normalizeVersionString }
 
 const MAX_WEB_METADATA_BYTES = 2 * 1024 * 1024
+const MAX_SHA256_SUMS_BYTES = 256 * 1024
 
 export interface GithubWebReleaseAssetRecord {
   name: string
@@ -131,9 +152,19 @@ function decodeXmlEntities(raw: string): string {
   )
 }
 
-function isAllowedGithubRepoUrl(candidateUrl: string, repoUrl: string): boolean {
+function isAllowedGithubRepoUrl(
+  candidateUrl: string,
+  repoUrl: string,
+  extraAllowedOrigin?: string | null,
+): boolean {
   try {
     const parsedUrl = new URL(candidateUrl)
+    if (extraAllowedOrigin) {
+      const extraOrigin = new URL(extraAllowedOrigin).origin.toLowerCase()
+      if (parsedUrl.origin.toLowerCase() === extraOrigin) {
+        return candidateUrl.startsWith(`${repoUrl}/`) || candidateUrl === repoUrl
+      }
+    }
     return (
       parsedUrl.protocol === 'https:' &&
       (parsedUrl.hostname.toLowerCase() === 'github.com' ||
@@ -639,6 +670,12 @@ export class UpdaterManager {
   private readonly customFeedUrl: string | null
   private readonly repoSlug: string
   private readonly repoUrl: string
+  private readonly electronVersion: string | null
+  private readonly patchRepoSlug: string | null
+  private readonly patchRepoUrl: string | null
+  private readonly patchTagPrefix: string
+  private readonly githubApiBaseUrl: string
+  private readonly extraAllowedDownloadOrigin: string | null
   private readonly canAutoInstall: boolean
   private readonly installMode: UpdateInstallMode
   private readonly getAutoCheckUpdates: () => boolean
@@ -658,6 +695,7 @@ export class UpdaterManager {
   private readonly updaterAdapterFactory: () => AutoUpdaterLike
   private readonly fsExistsSyncFn: (p: string) => boolean
   private readonly stagePortableZipFn: typeof stageWindowsPortableZip
+  private readonly runPortableLayeredUpdateFn: typeof runPortableLayeredUpdate
   private readonly launchPortableSwapperFn: typeof launchWindowsPortableSwapper
   private readonly getCacheDirRisk?: () => CacheDirRiskInfo | null
   private readonly confirmInstallWithCacheRiskFn: NonNullable<
@@ -679,12 +717,8 @@ export class UpdaterManager {
   private downloadRun = 0
   private cancelledRun: number | null = null
   private activeDownloadCancel: (() => void) | null = null
-  private stagedPortable: {
-    targetDir: string
-    unpackedDir: string
-    stagingDir: string
-    exeName: string
-  } | null = null
+  private stagedPortable: StagedPortableUpdate | null = null
+  private portableFallbackAsset: UpdateReleaseAssetInfo | null = null
   private state: UpdateStatusState
 
   constructor(options: UpdaterManagerOptions) {
@@ -698,7 +732,28 @@ export class UpdaterManager {
     const rawCustomUrl = options.customFeedUrl ?? process.env.GBF_UPDATE_FEED_URL ?? null
     this.customFeedUrl = rawCustomUrl && rawCustomUrl.trim() ? rawCustomUrl.trim() : null
     this.repoSlug = options.repoSlug ?? APP_REPO_SLUG
-    this.repoUrl = options.repoUrl ?? APP_REPO_URL
+    this.repoUrl = (options.repoUrl ?? APP_REPO_URL).replace(/\/+$/, '')
+    this.electronVersion =
+      options.electronVersion !== undefined
+        ? options.electronVersion?.trim() || null
+        : (process.versions?.electron ?? null)
+    this.patchRepoSlug =
+      options.patchRepoSlug === undefined
+        ? APP_PATCH_REPO_SLUG
+        : options.patchRepoSlug?.trim() || null
+    if (options.patchRepoUrl !== undefined) {
+      this.patchRepoUrl = options.patchRepoUrl?.trim().replace(/\/+$/, '') || null
+    } else if (options.patchRepoSlug === undefined) {
+      this.patchRepoUrl = APP_PATCH_REPO_URL
+    } else {
+      this.patchRepoUrl = this.patchRepoSlug ? `https://github.com/${this.patchRepoSlug}` : null
+    }
+    this.patchTagPrefix = options.patchTagPrefix ?? APP_PATCH_TAG_PREFIX
+    this.githubApiBaseUrl = (options.githubApiBaseUrl ?? 'https://api.github.com').replace(
+      /\/+$/,
+      '',
+    )
+    this.extraAllowedDownloadOrigin = options.extraAllowedDownloadOrigin?.trim() || null
     this.releasePageUrl = `${this.repoUrl}/releases`
 
     this.fsExistsSyncFn = options.fsExistsSync ?? fs.existsSync
@@ -741,6 +796,8 @@ export class UpdaterManager {
       ? () => options.updaterAdapter!
       : loadDefaultAutoUpdater
     this.stagePortableZipFn = options.stagePortableZipFn ?? stageWindowsPortableZip
+    this.runPortableLayeredUpdateFn =
+      options.runPortableLayeredUpdateFn ?? runPortableLayeredUpdate
     this.launchPortableSwapperFn = options.launchPortableSwapperFn ?? launchWindowsPortableSwapper
     this.getCacheDirRisk = options.getCacheDirRisk
     this.confirmInstallWithCacheRiskFn =
@@ -804,11 +861,24 @@ export class UpdaterManager {
     return snapshot
   }
 
+  private effectiveExtraAllowedOrigin(): string | null {
+    return this.customFeedUrl ?? this.extraAllowedDownloadOrigin
+  }
+
+  private hasLocalCompleteRuntime(): boolean {
+    if (!this.execPath) return false
+    const targetDir = path.dirname(this.execPath)
+    const exeName = path.basename(this.execPath) || 'GBF Accelerator Browser.exe'
+    return hasCompleteElectronRuntime(targetDir, exeName, this.fsExistsSyncFn)
+  }
+
   private pickSelectedAsset(assets: readonly UpdateReleaseAssetInfo[]): UpdateReleaseAssetInfo | null {
     return pickPreferredAsset(assets, {
       platform: this.platform,
       arch: this.arch,
       installMode: this.installMode,
+      currentElectronVersion: this.electronVersion,
+      hasCompleteRuntime: this.hasLocalCompleteRuntime(),
     })
   }
 
@@ -828,7 +898,8 @@ export class UpdaterManager {
     } catch {
       return null
     }
-    if (!isTrustedGithubDownloadUrl(sumsUrl, this.customFeedUrl)) return null
+    const extraOrigin = this.effectiveExtraAllowedOrigin()
+    if (!isTrustedGithubDownloadUrl(sumsUrl, extraOrigin)) return null
     const timeoutSignal = AbortSignal.timeout(10_000)
     const signal =
       parentSignal && typeof AbortSignal.any === 'function'
@@ -840,14 +911,15 @@ export class UpdaterManager {
         fetchFn: this.fetchFn,
         accept: 'text/plain',
         signal,
-        validateFinalUrl: (hopUrl) => isTrustedGithubDownloadUrl(hopUrl, this.customFeedUrl),
+        validateFinalUrl: (hopUrl) => isTrustedGithubDownloadUrl(hopUrl, extraOrigin),
       })
       if (!resp.ok) {
         void resp.body?.cancel().catch(() => {})
         return null
       }
-      const text = await resp.text()
-      if (!text || text.length > 256 * 1024) return null
+      const bytes = await readBoundedResponseBytes(resp, MAX_SHA256_SUMS_BYTES, signal)
+      const text = bytes.toString('utf8')
+      if (!text) return null
       return parseSha256SumsFile(text, path.basename(asset.name))
     } catch {
       return null
@@ -856,7 +928,7 @@ export class UpdaterManager {
 
   private removePortableStaging(stagingDir: string): void {
     try {
-      fs.rmSync(stagingDir, { recursive: true, force: true })
+      getRawFs().rmSync(stagingDir, { recursive: true, force: true })
     } catch {
       // Staging cleanup is best effort; a leftover directory is removed on the next update.
     }
@@ -920,6 +992,7 @@ export class UpdaterManager {
     const onNotAvailable = () => {
       if (this.disposed) return
       this.resetReleaseAssetsState()
+      this.portableFallbackAsset = null
       this.setState({
         phase: 'not-available',
         availableVersion: null,
@@ -1037,7 +1110,7 @@ export class UpdaterManager {
     try {
       const tagName = `v${version}`
       const resp = await this.fetchFn(
-        `https://api.github.com/repos/${this.repoSlug}/releases/tags/${encodeURIComponent(tagName)}`,
+        `${this.githubApiBaseUrl}/repos/${this.repoSlug}/releases/tags/${encodeURIComponent(tagName)}`,
         {
           cache: 'no-cache',
           headers: {
@@ -1060,7 +1133,9 @@ export class UpdaterManager {
         return
       }
       if (this.disposed) return
-      const assets = classifyReleaseAssets(rawAssets, this.customFeedUrl)
+      const assets = classifyReleaseAssets(rawAssets, this.effectiveExtraAllowedOrigin()).filter(
+        (a) => a.kind !== 'win-portable-manifest',
+      )
       if (assets.length === 0) return
       if (this.state.availableVersion !== version) return
       this.setState({
@@ -1072,17 +1147,86 @@ export class UpdaterManager {
     }
   }
 
+  /**
+   * Probes the sibling assets repo directly via its deterministic `SHA256SUMS.txt` URL
+   * (zero GitHub API quota, zero HTML parsing). Simultaneously confirms patch availability,
+   * exact Electron version match, and locks the manifest SHA-256 digest.
+   */
+  private async fetchPortableManifestAssetBestEffort(
+    latestVersion: string,
+  ): Promise<UpdateReleaseAssetInfo | null> {
+    if (
+      this.disposed ||
+      this.platform !== 'win32' ||
+      this.installMode !== 'portable' ||
+      this.arch !== 'x64' ||
+      this.customFeedUrl ||
+      !this.electronVersion ||
+      !this.patchRepoSlug ||
+      !this.patchRepoUrl
+    ) {
+      return null
+    }
+    if (!this.hasLocalCompleteRuntime()) {
+      return null
+    }
+
+    const patchTagName = `${this.patchTagPrefix}${latestVersion}`
+    const manifestFileName = `portable-manifest-electron${this.electronVersion}.json`
+    const sumsUrl = `${this.patchRepoUrl}/releases/download/${encodeURIComponent(patchTagName)}/SHA256SUMS.txt`
+    const manifestUrl = `${this.patchRepoUrl}/releases/download/${encodeURIComponent(patchTagName)}/${encodeURIComponent(manifestFileName)}`
+    const extraOrigin = this.effectiveExtraAllowedOrigin()
+    if (
+      !isAllowedPatchAssetUrl(sumsUrl, this.patchRepoUrl, patchTagName, extraOrigin) ||
+      !isAllowedPatchAssetUrl(manifestUrl, this.patchRepoUrl, patchTagName, extraOrigin)
+    ) {
+      return null
+    }
+
+    try {
+      const signal = AbortSignal.timeout(8_000)
+      const resp = await fetchTrustedWithManualRedirects({
+        url: sumsUrl,
+        fetchFn: this.fetchFn,
+        accept: 'text/plain',
+        signal,
+        validateFinalUrl: (hopUrl) => isTrustedGithubDownloadUrl(hopUrl, extraOrigin),
+      })
+      if (this.disposed || !resp.ok) {
+        void resp.body?.cancel().catch(() => {})
+        return null
+      }
+      const bytes = await readBoundedResponseBytes(resp, MAX_SHA256_SUMS_BYTES, signal)
+      if (this.disposed) return null
+      const sha256 = parseSha256SumsFile(bytes.toString('utf8'), manifestFileName)
+      if (!sha256) return null
+      return {
+        name: manifestFileName,
+        url: manifestUrl,
+        size: 0,
+        sha256,
+        kind: 'win-portable-manifest',
+        electronVersion: this.electronVersion,
+      }
+    } catch {
+      return null
+    }
+  }
+
   private async handleAvailableVersion(params: {
     version: string
     releaseDate: string | null
     releaseNotes: string | null
     assets: UpdateReleaseAssetInfo[]
     manual: boolean
+    preferredAssetOverride?: UpdateReleaseAssetInfo | null
+    fallbackAsset?: UpdateReleaseAssetInfo | null
   }): Promise<void> {
     const ignored = normalizeVersionString(this.getIgnoredVersion())
     const shouldSuppressPrompt = !params.manual && Boolean(ignored && ignored === params.version)
-    const selectedAsset = this.pickSelectedAsset(params.assets)
+    const selectedAsset = params.preferredAssetOverride ?? this.pickSelectedAsset(params.assets)
     this.resetReleaseAssetsState()
+    this.portableFallbackAsset = params.fallbackAsset ?? null
 
     this.setState({
       phase: 'available',
@@ -1193,7 +1337,7 @@ export class UpdaterManager {
   }
 
   private isAllowedGithubReleaseUrl(candidateUrl: string): boolean {
-    return isAllowedGithubRepoUrl(candidateUrl, this.repoUrl)
+    return isAllowedGithubRepoUrl(candidateUrl, this.repoUrl, this.extraAllowedDownloadOrigin)
   }
 
   private isAllowedRepoOriginUrl(candidateUrl: string): boolean {
@@ -1392,7 +1536,7 @@ export class UpdaterManager {
 
     try {
       const resp = await this.fetchFn(
-        `https://api.github.com/repos/${this.repoSlug}/releases/latest`,
+        `${this.githubApiBaseUrl}/repos/${this.repoSlug}/releases/latest`,
         {
           cache: 'no-cache',
           headers: {
@@ -1467,16 +1611,25 @@ export class UpdaterManager {
             data.assets = expandedAssets
           }
         }
-        const assets = classifyReleaseAssets(data.assets, this.customFeedUrl)
+        const fullAssets = classifyReleaseAssets(
+          data.assets,
+          this.effectiveExtraAllowedOrigin(),
+        ).filter((a) => a.kind !== 'win-portable-manifest')
+        const manifestAsset = await this.fetchPortableManifestAssetBestEffort(latestVersion)
+        if (this.disposed) return this.getState()
+        const mainWinZipAsset = fullAssets.find((a) => a.kind === 'win-zip') ?? null
         await this.handleAvailableVersion({
           version: latestVersion,
           releaseDate: typeof data.published_at === 'string' ? data.published_at : null,
           releaseNotes: normalizeReleaseNotes(data.body),
-          assets,
+          assets: fullAssets,
           manual,
+          preferredAssetOverride: manifestAsset,
+          fallbackAsset: manifestAsset ? mainWinZipAsset : null,
         })
       } else {
         this.resetReleaseAssetsState()
+        this.portableFallbackAsset = null
         this.setState({
           phase: 'not-available',
           availableVersion: null,
@@ -1504,6 +1657,106 @@ export class UpdaterManager {
     }
 
     return this.getState()
+  }
+
+  private async downloadAndStagePortableLayers(
+    manifestAsset: UpdateReleaseAssetInfo,
+    controller: AbortController,
+    stagingDir: string,
+  ): Promise<void> {
+    const version = this.state.availableVersion
+    if (!version || !this.electronVersion || !this.patchRepoUrl) {
+      throw new Error('Portable patch metadata is unavailable')
+    }
+    const isAborted = () =>
+      this.disposed || this.downloadAbortController !== controller || controller.signal.aborted
+    const res = await this.runPortableLayeredUpdateFn({
+      manifestAsset,
+      availableVersion: version,
+      electronVersion: this.electronVersion,
+      patchRepoUrl: this.patchRepoUrl,
+      patchTagPrefix: this.patchTagPrefix,
+      extraAllowedOrigin: this.effectiveExtraAllowedOrigin(),
+      execPath: this.execPath,
+      stagingDir,
+      maxManifestBytes: MAX_WEB_METADATA_BYTES,
+      fetchFn: this.fetchFn,
+      signal: controller.signal,
+      resolveAssetSha256: (asset, signal) => this.resolveAssetSha256(asset, signal),
+      isAborted,
+      onStage: (stageNote, progress) => {
+        if (isAborted()) return
+        this.setState({ phase: 'downloading', stageNote, progress, error: null })
+      },
+      onProgress: (progress) => {
+        if (isAborted()) return
+        this.setState({ phase: 'downloading', stageNote: null, progress, error: null })
+      },
+    })
+    this.stagedPortable = res.staged
+    this.setState({
+      phase: 'downloaded',
+      progress: {
+        percent: 100,
+        transferred: res.totalBytes,
+        total: res.totalBytes,
+        bytesPerSecond: 0,
+      },
+      downloadedFilePath: res.downloadedFilePath,
+      canOpenDownloadedFile: false,
+      stageNote: null,
+      dismissed: false,
+      error: null,
+    })
+  }
+
+  private async downloadAndStagePortableFullZip(
+    asset: UpdateReleaseAssetInfo,
+    controller: AbortController,
+    stagingDir: string,
+    isPortableSelfUpdate: boolean,
+    destPath: string,
+  ): Promise<void> {
+    const isAborted = () =>
+      this.disposed || this.downloadAbortController !== controller || controller.signal.aborted
+    const res = await runPortableFullZipUpdate({
+      asset,
+      extraAllowedOrigin: this.effectiveExtraAllowedOrigin(),
+      execPath: this.execPath,
+      stagingDir,
+      destPath,
+      isPortableSelfUpdate,
+      fetchFn: this.fetchFn,
+      signal: controller.signal,
+      stagePortableZipFn: this.stagePortableZipFn,
+      resolveAssetSha256: (targetAsset, signal) => this.resolveAssetSha256(targetAsset, signal),
+      isAborted,
+      onStage: (stageNote, progress) => {
+        if (isAborted()) return
+        this.setState({ phase: 'downloading', stageNote, progress, error: null })
+      },
+      onProgress: (progress) => {
+        if (isAborted()) return
+        this.setState({ phase: 'downloading', progress, error: null })
+      },
+    })
+    if (res.staged) {
+      this.stagedPortable = res.staged
+    }
+    this.setState({
+      phase: 'downloaded',
+      progress: {
+        percent: 100,
+        transferred: res.totalBytes,
+        total: res.totalBytes,
+        bytesPerSecond: 0,
+      },
+      downloadedFilePath: res.downloadedFilePath,
+      canOpenDownloadedFile: this.installMode === 'download-only',
+      stageNote: null,
+      dismissed: false,
+      error: null,
+    })
   }
 
   async downloadUpdate(): Promise<UpdateStatusState> {
@@ -1566,7 +1819,10 @@ export class UpdaterManager {
       return this.getState()
     }
 
-    if (!isTrustedGithubDownloadUrl(asset.url, this.customFeedUrl)) {
+    const isPortableSelfUpdate = this.installMode === 'portable'
+    const isManifestAsset = asset.kind === 'win-portable-manifest'
+    const extraOrigin = this.effectiveExtraAllowedOrigin()
+    if (!isManifestAsset && !isTrustedGithubDownloadUrl(asset.url, extraOrigin)) {
       return this.setState({
         phase: 'error',
         stageNote: null,
@@ -1574,7 +1830,6 @@ export class UpdaterManager {
       })
     }
 
-    const isPortableSelfUpdate = this.installMode === 'portable'
     const stagingDir = path.join(this.userDataPath || os.tmpdir(), '_update_staging')
     const destPath = isPortableSelfUpdate
       ? path.join(stagingDir, path.basename(asset.name))
@@ -1609,95 +1864,59 @@ export class UpdaterManager {
     })
 
     try {
-      // A portable self-update replaces the installed binaries in place, so it must always be
-      // digest-verified. A plain download-only archive may fall back to the release metadata.
-      const expectedSha256 = isPortableSelfUpdate
-        ? await this.resolveAssetSha256(asset, controller.signal)
-        : asset.sha256
-      if (
-        this.disposed ||
-        this.downloadAbortController !== controller ||
-        controller.signal.aborted
-      ) {
-        return this.getState()
-      }
-      if (isPortableSelfUpdate && !expectedSha256) {
-        return this.setState({
-          phase: 'error',
-          progress: null,
-          stageNote: null,
-          error: 'Update integrity metadata (SHA-256) is unavailable; refusing to install',
-        })
-      }
-
-      const downloaded = await downloadAssetToFile({
-        url: asset.url,
-        destPath,
-        expectedSize: asset.size,
-        expectedSha256,
-        fetchFn: this.fetchFn,
-        signal: controller.signal,
-        validateFinalUrl: (finalUrl) => isTrustedGithubDownloadUrl(finalUrl, this.customFeedUrl),
-        onProgress: (progress) => {
-          if (this.disposed || this.downloadAbortController !== controller) return
+      if (isPortableSelfUpdate && isManifestAsset) {
+        try {
+          await this.downloadAndStagePortableLayers(asset, controller, stagingDir)
+          return this.getState()
+        } catch (patchErr) {
+          this.stagedPortable = null
+          this.removePortableStaging(stagingDir)
+          if (this.disposed || this.downloadAbortController !== controller) {
+            return this.getState()
+          }
+          if (
+            isAbortError(patchErr) ||
+            controller.signal.aborted ||
+            this.isCancelledRun() ||
+            !this.portableFallbackAsset
+          ) {
+            throw patchErr
+          }
+          const fallbackAsset = this.portableFallbackAsset
+          this.portableFallbackAsset = null
           this.setState({
             phase: 'downloading',
-            progress,
+            selectedAsset: fallbackAsset,
+            dismissed: false,
+            downloadedFilePath: null,
+            canOpenDownloadedFile: false,
+            stageNote: null,
+            progress: {
+              percent: 0,
+              transferred: 0,
+              total: fallbackAsset.size,
+              bytesPerSecond: 0,
+            },
             error: null,
           })
-        },
-      })
-
-      if (this.disposed || this.downloadAbortController !== controller) {
-        return this.getState()
-      }
-
-      if (isPortableSelfUpdate) {
-        this.setState({
-          phase: 'downloading',
-          stageNote: 'extracting',
-          progress: {
-            percent: 100,
-            transferred: downloaded.size,
-            total: downloaded.size,
-            bytesPerSecond: 0,
-          },
-          error: null,
-        })
-
-        const expectedExeName =
-          path.basename(this.execPath) || 'GBF Accelerator Browser.exe'
-        const staged = await this.stagePortableZipFn({
-          zipPath: downloaded.filePath,
-          stagingDir,
-          expectedExeName,
-          signal: controller.signal,
-        })
-        if (this.disposed || this.downloadAbortController !== controller) {
+          await this.downloadAndStagePortableFullZip(
+            fallbackAsset,
+            controller,
+            stagingDir,
+            true,
+            path.join(stagingDir, path.basename(fallbackAsset.name)),
+          )
           return this.getState()
         }
-        this.stagedPortable = {
-          targetDir: path.dirname(this.execPath),
-          unpackedDir: staged.unpackedRootDir,
-          stagingDir,
-          exeName: staged.exeName,
-        }
       }
 
-      this.setState({
-        phase: 'downloaded',
-        progress: {
-          percent: 100,
-          transferred: downloaded.size,
-          total: downloaded.size,
-          bytesPerSecond: 0,
-        },
-        downloadedFilePath: downloaded.filePath,
-        canOpenDownloadedFile: this.installMode === 'download-only',
-        stageNote: null,
-        dismissed: false,
-        error: null,
-      })
+      await this.downloadAndStagePortableFullZip(
+        asset,
+        controller,
+        stagingDir,
+        isPortableSelfUpdate,
+        destPath,
+      )
     } catch (err) {
       if (isPortableSelfUpdate) {
         this.stagedPortable = null
@@ -1811,6 +2030,7 @@ export class UpdaterManager {
           unpackedDir: staged.unpackedDir,
           stagingDir: staged.stagingDir,
           exeName: staged.exeName,
+          patchMode: staged.patchMode,
         })
         await this.onBeforeInstallShutdown?.()
         tornDown = true
@@ -1820,6 +2040,7 @@ export class UpdaterManager {
           unpackedDir: staged.unpackedDir,
           stagingDir: staged.stagingDir,
           exeName: staged.exeName,
+          patchMode: staged.patchMode,
         })
         this.onAfterDetachedLaunch?.()
         return { ok: true }
@@ -1905,11 +2126,16 @@ export class UpdaterManager {
   }
 
   getAssetDownloadUrl(rawAssetUrl?: string): { ok: boolean; url?: string; error?: string } {
-    const candidate = rawAssetUrl?.trim() || this.state.selectedAsset?.url || ''
+    const explicitUrl = rawAssetUrl?.trim() || ''
+    const defaultAssetUrl =
+      this.state.selectedAsset?.kind === 'win-portable-manifest'
+        ? this.portableFallbackAsset?.url || ''
+        : this.state.selectedAsset?.url || ''
+    const candidate = explicitUrl || defaultAssetUrl
     if (!candidate) {
       return { ok: true, url: this.releasePageUrl }
     }
-    if (!isTrustedGithubDownloadUrl(candidate, this.customFeedUrl)) {
+    if (!isTrustedGithubDownloadUrl(candidate, this.effectiveExtraAllowedOrigin())) {
       return { ok: false, error: 'Untrusted release asset download URL' }
     }
     return { ok: true, url: candidate }
@@ -1995,6 +2221,7 @@ export class UpdaterManager {
     this.boundHandlers = []
     this.activeDownloadCancel = null
     this.stagedPortable = null
+    this.portableFallbackAsset = null
     this.removePortableStaging(path.join(this.userDataPath || os.tmpdir(), '_update_staging'))
   }
 }

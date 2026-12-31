@@ -921,7 +921,12 @@ export interface BossKeyConfig {
 
 export type UpdateInstallMode = 'nsis' | 'portable' | 'download-only' | 'none'
 
-export type UpdateReleaseAssetKind = 'nsis' | 'win-zip' | 'mac-dmg' | 'mac-zip'
+export type UpdateReleaseAssetKind =
+  | 'nsis'
+  | 'win-zip'
+  | 'mac-dmg'
+  | 'mac-zip'
+  | 'win-portable-manifest'
 
 export interface UpdateReleaseAssetInfo {
   name: string
@@ -929,6 +934,37 @@ export interface UpdateReleaseAssetInfo {
   size: number
   sha256: string | null
   kind: UpdateReleaseAssetKind
+  electronVersion?: string | null
+}
+
+export type PortableLayerKey = 'code' | 'fonts' | 'deps' | 'engine' | 'static'
+
+export interface PortableManifestLayerInfo {
+  file: string
+  size: number
+  sha256: string
+}
+
+export interface PortableManifestExtraResource {
+  path: string
+  size: number
+  sha256: string
+  layer: 'engine' | 'static'
+}
+
+export interface PortableUpdateManifest {
+  schemaVersion: 1
+  appVersion: string
+  platform: 'win32'
+  arch: 'x64'
+  electronVersion: string
+  asar: {
+    sha256: string
+    size: number
+    headerJsonBase64: string
+  }
+  extraResources: PortableManifestExtraResource[]
+  layers: Partial<Record<PortableLayerKey, PortableManifestLayerInfo>>
 }
 
 export interface AppSettings {
@@ -1177,6 +1213,9 @@ export const APP_SHORT_NAME = 'GBF Accel Browser'
 export const APP_FULL_NAME = 'GBF Accelerator Browser'
 export const APP_REPO_SLUG = 'Sagisawa/GBF-Accelerator-Browser'
 export const APP_REPO_URL = 'https://github.com/Sagisawa/GBF-Accelerator-Browser'
+export const APP_PATCH_REPO_SLUG = 'Sagisawa/GBF-Accelerator-Assets'
+export const APP_PATCH_REPO_URL = 'https://github.com/Sagisawa/GBF-Accelerator-Assets'
+export const APP_PATCH_TAG_PREFIX = 'browser-v'
 export const APP_FEEDBACK_EMAIL = 'sagisawa_dev@foxmail.com'
 export const APP_QQ_GROUP_NUMBER = '1138312871'
 export const APP_NGA_THREAD_URL = 'https://ngabbs.com/read.php?tid=48001125'

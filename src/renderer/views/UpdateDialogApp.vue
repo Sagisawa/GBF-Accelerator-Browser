@@ -31,9 +31,15 @@ import {
 import {
   canDownloadInApp,
   formatAssetKindBadge,
+  getSelectedAssetDisplayLabel,
+  getUpdateProgressBarWidth,
   getUpdateProgressPercent,
   isDownloadCancellable,
+  isIndeterminateUpdateStage,
+  isPortablePatchManifestAsset,
   resolveAvailableHintKey,
+  resolveUpdateStatusMessage,
+  shouldShowSelectedAssetSize,
 } from '../utils/updateUi'
 import ReleaseNotesView from '../components/ReleaseNotesView.vue'
 import BrandLogo from '../components/ui/BrandLogo.vue'
@@ -402,16 +408,12 @@ onBeforeUnmount(() => {
       >
         <div class="flex items-center justify-between gap-2 text-[12px] tnum">
           <span class="font-semibold">
-            {{
-              state.stageNote === 'extracting'
-                ? t('settings.update.statusExtracting', { version: nextVersion })
-                : t('settings.update.statusDownloading', {
-                    version: nextVersion,
-                    percent: progressPercent,
-                  })
-            }}
+            {{ resolveUpdateStatusMessage(state, t) }}
           </span>
-          <span v-if="state.stageNote !== 'extracting'" class="font-mono text-[11px] opacity-90">
+          <span
+            v-if="!isIndeterminateUpdateStage(state.stageNote)"
+            class="font-mono text-[11px] opacity-90"
+          >
             {{ speedLabel }}/s
           </span>
         </div>
@@ -419,8 +421,8 @@ onBeforeUnmount(() => {
         <div class="w-full h-1.5 rounded-full bg-black/15 dark:bg-white/15 overflow-hidden">
           <div
             class="h-full bg-sky-500 rounded-full transition-[width] duration-200 ease-out"
-            :class="state.stageNote === 'extracting' ? 'animate-pulse' : ''"
-            :style="{ width: `${progressPercent}%` }"
+            :class="isIndeterminateUpdateStage(state.stageNote) ? 'animate-pulse' : ''"
+            :style="{ width: getUpdateProgressBarWidth(state) }"
           />
         </div>
 
@@ -478,20 +480,30 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-1.5 min-w-0 flex-1">
             <Package class="w-3.5 h-3.5 text-sys-blue shrink-0" />
             <span
-              v-if="state.selectedAsset"
-              class="font-mono text-[11px] font-medium text-label-primary truncate"
-              :title="state.selectedAsset.name"
+              v-if="state.selectedAsset && isPortablePatchManifestAsset(state.selectedAsset)"
+              class="code-chip text-[10px] font-bold shrink-0"
             >
-              {{ state.selectedAsset.name }}
+              {{ formatAssetKindBadge(state.selectedAsset.kind) }}
+            </span>
+            <span
+              v-if="state.selectedAsset"
+              :class="
+                isPortablePatchManifestAsset(state.selectedAsset)
+                  ? 'text-[11px] font-medium text-label-primary truncate'
+                  : 'font-mono text-[11px] font-medium text-label-primary truncate'
+              "
+              :title="getSelectedAssetDisplayLabel(state.selectedAsset, t)"
+            >
+              {{ getSelectedAssetDisplayLabel(state.selectedAsset, t) }}
             </span>
             <span v-else class="text-[11px] text-label-secondary truncate">
               {{ t(resolveAvailableHintKey(state)) }}
             </span>
             <span
-              v-if="state.selectedAsset && state.selectedAsset.size > 0"
+              v-if="shouldShowSelectedAssetSize(state.selectedAsset)"
               class="text-[10.5px] text-label-tertiary font-mono tnum shrink-0"
             >
-              {{ formatByteSize(state.selectedAsset.size) }}
+              {{ formatByteSize(state.selectedAsset!.size) }}
             </span>
           </div>
 

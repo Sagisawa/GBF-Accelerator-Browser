@@ -73,6 +73,41 @@ describe('getVisibleIgnoredUpdateVersion & UpdateCard.vue', () => {
     expect(wrapper.text()).toContain('已跳过自动提示版本 v1.2.0')
     wrapper.unmount()
   })
+
+  it('renders PATCH badge and friendly label (not raw manifest filename) in UpdateCard and pulses on verifying', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useShellStore(pinia)
+    store.updateState = makeUpdateState({
+      phase: 'available',
+      installMode: 'portable',
+      selectedAsset: {
+        name: 'portable-manifest-electron45.8.3.json',
+        url: 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.5.0/portable-manifest-electron45.8.3.json',
+        size: 184533,
+        sha256: 'a'.repeat(64),
+        kind: 'win-portable-manifest',
+        electronVersion: '45.8.3',
+      },
+    })
+
+    const wrapper = mount(UpdateCard, { global: { plugins: [pinia] } })
+    expect(wrapper.text()).toContain('PATCH')
+    expect(wrapper.text()).toContain(translate('zh', 'settings.update.portablePatchLabel'))
+    expect(wrapper.text()).not.toContain('portable-manifest-electron45.8.3.json')
+
+    store.updateState = makeUpdateState({
+      phase: 'downloading',
+      installMode: 'portable',
+      stageNote: 'verifying',
+      progress: { percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 },
+    })
+    await nextTick()
+    const fill = wrapper.get('.bg-sky-500')
+    expect(fill.classes()).toContain('animate-pulse')
+    expect(fill.attributes('style')).toContain('width: 100%')
+    wrapper.unmount()
+  })
 })
 
 function makeUpdateState(overrides: Partial<UpdateStatusState> = {}): UpdateStatusState {

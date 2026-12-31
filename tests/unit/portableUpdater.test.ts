@@ -9,12 +9,17 @@ import {
   buildWindowsPortableSwapScript,
   classifyReleaseAssets,
   downloadAssetToFile,
+  hasCompleteElectronRuntime,
+  isAllowedPatchAssetUrl,
   isTrustedGithubDownloadUrl,
+  parsePortableManifestElectronVersion,
   parseSha256SumsFile,
   pickPreferredAsset,
   stageWindowsPortableZip,
+  validatePortableManifest,
   validatePortableZipArchive,
 } from '../../src/main/portableUpdater'
+import { serializeAsarPickleHeader } from '../../src/main/asarArchive'
 
 const tempDirs: string[] = []
 
@@ -447,5 +452,201 @@ ${hash} *GBF.zip
 `
     expect(parseSha256SumsFile(text, 'GBF.zip')).toBe(hash)
     expect(parseSha256SumsFile(text, 'missing.zip')).toBeNull()
+  })
+})
+
+describe('layered portable manifest helpers', () => {
+  it('parses manifest Electron version and classifies manifest assets without breaking win-zip', () => {
+    expect(parsePortableManifestElectronVersion('portable-manifest-electron45.8.3.json')).toBe('45.8.3')
+    expect(parsePortableManifestElectronVersion('portable-manifest-electron45.8.3-beta.1.json')).toBe('45.8.3-beta.1')
+    expect(parsePortableManifestElectronVersion('latest.json')).toBeNull()
+
+    const assets = classifyReleaseAssets([
+      {
+        name: 'portable-manifest-electron45.8.3.json',
+        browser_download_url:
+          'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.10.1/portable-manifest-electron45.8.3.json',
+        size: 1024,
+        digest: `sha256:${'a'.repeat(64)}`,
+      },
+      {
+        name: 'GBF-Accelerator-Browser-1.10.1-win.zip',
+        browser_download_url:
+          'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.10.1/GBF-Accelerator-Browser-1.10.1-win.zip',
+        size: 160000000,
+      },
+    ])
+    expect(assets[0]).toMatchObject({
+      kind: 'win-portable-manifest',
+      electronVersion: '45.8.3',
+      sha256: 'a'.repeat(64),
+    })
+
+    // Only win32 portable x64 with matching electronVersion and complete runtime prefers manifest.
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'x64',
+        installMode: 'portable',
+        currentElectronVersion: '45.8.3',
+        hasCompleteRuntime: true,
+      })?.kind,
+    ).toBe('win-portable-manifest')
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'x64',
+        installMode: 'portable',
+        currentElectronVersion: '44.0.0',
+        hasCompleteRuntime: true,
+      })?.kind,
+    ).toBe('win-zip')
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'x64',
+        installMode: 'portable',
+        currentElectronVersion: '45.8.3',
+        hasCompleteRuntime: false,
+      })?.kind,
+    ).toBe('win-zip')
+    expect(
+      pickPreferredAsset(assets, {
+        platform: 'win32',
+        arch: 'arm64',
+        installMode: 'portable',
+        currentElectronVersion: '45.8.3',
+        hasCompleteRuntime: true,
+      })?.kind,
+    ).toBe('win-zip')
+  })
+
+  it('strictly validates initial patch asset URLs and local runtime completeness', () => {
+    const repo = 'https://github.com/Sagisawa/GBF-Accelerator-Assets'
+    expect(
+      isAllowedPatchAssetUrl(
+        `${repo}/releases/download/browser-v1.10.1/app-code.zip`,
+        repo,
+        'browser-v1.10.1',
+      ),
+    ).toBe(true)
+    expect(
+      isAllowedPatchAssetUrl(
+        `${repo}/releases/download/browser-v1.10.0/app-code.zip`,
+        repo,
+        'browser-v1.10.1',
+      ),
+    ).toBe(false)
+    expect(
+      isAllowedPatchAssetUrl(
+        `${repo}/releases/download/browser-v1.10.1/app-code.zip?foo=1`,
+        repo,
+        'browser-v1.10.1',
+      ),
+    ).toBe(false)
+    expect(
+      isAllowedPatchAssetUrl(
+        'https://github.com/Evil/Repo/releases/download/browser-v1.10.1/app-code.zip',
+        repo,
+        'browser-v1.10.1',
+      ),
+    ).toBe(false)
+
+    const existing = new Set([
+      path.join('D:\\App', 'GBF.exe'),
+      path.join('D:\\App', 'resources.pak'),
+      path.join('D:\\App', 'chrome_100_percent.pak'),
+      path.join('D:\\App', 'v8_context_snapshot.bin'),
+      path.join('D:\\App', 'icudtl.dat'),
+      path.join('D:\\App', 'ffmpeg.dll'),
+      path.join('D:\\App', 'locales', 'en-US.pak'),
+    ])
+    expect(hasCompleteElectronRuntime('D:\\App', 'GBF.exe', (p) => existing.has(p))).toBe(true)
+    existing.delete(path.join('D:\\App', 'ffmpeg.dll'))
+    expect(hasCompleteElectronRuntime('D:\\App', 'GBF.exe', (p) => existing.has(p))).toBe(false)
+  })
+
+  it('validates portable manifest schema and rejects unsafe or missing entries', () => {
+    const codeBytes = Buffer.from('{"version":"1.10.1"}')
+    const headerJsonBytes = Buffer.from(
+      JSON.stringify({
+        files: {
+          'package.json': {
+            size: codeBytes.length,
+            offset: '0',
+            integrity: {
+              algorithm: 'SHA256',
+              hash: crypto.createHash('sha256').update(codeBytes).digest('hex'),
+            },
+          },
+        },
+      }),
+    )
+    const fullAsar = Buffer.concat([serializeAsarPickleHeader(headerJsonBytes), codeBytes])
+    const valid = {
+      schemaVersion: 1,
+      appVersion: '1.10.1',
+      platform: 'win32',
+      arch: 'x64',
+      electronVersion: '45.8.3',
+      asar: {
+        sha256: crypto.createHash('sha256').update(fullAsar).digest('hex'),
+        size: fullAsar.length,
+        headerJsonBase64: headerJsonBytes.toString('base64'),
+      },
+      extraResources: [
+        {
+          path: 'engine/Chrome.exe',
+          size: 4,
+          sha256: crypto.createHash('sha256').update('test').digest('hex'),
+          layer: 'engine',
+        },
+      ],
+      layers: {
+        code: { file: 'app-code.zip', size: 10, sha256: '1'.repeat(64) },
+        engine: { file: 'engine-win-x64.zip', size: 20, sha256: '2'.repeat(64) },
+      },
+    }
+
+    expect(() =>
+      validatePortableManifest(valid, { appVersion: '1.10.1', electronVersion: '45.8.3' }),
+    ).not.toThrow()
+    expect(() =>
+      validatePortableManifest(valid, { appVersion: '1.10.2', electronVersion: '45.8.3' }),
+    ).toThrow(/appVersion/)
+    expect(() =>
+      validatePortableManifest(
+        { ...valid, extraResources: [{ ...valid.extraResources[0], path: 'elevate.exe', layer: 'static' }] },
+        { appVersion: '1.10.1', electronVersion: '45.8.3' },
+      ),
+    ).toThrow()
+    expect(() =>
+      validatePortableManifest(
+        { ...valid, extraResources: [] },
+        { appVersion: '1.10.1', electronVersion: '45.8.3' },
+      ),
+    ).toThrow(/engine binary/)
+    expect(() =>
+      validatePortableManifest(
+        {
+          ...valid,
+          extraResources: [
+            ...valid.extraResources,
+            { path: 'empty.txt', size: 0, sha256: 'c'.repeat(64), layer: 'static' },
+          ],
+          layers: {
+            ...valid.layers,
+            static: { file: 'extra-static.zip', size: 22, sha256: '3'.repeat(64) },
+          },
+        },
+        { appVersion: '1.10.1', electronVersion: '45.8.3' },
+      ),
+    ).toThrow(/Zero-byte/)
+    expect(() =>
+      validatePortableManifest(
+        { ...valid, layers: { code: { file: '../evil.zip', size: 10, sha256: '1'.repeat(64) }, engine: valid.layers.engine } },
+        { appVersion: '1.10.1', electronVersion: '45.8.3' },
+      ),
+    ).toThrow(/filename/)
   })
 })
