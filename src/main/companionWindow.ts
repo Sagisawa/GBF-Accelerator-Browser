@@ -78,7 +78,7 @@ import { GameSurfaceOverlay } from './gameSurfaceOverlay'
 import type { DiagnosticsSink } from './diagnostics'
 import { attachGameWebContentsDiagnostics } from './webContentsDiagnostics'
 import type { FloatingBallManager } from './floatingBallManager'
-import { TopToastOverlay } from './topToastOverlay'
+import { TopToastOverlay, type TopToastShowOptions } from './topToastOverlay'
 import {
   clampWindowBoundsToWorkArea,
   computeDefaultWindowHeight,
@@ -118,6 +118,10 @@ import {
   MacViewClipper,
   queryMacWindowInLiveResize,
 } from './macClipHelper'
+import {
+  attachMobageGoogleLoginObserver,
+  safeGetWebContentsUrl,
+} from './mobageGoogleLoginHint'
 import {
   cancelModifierGesture,
   registerModifierGestureTarget,
@@ -269,6 +273,7 @@ export class CompanionWindowManager {
   private readonly onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   private readonly onOpenFloatingBallSettings?: () => void
   private readonly onOpenPrimaryQuickPanel?: () => void
+  private readonly onMobageGoogleLoginDetected?: (sourceWindow?: BaseWindow) => void
   private readonly windows = new Map<string, CompanionWindowEntry>()
   private readonly wcToKey = new Map<number, string>()
   private readonly winWcToKey = new Map<number, string>()
@@ -326,6 +331,7 @@ export class CompanionWindowManager {
     this.onNavigateMainWindow = options.onNavigateMainWindow
     this.onOpenBookmarkManager = options.onOpenBookmarkManager
     this.onOpenFloatingBallSettings = options.onOpenFloatingBallSettings
+    this.onMobageGoogleLoginDetected = options.onMobageGoogleLoginDetected
     this.diagnosticsSink = options.diagnosticsSink
     this.onOpenPrimaryQuickPanel =
       options.onOpenPrimaryQuickPanel ?? options.onOpenTarouWindowPanel
@@ -1285,6 +1291,9 @@ export class CompanionWindowManager {
 
     this.registerOverlayManagers(entry)
     this.configureWindowOpenHandler(wc, entry)
+    if (entry.windowKind === 'game') {
+      this.attachMobageGoogleLoginObserverForWc(wc, entry, entry.win)
+    }
     if (entry.windowKind === 'external' && initialTab) {
       this.attachExternalTabListeners(entry, initialTab)
     } else {
@@ -1818,6 +1827,12 @@ export class CompanionWindowManager {
       this.trackEntryPopup(entry, childWin)
       this.configureWindowOpenHandler(childWin.webContents, entry)
       if (entry.windowKind === 'game') {
+        this.attachMobageGoogleLoginObserverForWc(
+          childWin.webContents,
+          entry,
+          childWin,
+          safeGetWebContentsUrl(wc),
+        )
         attachGameWebContentsDiagnostics(childWin.webContents, this.diagnosticsSink, {
           source: `${entry.windowKey}:popup`,
         })
@@ -1834,6 +1849,23 @@ export class CompanionWindowManager {
           })
         }
       }
+    })
+  }
+
+  private attachMobageGoogleLoginObserverForWc(
+    wc: WebContents,
+    entry: CompanionWindowEntry,
+    sourceWindow: BaseWindow,
+    openerUrl?: string,
+  ): void {
+    attachMobageGoogleLoginObserver(wc, {
+      ...(openerUrl !== undefined ? { openerUrl } : {}),
+      onDetected: () => {
+        if (entry.windowKind !== 'game') return
+        this.onMobageGoogleLoginDetected?.(sourceWindow)
+      },
+      shouldObserve: () =>
+        entry.windowKind === 'game' && Boolean(this.onMobageGoogleLoginDetected),
     })
   }
 
@@ -3781,6 +3813,56 @@ export class CompanionWindowManager {
         entry.gameView.webContents === wc &&
         entry.mobileTouchEmulationCtrl.isApplied(),
     )
+  }
+
+  /**
+   * Returns true when `targetWin` is the main window of an alive `'game'` companion entry.
+   * Keeps the entry's internal `TopToastOverlay` encapsulated behind `showEntryTopToast`.
+   */
+  hasGameEntryWindow(targetWin: BaseWindow | null | undefined): boolean {
+    return this.findGameEntryByWindow(targetWin) !== null
+  }
+
+  /**
+   * Shows a toast on an alive `'game'` companion window using its own `topBarHeight`-adjusted
+   * anchor (or game clip bounds) so custom title-bar chrome is never covered.
+   */
+  showEntryTopToast(
+    targetWin: BaseWindow,
+    payload: { title: string; message: string },
+    options?: TopToastShowOptions,
+  ): boolean {
+    const entry = this.findGameEntryByWindow(targetWin)
+    if (!entry) return false
+    const theme = this.getTheme?.()
+    if (theme) entry.topToastOverlay.setTheme?.(theme)
+    const language = this.getLanguage?.()
+    if (language) entry.topToastOverlay.setLanguage?.(language)
+    return entry.topToastOverlay.show(
+      payload,
+      this.getEntryTopToastAnchorBounds(entry),
+      options,
+    )
+  }
+
+  /** Resolves the companion-owned `TopToastOverlay` that renders `wc`, if any. */
+  resolveTopToastOverlayForSender(wc: WebContents): TopToastOverlay | null {
+    if (!wc) return null
+    for (const entry of this.windows.values()) {
+      if (entry.win.isDestroyed()) continue
+      if (entry.topToastOverlay?.ownsWebContents?.(wc)) return entry.topToastOverlay
+    }
+    return null
+  }
+
+  private findGameEntryByWindow(targetWin: BaseWindow | null | undefined): CompanionWindowEntry | null {
+    if (!targetWin || targetWin.isDestroyed()) return null
+    for (const entry of this.windows.values()) {
+      if (entry.windowKind !== 'game' || entry.win !== targetWin) continue
+      if (entry.win.isDestroyed()) return null
+      return entry
+    }
+    return null
   }
 
   ownsWebContents(wc: WebContents): boolean {

@@ -29,6 +29,7 @@ export interface DiagnosticsRuntimeLike {
   }
   readonly gameSurfaceOverlay: { ownsWebContents(wc: WebContents): boolean }
   readonly topToastOverlay: { ownsWebContents(wc: WebContents): boolean }
+  readonly resolveTopToastOverlayForSender?: (wc: WebContents) => unknown
   readonly immersiveHandleOverlay: { ownsWebContents(wc: WebContents): boolean }
   readonly companionWindows: {
     listOpenWindows(): ReadonlyArray<unknown>
@@ -211,6 +212,12 @@ export function classifyWebContentsRole(
     }
     if (runtime.gameSurfaceOverlay.ownsWebContents(wc)) return `${prefix}main:game-surface-overlay`
     if (runtime.topToastOverlay.ownsWebContents(wc)) return `${prefix}main:top-toast-overlay`
+    if (
+      typeof runtime.resolveTopToastOverlayForSender === 'function' &&
+      runtime.resolveTopToastOverlayForSender(wc)
+    ) {
+      return `${prefix}top-toast-overlay`
+    }
     if (runtime.immersiveHandleOverlay.ownsWebContents(wc)) {
       return `${prefix}main:immersive-handle-overlay`
     }

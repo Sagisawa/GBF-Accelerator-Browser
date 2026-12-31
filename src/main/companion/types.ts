@@ -111,6 +111,8 @@ export interface CompanionWindowManagerOptions {
   onNavigateMainWindow?: (url: string) => void
   onOpenBookmarkManager?: (target?: number | 'top-bar') => void
   onOpenFloatingBallSettings?: () => void
+  /** Passive Mobage-initiated Google sign-in detected on a `'game'` companion view or its auth popup. */
+  onMobageGoogleLoginDetected?: (sourceWindow?: BaseWindow) => void
   /** Opens the primary extension quick panel (Tarou preset keeps using the legacy name). */
   onOpenPrimaryQuickPanel?: () => void
   /** @deprecated use onOpenPrimaryQuickPanel */

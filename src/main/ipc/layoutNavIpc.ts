@@ -1,4 +1,4 @@
-import type { MenuItemConstructorOptions, NativeImage } from 'electron'
+import type { MenuItemConstructorOptions, NativeImage, WebContents } from 'electron'
 import { isExternalBrowsingUrl } from '@shared/addressBar'
 import {
   sanitizeOverflowBookmarkIndices,
@@ -40,9 +40,25 @@ import {
   canAddCurrentPageToTopBar,
 } from '../topBookmarkMenu'
 import type { ProfileRuntime } from '../profileRuntime'
+import type { TopToastOverlay } from '../topToastOverlay'
 import { applyUserWindowOpacityChange } from '../windowOpacityController'
 import type { IpcContext } from './context'
 import { handleTypedIpc, onTypedIpc } from './typedRegister'
+
+/**
+ * Resolves the exact TopToastOverlay instance owning `sender` (the main-window toast
+ * or a transient login-popup toast). Falls back to `runtime.topToastOverlay` only for
+ * minimal test doubles that do not implement `resolveTopToastOverlayForSender`.
+ */
+export function resolveTopToastOverlayForIpc(
+  runtime: ProfileRuntime,
+  sender: WebContents,
+): TopToastOverlay | null {
+  if (typeof runtime.resolveTopToastOverlayForSender === 'function') {
+    return runtime.resolveTopToastOverlayForSender(sender)
+  }
+  return runtime.topToastOverlay?.ownsWebContents(sender) ? runtime.topToastOverlay : null
+}
 
 const VALID_RIGHT_TABS = new Set<string>([
   'tarou',
@@ -286,19 +302,22 @@ export function registerLayoutNavIpc(ctx: IpcContext): void {
   })
   onTypedIpc(ctx, IPC_CHANNELS.TOP_TOAST_SET_INTERACTIVE, (event, interactive) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
-    runtime.topToastOverlay.setInteractive(Boolean(interactive))
+    if (!runtime) return
+    const overlay = resolveTopToastOverlayForIpc(runtime, event.sender)
+    overlay?.setInteractive(Boolean(interactive))
   })
   onTypedIpc(ctx, IPC_CHANNELS.TOP_TOAST_SET_HOVER, (event, hovered) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
-    runtime.topToastOverlay.setHover(Boolean(hovered))
+    if (!runtime) return
+    const overlay = resolveTopToastOverlayForIpc(runtime, event.sender)
+    overlay?.setHover(Boolean(hovered))
   })
   onTypedIpc(ctx, IPC_CHANNELS.TOP_TOAST_ACTION, (event, actionId) => {
     const runtime = ctx.resolveRuntime(event.sender)
-    if (!runtime || !runtime.topToastOverlay?.ownsWebContents(event.sender)) return
-    if (typeof actionId === 'string' && actionId) {
-      runtime.topToastOverlay.handleAction(actionId)
+    if (!runtime) return
+    const overlay = resolveTopToastOverlayForIpc(runtime, event.sender)
+    if (overlay && typeof actionId === 'string' && actionId) {
+      overlay.handleAction(actionId)
     }
   })
   onTypedIpc(ctx, IPC_CHANNELS.IMMERSIVE_HANDLE_CLICK, (event) => {

@@ -394,6 +394,7 @@ export class WindowManager {
     session?: Electron.Session | null,
   ) => void
   private onToastNotification?: (payload: { title: string; message: string }) => void
+  private onMobageGoogleLoginDetected?: (sourceWindow?: BaseWindow) => void
   private getExtensionCompatProfile?: () => ExtensionCompatProfile | null
   private getGameSession?: () => Session | null
   private readonly extensionAudioCache: ExtensionAudioCache
@@ -660,6 +661,8 @@ export class WindowManager {
         getGbfSubmenuVisible: () => this.gbfSubmenuVisible,
         getMobileViewportMode: () => isMobileGameEntry(this.gameEntry),
         onGreeAuthPreconnectRequested: () => this.onGreeAuthPreconnectRequested?.(),
+        onMobageGoogleLoginDetected: (sourceWindow) =>
+          this.onMobageGoogleLoginDetected?.(sourceWindow),
         onPageFaviconUpdated: (pageUrl, favicons, session) =>
           this.onPageFaviconUpdated?.(pageUrl, favicons, session),
         onPageTitleUpdated: (title, explicitSet) => {
@@ -819,6 +822,9 @@ export class WindowManager {
   }
   setOnToastNotification(cb: (payload: { title: string; message: string }) => void): void {
     this.onToastNotification = cb
+  }
+  setOnMobageGoogleLoginDetected(cb: (sourceWindow?: BaseWindow) => void): void {
+    this.onMobageGoogleLoginDetected = cb
   }
 
   private t(key: string, params?: Record<string, string | number>): string {

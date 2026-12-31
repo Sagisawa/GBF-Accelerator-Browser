@@ -1759,4 +1759,19 @@ export const en: TranslationSchema = {
     initializing: 'Initializing GREE login SDK — please wait a moment before clicking OK…',
     ready: 'GREE login is ready — click OK now',
   },
+  mobageGoogleLoginHint: {
+    toastTitle: 'Google sign-in may be restricted',
+    toastMessage: 'Embedded sign-in is often blocked. Use Mobage email + password instead.',
+    toastAction: 'How to fix',
+    dialogTitle: 'Google Sign-in Compatibility Notice',
+    dialogMessage: 'Cannot sign in to Mobage with Google directly?',
+    dialogDetail: `Google restricts embedded Electron browsers for security reasons. Signing in with Google directly may show a "security key required" prompt (such as Windows Security) or say "This browser or app may not be secure."
+
+We recommend setting up a dedicated Mobage email and password (this does not change your Google password):
+1. Click the button below to open Mobage account settings in your system default browser (if the desktop layout looks off, press F12 for device mode or use a mobile browser), and sign in with Google once.
+2. In the settings, link an email address and set a dedicated Mobage password (if an email is already linked, set or reset its password).
+3. Return to this browser and sign in on the Mobage login page with "Email + Password" instead.`,
+    openSettingsBtn: 'Open Mobage Account Settings in Default Browser',
+    closeBtn: 'Close',
+  },
 }

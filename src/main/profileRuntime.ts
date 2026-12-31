@@ -1,5 +1,12 @@
 import fs from 'node:fs'
-import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
+import {
+  BrowserWindow,
+  dialog,
+  shell,
+  type BaseWindow,
+  type MessageBoxOptions,
+  type WebContents,
+} from 'electron'
 import type { FeedbackRuntimeSummary } from '@shared/feedback'
 import { translate } from '@shared/i18n'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
@@ -38,6 +45,13 @@ import {
   waitForExtensionStartupBeforeNavigation,
 } from './extensionHostStartup'
 import { isGBFGamePageUrl } from './gbfDomains'
+import {
+  MOBAGE_GOOGLE_LOGIN_HINT_ACTION_ID,
+  MOBAGE_GOOGLE_LOGIN_HINT_TOAST_DURATION_MS,
+  MOBAGE_GOOGLE_LOGIN_HINT_TOAST_ID,
+  MobageGoogleLoginHintCoordinator,
+  resolvePopupToastAnchorBounds,
+} from './mobageGoogleLoginHint'
 import { FloatingBallManager } from './floatingBallManager'
 import { GameSurfaceOverlay } from './gameSurfaceOverlay'
 import { GameSessionController } from './gameSession'
@@ -64,6 +78,7 @@ import { ToolPanelWindow } from './toolPanelWindow'
 import { WindowDockManager } from './windowDockManager'
 import { WindowManager } from './windowManager'
 import { toManagedOverlayEntry } from './window/overlayLifecyclePool'
+import { PopupToastOverlayPool } from './window/popupToastOverlayPool'
 import { configureGameSession } from './sessionStartup'
 import { dispatchBeforeMouseKeymap } from './mouseKeymapHelper'
 
@@ -174,6 +189,8 @@ export class ProfileRuntime {
     })
   }
   private readonly capabilityNoticeTracker = new CapabilityNoticeTracker()
+  private readonly mobageGoogleLoginHint: MobageGoogleLoginHintCoordinator
+  private readonly popupToastPool: PopupToastOverlayPool
   private readonly startupAbortController = new AbortController()
   private started = false
   private startupEngineWaitMs = 0
@@ -197,6 +214,9 @@ export class ProfileRuntime {
     this.onWindowFocusChanged = options.onWindowFocusChanged
     this.onSessionConfigureFailed = options.onSessionConfigureFailed
     this.diagnosticsSink = options.diagnosticsSink
+    this.mobageGoogleLoginHint = new MobageGoogleLoginHintCoordinator({
+      onDiagnostic: options.diagnosticsSink,
+    })
     this.engineReadyForSession = options.engineReadyForSession
     this.startupNavigationUrl = options.startupNavigationUrl
     this.onStartupSummary = options.onStartupSummary
@@ -477,6 +497,9 @@ export class ProfileRuntime {
       onNavigateMainWindow: (url) => this.windowManager.navigate(url),
       onOpenBookmarkManager: (target) => this.windowManager.openBookmarkManager(target),
       onOpenFloatingBallSettings: () => this.windowManager.openFloatingBallSettings(),
+      onMobageGoogleLoginDetected: (sourceWindow) => {
+        this.notifyMobageGoogleLoginHint(sourceWindow)
+      },
       onOpenPrimaryQuickPanel: () => {
         const status = this.tarouHost.getStatus()
         if (!status.loaded) return
@@ -658,11 +681,30 @@ export class ProfileRuntime {
       ? f.createImmersiveHandleOverlay(immersiveHandleOverlayOpts)
       : new ImmersiveHandleOverlay(immersiveHandleOverlayOpts)
 
+    this.popupToastPool = new PopupToastOverlayPool({
+      createOverlay: () => {
+        const overlayOpts = {
+          preloadDir: options.preloadDir,
+          rendererDir: options.rendererDir,
+          theme: this.getAppThemeFast(),
+          language: this.getAppLanguageFast(),
+        }
+        return f?.createTopToastOverlay
+          ? f.createTopToastOverlay(overlayOpts)
+          : new TopToastOverlay(overlayOpts)
+      },
+      getTheme: () => this.getAppThemeFast(),
+      getLanguage: () => this.getAppLanguageFast(),
+      getOpacity: () => this.getEffectiveWindowOpacity?.() ?? 1,
+      getAlwaysOnTop: () => this.windowManager.getLayoutState().alwaysOnTop,
+    })
+
     // Register all profile overlays in the main window's overlay coordinator pool so opacity,
     // always-on-top, theme, language, Boss Key, and teardown stay synchronized from one place.
     this.windowManager.registerOverlay(
       toManagedOverlayEntry('top-toast-overlay', this.topToastOverlay),
     )
+    this.windowManager.registerOverlay(this.popupToastPool.toManagedOverlayEntry())
     this.windowManager.registerOverlay(
       toManagedOverlayEntry('game-surface-overlay', this.gameSurfaceOverlay),
     )
@@ -738,6 +780,10 @@ export class ProfileRuntime {
     })
     this.windowManager.setOnToastNotification((payload) => {
       this.notifyToolbarToast(payload)
+    })
+    // Optional call: lifecycle unit tests may supply a partial WindowManager test double.
+    this.windowManager.setOnMobageGoogleLoginDetected?.((sourceWindow) => {
+      this.notifyMobageGoogleLoginHint(sourceWindow)
     })
     this.windowManager.setOnShouldSuppressContextMenu(
       () =>
@@ -1205,11 +1251,32 @@ export class ProfileRuntime {
     return (
       this.windowManager.ownsWebContents(wc) ||
       this.toolPanelWindow.ownsWebContents(wc) ||
-      this.topToastOverlay.ownsWebContents(wc) ||
+      this.resolveTopToastOverlayForSender(wc) !== null ||
       this.immersiveHandleOverlay.ownsWebContents(wc) ||
       this.gameSurfaceOverlay.ownsWebContents(wc) ||
       this.companionWindows.ownsWebContents(wc)
     )
+  }
+
+  /**
+   * Resolves the TopToastOverlay instance that owns a toast renderer sender: either the
+   * shared main-window toast or a temporary popup/companion-window toast overlay.
+   */
+  resolveTopToastOverlayForSender(wc: WebContents): TopToastOverlay | null {
+    if (!wc) return null
+    if (
+      typeof this.topToastOverlay.ownsWebContents === 'function' &&
+      this.topToastOverlay.ownsWebContents(wc)
+    ) {
+      return this.topToastOverlay
+    }
+    const popupOverlay = this.popupToastPool.resolveOverlayForSender(wc)
+    if (popupOverlay) return popupOverlay
+    if (typeof this.companionWindows.resolveTopToastOverlayForSender === 'function') {
+      const companionOverlay = this.companionWindows.resolveTopToastOverlayForSender(wc)
+      if (companionOverlay) return companionOverlay
+    }
+    return null
   }
 
   /** Any unified game-surface overlay (main window or companion) that this profile owns. */
@@ -1316,6 +1383,152 @@ export class ProfileRuntime {
         },
       },
     )
+  }
+
+  /**
+   * Non-blocking Mobage Google sign-in hint. Uses a `showInactive` top toast so it never
+   * steals focus from the login popup or a Windows Security WebAuthn modal.
+   *
+   * - `'game'` companion window source: reuses `entry.topToastOverlay` (custom-titlebar-aware).
+   * - Native-titlebar login popup source: per-window `TopToastOverlay` below its title bar.
+   * - Main-window source (or unknown/destroyed window): main window `topToastOverlay`.
+   */
+  notifyMobageGoogleLoginHint(sourceWindow?: BaseWindow | null): boolean {
+    if (
+      this.disposed ||
+      this.windowManager.isOnboardingActive() ||
+      !this.mobageGoogleLoginHint.canNotify()
+    ) {
+      return false
+    }
+    const lang = this.getAppLanguageFast()
+    const mainWindow = this.windowManager.getMainWindow()
+    const toastContent = {
+      title: translate(lang, 'mobageGoogleLoginHint.toastTitle'),
+      message: translate(lang, 'mobageGoogleLoginHint.toastMessage'),
+    }
+
+    const isAuxWindow = Boolean(
+      sourceWindow && sourceWindow !== mainWindow && !sourceWindow.isDestroyed(),
+    )
+
+    // Companion windows already own an entry-level TopToastOverlay synced with theme,
+    // opacity, language, boss key, and custom top-bar offset via their overlayCoord.
+    if (sourceWindow && isAuxWindow) {
+      if (this.companionWindows.hasGameEntryWindow?.(sourceWindow)) {
+        const toastOptions = this.buildMobageGoogleLoginHintToastOptions(sourceWindow, lang)
+        return this.mobageGoogleLoginHint.notifyDetected(() => {
+          const shown =
+            typeof this.companionWindows.showEntryTopToast === 'function'
+              ? this.companionWindows.showEntryTopToast(sourceWindow, toastContent, toastOptions)
+              : false
+          if (shown) {
+            // Never leave a duplicate hint pill on the main window behind the companion.
+            this.topToastOverlay.hideById?.(MOBAGE_GOOGLE_LOGIN_HINT_TOAST_ID)
+          }
+          return shown
+        })
+      }
+
+      // Popup window created by window.open may not be visible at the first navigation
+      // event; defer to `show` (or the next redirect/navigation) without consuming cooldown.
+      if (typeof sourceWindow.isVisible === 'function' && !sourceWindow.isVisible()) {
+        this.popupToastPool.deferUntilShown(sourceWindow, () => {
+          if (!this.disposed) this.notifyMobageGoogleLoginHint(sourceWindow)
+        })
+        return false
+      }
+
+      const popupAnchorBounds = resolvePopupToastAnchorBounds(sourceWindow)
+      if (popupAnchorBounds !== null) {
+        const toastOptions = this.buildMobageGoogleLoginHintToastOptions(sourceWindow, lang)
+        return this.mobageGoogleLoginHint.notifyDetected(() => {
+          const shown = this.popupToastPool.showOnPopup(
+            sourceWindow,
+            toastContent,
+            toastOptions,
+            popupAnchorBounds,
+          )
+          if (shown) {
+            this.topToastOverlay.hideById?.(MOBAGE_GOOGLE_LOGIN_HINT_TOAST_ID)
+          }
+          return shown
+        })
+      }
+    }
+
+    return this.mobageGoogleLoginHint.notifyDetected(() =>
+      this.notifyToolbarToast(
+        toastContent,
+        this.buildMobageGoogleLoginHintToastOptions(mainWindow, lang),
+      ),
+    )
+  }
+
+  private getAppLanguageFast(): AppLanguage {
+    return (
+      this.appSettingsManager.getSetting?.('language') ??
+      this.appSettingsManager.getSettings().language
+    )
+  }
+
+  private getAppThemeFast(): AppTheme {
+    return (
+      this.appSettingsManager.getSetting?.('theme') ??
+      this.appSettingsManager.getSettings().theme
+    )
+  }
+
+  private buildMobageGoogleLoginHintToastOptions(
+    dialogParent: BaseWindow | null,
+    lang: AppLanguage,
+  ): TopToastShowOptions {
+    return {
+      id: MOBAGE_GOOGLE_LOGIN_HINT_TOAST_ID,
+      durationMs: MOBAGE_GOOGLE_LOGIN_HINT_TOAST_DURATION_MS,
+      action: {
+        id: MOBAGE_GOOGLE_LOGIN_HINT_ACTION_ID,
+        label: translate(lang, 'mobageGoogleLoginHint.toastAction'),
+        onClick: () => {
+          if (this.disposed) return
+          this.openMobageGoogleLoginHelpDialog(dialogParent)
+        },
+      },
+    }
+  }
+
+  private openMobageGoogleLoginHelpDialog(dialogParent: BaseWindow | null): void {
+    const lang = this.getAppLanguageFast()
+    void this.mobageGoogleLoginHint.openHelpDialog({
+      parentWindow: this.resolveAliveDialogParent(dialogParent),
+      text: {
+        title: translate(lang, 'mobageGoogleLoginHint.dialogTitle'),
+        message: translate(lang, 'mobageGoogleLoginHint.dialogMessage'),
+        detail: translate(lang, 'mobageGoogleLoginHint.dialogDetail'),
+        openSettingsBtn: translate(lang, 'mobageGoogleLoginHint.openSettingsBtn'),
+        closeBtn: translate(lang, 'mobageGoogleLoginHint.closeBtn'),
+      },
+      showDialogFn: (parentOrOptions, maybeOptions) =>
+        maybeOptions
+          ? dialog.showMessageBox(parentOrOptions as BaseWindow, maybeOptions)
+          : dialog.showMessageBox(parentOrOptions as MessageBoxOptions),
+      openExternalFn: (url) => shell.openExternal(url),
+    })
+  }
+
+  private resolveAliveDialogParent(preferred: BaseWindow | null): BaseWindow | null {
+    try {
+      if (preferred && !preferred.isDestroyed()) return preferred
+    } catch {
+      // Fall through to main window below.
+    }
+    const mainWindow = this.windowManager.getMainWindow()
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) return mainWindow
+    } catch {
+      // Fall through to unparented dialog.
+    }
+    return null
   }
 
   /**
@@ -1483,6 +1696,7 @@ export class ProfileRuntime {
     const disposeModifierGesture = this.disposeModifierGesture
     this.disposeModifierGesture = null
     disposeModifierGesture?.()
+    this.popupToastPool.dispose()
     this.windowManager.disposeManagedOverlays()
     this.floatingBallManager.dispose()
     this.syncDownloadTaskbarProgress([])

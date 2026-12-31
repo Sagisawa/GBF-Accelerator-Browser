@@ -47,6 +47,10 @@ import {
 } from '../gbfDomains'
 import { MacViewClipper } from '../macClipHelper'
 import {
+  attachMobageGoogleLoginObserver,
+  safeGetWebContentsUrl,
+} from '../mobageGoogleLoginHint'
+import {
   registerTrackpadSwipeTarget,
   resolveActiveSwipeMode,
   syncTrackpadSwipeMonitor,
@@ -117,6 +121,8 @@ export interface GameViewCallbacks {
   getGbfSubmenuVisible?(): boolean
   getMobileViewportMode?(): boolean
   onGreeAuthPreconnectRequested?(): void
+  /** Passive Mobage-initiated Google sign-in detected on the game view or an auth popup. */
+  onMobageGoogleLoginDetected?(sourceWindow?: BaseWindow): void
   onReloadMetricsSettled?(committedMetrics: GamePageMetrics | null): void
   /** Passive favicon capture for external pages opened in the main game view. */
   onPageFaviconUpdated?(
@@ -786,6 +792,9 @@ export class GameViewController {
     wc.setZoomFactor(this.gameZoomFactor)
     this.configureWindowOpenHandler(wc)
     this.attachDiagnosticsToGameWebContents(wc)
+    this.attachMobageGoogleLoginObserverForWc(wc, {
+      sourceWindow: this.callbacks.getMainWindow(),
+    })
 
     wc.on('before-input-event', (event, input) => {
       if (this.handleGameZoomKeyInput(input)) {
@@ -1361,6 +1370,10 @@ export class GameViewController {
       this.callbacks.trackPopupWindow(childWin)
       this.configureWindowOpenHandler(childWin.webContents)
       this.attachDiagnosticsToGameWebContents(childWin.webContents, 'main:popup')
+      this.attachMobageGoogleLoginObserverForWc(childWin.webContents, {
+        openerUrl: safeGetWebContentsUrl(wc),
+        sourceWindow: childWin,
+      })
       if (this.diagnosticsSink?.isEnabled()) {
         const childUrl =
           typeof childWin.webContents.getURL === 'function' ? childWin.webContents.getURL() : ''
@@ -1576,5 +1589,19 @@ export class GameViewController {
 
   private attachDiagnosticsToGameWebContents(wc: WebContents, source = 'main'): void {
     attachGameWebContentsDiagnostics(wc, this.diagnosticsSink, { source })
+  }
+
+  private attachMobageGoogleLoginObserverForWc(
+    wc: WebContents,
+    options: { openerUrl?: string; sourceWindow?: BaseWindow | null } = {},
+  ): void {
+    attachMobageGoogleLoginObserver(wc, {
+      ...(options.openerUrl !== undefined ? { openerUrl: options.openerUrl } : {}),
+      onDetected: () => {
+        if (this.callbacks.isClosingOrDisposed()) return
+        this.callbacks.onMobageGoogleLoginDetected?.(options.sourceWindow ?? undefined)
+      },
+      shouldObserve: () => !this.callbacks.isClosingOrDisposed(),
+    })
   }
 }

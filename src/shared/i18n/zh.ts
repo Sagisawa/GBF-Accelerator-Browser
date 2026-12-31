@@ -1754,4 +1754,19 @@ export const zh = {
     initializing: '正在初始化 GREE 登录组件，请稍候片刻再点 OK…',
     ready: 'GREE 登录组件已就绪，请点击 OK',
   },
+  mobageGoogleLoginHint: {
+    toastTitle: 'Google 登录可能受限',
+    toastMessage: '内置浏览器直连常会拦截或弹安全密钥，建议改用 Mobage 邮箱密码',
+    toastAction: '查看解决办法',
+    dialogTitle: 'Google 登录兼容性提示',
+    dialogMessage: '无法直接通过 Google 账号登录 Mobage？',
+    dialogDetail: `由于 Google 对 Electron 内置浏览器的安全限制及兼容问题，直接用 Google 账号登录可能会弹出“需要安全密钥”或提示“此浏览器或应用可能不安全”。
+
+建议为 Mobage 设置独立邮箱和密码登录（不影响原 Google 密码）：
+1. 点击下方按钮在系统默认浏览器中打开 Mobage 账号设置（若电脑端页面显示异常，可按 F12 切换手机模式，或改用手机浏览器），先通过 Google 登录一次。
+2. 在设置中绑定邮箱并设置一个 Mobage 独立密码（若已绑定邮箱，直接设置或重置密码即可）。
+3. 回到本浏览器，在 Mobage 登录页改用「邮箱 + 密码」登录即可。`,
+    openSettingsBtn: '在默认浏览器打开 Mobage 账号设置',
+    closeBtn: '关闭',
+  },
 } as const
