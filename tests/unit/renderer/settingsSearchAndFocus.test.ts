@@ -98,6 +98,24 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
     expect(filterQuickSearchItems(items, '邮箱').some((i) => i.id === 'sec-feedback')).toBe(true)
     expect(filterQuickSearchItems(items, 'bug').some((i) => i.id === 'sec-feedback')).toBe(true)
 
+    // Non-zh QuickSearch hides QQ/NGA regional keywords and description entries for feedback
+    const enItems = buildQuickSearchIndex({
+      t: (key, params) => translate('en', key, params),
+      profiles: [],
+      currentProfileId: DEFAULT_PROFILE_ID,
+      isMac: false,
+      isGreeEntry: false,
+      engineConnected: true,
+      language: 'en',
+      displayProfileName: (p) => p.name,
+    })
+    const enFeedback = enItems.find((item) => item.id === 'sec-feedback')
+    expect(enFeedback?.description).not.toContain('QQ')
+    expect(enFeedback?.description).not.toContain('NGA')
+    expect(filterQuickSearchItems(enItems, 'qq').some((i) => i.id === 'sec-feedback')).toBe(false)
+    expect(filterQuickSearchItems(enItems, 'nga').some((i) => i.id === 'sec-feedback')).toBe(false)
+    expect(filterQuickSearchItems(enItems, 'feedback')[0]?.id).toBe('sec-feedback')
+
     expect(filterQuickSearchItems(items, '通知')[0]?.id).toBe('sec-notifications')
     expect(filterQuickSearchItems(items, 'toast')[0]?.id).toBe('sec-notifications')
     expect(filterQuickSearchItems(items, '桌面弹窗')[0]?.id).toBe('sec-notifications')

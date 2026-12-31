@@ -31,7 +31,6 @@ interface ContactRowItem {
   label: string
   displayValue: string
   titleValue: string
-  showChineseBadge: boolean
   copyTestId: string
   copyTip: string
   openTarget?: FeedbackOpenTarget
@@ -43,6 +42,7 @@ const store = useShellStore()
 const { t } = useI18n()
 
 const isMac = computed(() => store.appMeta.platform === 'darwin')
+const isChineseUi = computed(() => store.appSettings.language === 'zh')
 const feedbackEmail = computed(() => store.appMeta.feedbackEmail || APP_FEEDBACK_EMAIL)
 const qqGroupNumber = computed(() => store.appMeta.qqGroupNumber || APP_QQ_GROUP_NUMBER)
 const ngaThreadUrl = computed(() => store.appMeta.ngaThreadUrl || APP_NGA_THREAD_URL)
@@ -55,7 +55,6 @@ const ngaThreadDisplay = computed(() => {
     return ngaThreadUrl.value
   }
 })
-const showChineseBadge = computed(() => store.appSettings.language !== 'zh')
 
 const contactRows = computed<ReadonlyArray<ContactRowItem>>(() => [
   {
@@ -64,36 +63,37 @@ const contactRows = computed<ReadonlyArray<ContactRowItem>>(() => [
     label: t('settings.feedback.emailLabel'),
     displayValue: feedbackEmail.value,
     titleValue: feedbackEmail.value,
-    showChineseBadge: false,
     copyTestId: 'feedback-copy-email-btn',
     copyTip: t('settings.feedback.copyEmailTip'),
     openTarget: 'email',
     openTestId: 'feedback-open-email-btn',
     openTip: t('settings.feedback.openEmailTip'),
   },
-  {
-    id: 'qq-group',
-    icon: Users,
-    label: t('settings.feedback.qqGroupLabel'),
-    displayValue: qqGroupNumber.value,
-    titleValue: qqGroupNumber.value,
-    showChineseBadge: showChineseBadge.value,
-    copyTestId: 'feedback-copy-qq-btn',
-    copyTip: t('settings.feedback.copyQqGroupTip'),
-  },
-  {
-    id: 'nga-thread',
-    icon: MessagesSquare,
-    label: t('settings.feedback.ngaThreadLabel'),
-    displayValue: ngaThreadDisplay.value,
-    titleValue: ngaThreadUrl.value,
-    showChineseBadge: showChineseBadge.value,
-    copyTestId: 'feedback-copy-nga-btn',
-    copyTip: t('settings.feedback.copyNgaThreadTip'),
-    openTarget: 'nga-thread',
-    openTestId: 'feedback-open-nga-btn',
-    openTip: t('settings.feedback.openNgaThreadTip'),
-  },
+  ...(isChineseUi.value
+    ? [
+        {
+          id: 'qq-group' as const,
+          icon: Users,
+          label: t('settings.feedback.qqGroupLabel'),
+          displayValue: qqGroupNumber.value,
+          titleValue: qqGroupNumber.value,
+          copyTestId: 'feedback-copy-qq-btn',
+          copyTip: t('settings.feedback.copyQqGroupTip'),
+        },
+        {
+          id: 'nga-thread' as const,
+          icon: MessagesSquare,
+          label: t('settings.feedback.ngaThreadLabel'),
+          displayValue: ngaThreadDisplay.value,
+          titleValue: ngaThreadUrl.value,
+          copyTestId: 'feedback-copy-nga-btn',
+          copyTip: t('settings.feedback.copyNgaThreadTip'),
+          openTarget: 'nga-thread' as const,
+          openTestId: 'feedback-open-nga-btn',
+          openTip: t('settings.feedback.openNgaThreadTip'),
+        },
+      ]
+    : []),
 ])
 
 type CopyTarget = 'summary' | FeedbackContactKind
@@ -255,22 +255,23 @@ onBeforeUnmount(() => {
             {{ t('settings.feedback.debugActiveBadge') }}
           </UiBadge>
         </div>
-        <p class="text-fs-11 text-label-tertiary leading-relaxed">
+        <p class="text-fs-12 text-label-tertiary leading-relaxed">
           {{ t('settings.feedback.prepHint') }}
         </p>
 
-        <div
-          data-settings-section="debug-mode"
-          class="hairline-t pt-1.5 scroll-mt-2"
-        >
-          <UiSettingRow
-            class="py-0.5"
-            data-testid="feedback-debug-mode-row"
-            :label="t('settings.debugMode.label')"
-            :description="t('settings.debugMode.description')"
-            :model-value="store.appSettings.debugMode"
-            @update:model-value="store.patchGeneralSettings({ debugMode: $event })"
-          />
+        <div class="hairline-t">
+          <div
+            data-settings-section="debug-mode"
+            class="-mx-1.5 px-1.5 rounded-lg scroll-mt-2"
+          >
+            <UiSettingRow
+              data-testid="feedback-debug-mode-row"
+              :label="t('settings.debugMode.label')"
+              :description="t('settings.debugMode.description')"
+              :model-value="store.appSettings.debugMode"
+              @update:model-value="store.patchGeneralSettings({ debugMode: $event })"
+            />
+          </div>
         </div>
 
         <div class="hairline-t pt-2.5 flex flex-wrap items-center gap-2">
@@ -353,9 +354,6 @@ onBeforeUnmount(() => {
             >
               {{ row.displayValue }}
             </span>
-            <UiBadge v-if="row.showChineseBadge" variant="neutral">
-              {{ t('settings.feedback.chineseChannelBadge') }}
-            </UiBadge>
           </div>
           <div class="flex items-center gap-1 shrink-0">
             <button

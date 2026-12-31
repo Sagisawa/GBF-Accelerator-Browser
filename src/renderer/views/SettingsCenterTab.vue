@@ -168,6 +168,7 @@ const quickSearchItems = computed(() =>
     isMac: isMac.value,
     isGreeEntry: isGreeEntry.value,
     engineConnected: isEngineConnected.value,
+    language: store.appSettings.language,
     displayProfileName: displaySearchProfileName,
   }),
 )

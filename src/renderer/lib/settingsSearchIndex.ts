@@ -1,4 +1,4 @@
-import type { ActiveRightTab, ProfileInfo } from '@shared/types'
+import type { ActiveRightTab, AppLanguage, ProfileInfo } from '@shared/types'
 
 export type SettingsSubTabId = 'general' | 'extensions' | 'maintenance'
 
@@ -68,6 +68,7 @@ export interface BuildQuickSearchIndexParams {
   isMac: boolean
   isGreeEntry: boolean
   engineConnected: boolean
+  language?: AppLanguage
   displayProfileName: (profile: ProfileInfo) => string
 }
 
@@ -80,6 +81,7 @@ function stripTrailingParen(text: string): string {
 function buildSettingsSectionItems(
   t: TranslateFn,
   isGreeEntry: boolean,
+  isChinese: boolean,
 ): QuickSearchItem[] {
   const badgeGeneral = t('settings.quickSearch.badgeGeneral')
   const badgeExtensions = t('settings.quickSearch.badgeExtensions')
@@ -317,13 +319,18 @@ function buildSettingsSectionItems(
       id: 'sec-feedback',
       kind: 'section',
       label: t('settings.feedback.title'),
-      description: `${t('settings.feedback.reportBugBtn')} · ${t('settings.feedback.emailLabel')} · ${t('settings.feedback.qqGroupLabel')} · ${t('settings.feedback.ngaThreadLabel')}`,
+      description: isChinese
+        ? `${t('settings.feedback.reportBugBtn')} · ${t('settings.feedback.emailLabel')} · ${t('settings.feedback.qqGroupLabel')} · ${t('settings.feedback.ngaThreadLabel')}`
+        : `${t('settings.feedback.reportBugBtn')} · ${t('settings.feedback.emailLabel')}`,
       badge: badgeMaintenance,
       keywords: [
         'feedback', 'bug', 'issue', 'report', 'feature', 'suggestion', 'email', 'mail',
-        'qq', 'group', 'nga', 'ngabbs', 'bbs', 'thread', 'forum', 'community', 'support', 'contact', 'github', 'diagnostics',
-        '反馈', '报错', '问题', '建议', '邮箱', '邮件', '联系', '交流群', '群号', '帖子', '讨论帖', '论坛', '诊断包', '环境摘要',
-        'フィードバック', '不具合', 'バグ', '要望', 'メール', '問い合わせ', 'コミュニティ', 'スレッド',
+        'community', 'support', 'contact', 'github', 'diagnostics',
+        ...(isChinese
+          ? ['qq', 'group', 'nga', 'ngabbs', 'bbs', 'thread', 'forum', '交流群', '群号', '帖子', '讨论帖', '论坛']
+          : []),
+        '反馈', '报错', '问题', '建议', '邮箱', '邮件', '联系', '诊断包', '环境摘要',
+        'フィードバック', '不具合', 'バグ', '要望', 'メール', '問い合わせ', 'コミュニティ',
       ],
       tab: 'experimental',
       subTab: 'maintenance',
@@ -598,11 +605,19 @@ function buildProfileItems(
 }
 
 export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): QuickSearchItem[] {
-  const { t, profiles, currentProfileId, isMac, isGreeEntry, engineConnected, displayProfileName } =
-    params
+  const {
+    t,
+    profiles,
+    currentProfileId,
+    isMac,
+    isGreeEntry,
+    engineConnected,
+    language = 'zh',
+    displayProfileName,
+  } = params
 
   return [
-    ...buildSettingsSectionItems(t, isGreeEntry),
+    ...buildSettingsSectionItems(t, isGreeEntry, language === 'zh'),
     ...buildPanelTabItems(t, isMac),
     ...buildQuickActionItems(t, engineConnected),
     ...buildProfileItems(t, profiles, currentProfileId, displayProfileName),

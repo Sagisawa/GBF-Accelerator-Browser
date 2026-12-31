@@ -84,7 +84,7 @@ body:
         1. 打开「设置 → 数据与维护 → 问题反馈与交流」，建议先开启 **Debug 模式（详尽日志）** 并复现一次问题；
         2. 点击 **导出脱敏诊断 JSON**（或在弹出的诊断窗口点击 **保存 JSON**），直接将 `.json` 文件拖入下方输入框（偶发或刚崩溃也可直接导出基础报告）。
         注：程序已对本机用户名路径和敏感字段做脱敏，但提交前仍请检查不含个人隐私。
-      placeholder: "将导出的 diagnostics-*.json 或截图直接拖放到此处..."
+      placeholder: "将导出的 gbf-debug-*.json 或截图直接拖放到此处..."
 
   - type: checkboxes
     id: checklist

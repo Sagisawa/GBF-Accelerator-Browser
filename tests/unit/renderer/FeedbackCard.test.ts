@@ -9,7 +9,12 @@ import type {
   FeedbackExportDiagnosticsResult,
   FeedbackOpenResult,
 } from '@shared/feedback'
-import { APP_FEEDBACK_EMAIL, APP_QQ_GROUP_NUMBER } from '@shared/types'
+import {
+  APP_FEEDBACK_EMAIL,
+  APP_QQ_GROUP_NUMBER,
+  DEFAULT_APP_SETTINGS,
+  type AppSettings,
+} from '@shared/types'
 import { useShellStore } from '@renderer/stores/shellStore'
 import FeedbackCard from '@renderer/views/settings/FeedbackCard.vue'
 
@@ -22,9 +27,12 @@ vi.mock('@renderer/i18n', () => ({
 describe('FeedbackCard.vue', () => {
   const mockShell = {
     setEngineLogStreamActive: vi.fn(),
-    patchAppSettings: vi.fn(async (_group: string, patch: Record<string, unknown>) => ({
-      ...patch,
-    })),
+    patchAppSettings: vi.fn(
+      async (_group: string, patch: Partial<AppSettings>): Promise<AppSettings> => ({
+        ...DEFAULT_APP_SETTINGS,
+        ...patch,
+      }),
+    ),
     openFeedbackTarget: vi.fn(async (): Promise<FeedbackOpenResult> => ({ ok: true })),
     copyFeedbackEnvSummary: vi.fn(
       async (): Promise<FeedbackCopyResult> => ({ ok: true, text: 'App: v1.10.0' }),
@@ -53,20 +61,18 @@ describe('FeedbackCard.vue', () => {
     delete (window as unknown as { gbfShell?: unknown }).gbfShell
   })
 
-  it('triggers GitHub bug/feature links, email, and contact copy actions with visual feedback', async () => {
+  it('shows all channels in zh locale and hides QQ/NGA regional channels in en and ja locales', async () => {
     vi.useFakeTimers()
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
-    store.appSettings.language = 'en'
+    store.appSettings.language = 'zh'
 
     const wrapper = mount(FeedbackCard, { global: { plugins: [pinia] } })
 
     expect(wrapper.text()).toContain(APP_FEEDBACK_EMAIL)
     expect(wrapper.text()).toContain(APP_QQ_GROUP_NUMBER)
     expect(wrapper.text()).toContain('ngabbs.com · tid=48001125')
-    // Non-zh UI shows Chinese channel badge
-    expect(wrapper.text()).toContain(translate('zh', 'settings.feedback.chineseChannelBadge'))
 
     await wrapper.get('[data-testid="feedback-github-bug-btn"]').trigger('click')
     await flushPromises()
@@ -110,6 +116,22 @@ describe('FeedbackCard.vue', () => {
     await flushPromises()
     expect(mockShell.copyFeedbackContact).toHaveBeenCalledWith('nga-thread')
 
+    // Switching to en or ja hides regional Chinese-only channels while keeping Email & GitHub
+    store.appSettings.language = 'en'
+    await nextTick()
+    expect(wrapper.find('[data-testid="feedback-copy-email-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="feedback-copy-qq-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="feedback-copy-nga-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="feedback-open-nga-btn"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(APP_QQ_GROUP_NUMBER)
+    expect(wrapper.text()).not.toContain('ngabbs.com')
+
+    store.appSettings.language = 'ja'
+    await nextTick()
+    expect(wrapper.find('[data-testid="feedback-copy-email-btn"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="feedback-copy-qq-btn"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="feedback-open-nga-btn"]').exists()).toBe(false)
+
     wrapper.unmount()
   })
 
@@ -118,22 +140,17 @@ describe('FeedbackCard.vue', () => {
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.appMeta = { ...store.appMeta, platform: 'darwin' }
-    const patchSpy = vi.spyOn(store, 'patchGeneralSettings').mockImplementation(async (patch) => {
-      if (patch.debugMode !== undefined) {
-        store.appSettings.debugMode = patch.debugMode
-      }
-      return store.appSettings
-    })
 
     const wrapper = mount(FeedbackCard, { global: { plugins: [pinia] } })
 
     expect(wrapper.find('[data-settings-section="debug-mode"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="feedback-debug-active-badge"]').exists()).toBe(false)
 
-    // Toggle Debug Mode on inside FeedbackCard
+    // Toggle Debug Mode on inside FeedbackCard (exercises full store -> gbfShell.patchAppSettings flow)
     await wrapper.get('[data-settings-section="debug-mode"] button[role="switch"]').trigger('click')
     await flushPromises()
-    expect(patchSpy).toHaveBeenCalledWith({ debugMode: true })
+    expect(mockShell.patchAppSettings).toHaveBeenCalledWith('general', { debugMode: true })
+    expect(store.appSettings.debugMode).toBe(true)
     expect(wrapper.find('[data-testid="feedback-debug-active-badge"]').exists()).toBe(true)
 
     await wrapper.get('[data-testid="feedback-export-diagnostics-btn"]').trigger('click')
@@ -179,7 +196,7 @@ describe('FeedbackCard.vue', () => {
 
     // Rejected IPC promises are caught and surfaced as an error notice without unhandled rejection
     mockShell.openFeedbackTarget.mockRejectedValueOnce(new Error('IPC channel closed'))
-    await wrapper.get('[data-testid="feedback-open-nga-btn"]').trigger('click')
+    await wrapper.get('[data-testid="feedback-open-email-btn"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-testid="feedback-notice"]').text()).toContain('IPC channel closed')
 
