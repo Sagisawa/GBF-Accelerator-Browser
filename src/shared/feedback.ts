@@ -79,7 +79,7 @@ export const GITHUB_BUG_PLATFORM_OPTIONS: Readonly<Record<FeedbackDistribution, 
 }
 
 export const GITHUB_BUG_GAME_ENTRY_OPTIONS = {
-  web: '网页端 (Mobage / DMM)',
+  web: '网页端 (Mobage / DMM / Yahoo)',
   steam: 'Steam 端',
   gree: 'GREE 移动 SP 端',
   na: '多入口 / 与入口无关 (N/A)',
