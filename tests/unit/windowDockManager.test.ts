@@ -3185,4 +3185,45 @@ describe('WindowDockManager matchAnchorHeightUntilCustom & height re-snap', () =
       vi.useRealTimers()
     }
   })
+
+  it('ignores macOS occlusion hide events while keeping explicit anchor and child hides intact', () => {
+    const dir = makeTempDir('dock-mac-occlusion-')
+    const mgr = new WindowDockManager({ profileDataDir: dir, platform: 'darwin' })
+
+    try {
+      const anchorWin = new MockBrowserWindow({ x: 600, y: 80, width: 320, height: 700 })
+      const panelWin = new MockBrowserWindow({ x: 95, y: 80, width: 505, height: 700 })
+
+      mgr.setAnchorWindow(anchorWin as unknown as Electron.BaseWindow)
+      mgr.registerWindow({
+        windowKey: 'toolPanel:main',
+        kind: 'toolPanel',
+        win: panelWin as unknown as Electron.BaseWindow,
+        defaultDockSide: 'left',
+        matchAnchorHeightWhenDocked: true,
+      })
+
+      // Simulated macOS occlusion on anchor window ('hide' while isVisible() === true)
+      anchorWin.emit('hide')
+      expect(panelWin.hide).not.toHaveBeenCalled()
+      expect(panelWin.isVisible()).toBe(true)
+
+      // Simulated macOS occlusion on docked child window ('hide' while isVisible() === true)
+      panelWin.emit('hide')
+      expect(panelWin.isVisible()).toBe(true)
+
+      // Explicit anchor hide flips isVisible() to false and MUST still hide docked child
+      // (confirming child was not stuck marked isHidden by the occlusion event above)
+      anchorWin.hide()
+      expect(panelWin.hide).toHaveBeenCalledTimes(1)
+      expect(panelWin.isVisible()).toBe(false)
+
+      // Explicit anchor show restores docked child
+      anchorWin.showInactive()
+      expect(panelWin.showInactive).toHaveBeenCalledTimes(1)
+      expect(panelWin.isVisible()).toBe(true)
+    } finally {
+      mgr.dispose()
+    }
+  })
 })

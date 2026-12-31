@@ -207,9 +207,16 @@ afterEach(() => {
 })
 
 describe('ToolPanelWindow', () => {
-  function createHarness(overrides?: { initialVisible?: boolean }) {
+  function createHarness(overrides?: {
+    initialVisible?: boolean
+    platform?: NodeJS.Platform
+    onBeforeSidePanelExpand?: () => void
+  }) {
     const dir = makeTempDir()
-    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const dockManager = new WindowDockManager({
+      profileDataDir: dir,
+      ...(overrides?.platform ? { platform: overrides.platform } : {}),
+    })
     const anchor = new MockBrowserWindow({ x: 200, y: 80, width: 520, height: 860 })
     anchor.visible = true
     dockManager.setAnchorWindow(anchor as unknown as Electron.BaseWindow)
@@ -244,6 +251,7 @@ describe('ToolPanelWindow', () => {
       navigateGame,
       onUserHidden,
       onPanelWidthCommitted,
+      onBeforeSidePanelExpand: overrides?.onBeforeSidePanelExpand,
     })
 
     return { dir, dockManager, anchor, panel, onUserHidden, onPanelWidthCommitted }
@@ -1158,6 +1166,67 @@ describe('ToolPanelWindow', () => {
     } finally {
       panel.dispose()
       dockManager.dispose()
+    }
+  })
+
+  it('keeps mounted side panel alive on macOS occlusion hide events while unmounting on explicit hide or minimize', () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    const onBeforeSidePanelExpand = vi.fn()
+    const { dockManager, panel } = createHarness({
+      initialVisible: true,
+      platform: 'darwin',
+      onBeforeSidePanelExpand,
+    })
+
+    try {
+      panel.show()
+      expect(onBeforeSidePanelExpand).not.toHaveBeenCalled()
+      panel.mountPrimarySidePanel(
+        'chrome-extension://ext-tarou/src/views/sidePanel/main.html',
+        {} as Electron.Session,
+      )
+      expect(onBeforeSidePanelExpand).toHaveBeenCalledTimes(1)
+      const panelWin = panel.getWindow() as unknown as InstanceType<typeof MockBrowserWindow>
+      const sideView = createdViews.at(-1)!
+      expect(panelWin.isVisible()).toBe(true)
+      expect(sideView.webContents.isDestroyed()).toBe(false)
+
+      // Simulated macOS NSWindowDidChangeOcclusionStateNotification: 'hide' fires with isVisible() === true
+      panelWin.emit('hide')
+      expect(sideView.webContents.close).not.toHaveBeenCalled()
+      expect(panel.getPrimarySidePanelWebContents()).not.toBeNull()
+
+      // Occlusion recovery emits 'show' while side panel is already mounted and must not re-fire expand hook
+      panelWin.emit('show')
+      expect(onBeforeSidePanelExpand).toHaveBeenCalledTimes(1)
+
+      // Explicit OS hide (win.hide(), Boss Key, or app.hide()): isVisible() becomes false before 'hide'
+      panelWin.hide()
+      expect(sideView.webContents.close).toHaveBeenCalledTimes(1)
+      expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+
+      // Remount and verify expand hook fires once and minimize still unmounts immediately
+      panel.show()
+      expect(onBeforeSidePanelExpand).toHaveBeenCalledTimes(2)
+      const remountedView = createdViews.at(-1)!
+      expect(remountedView).not.toBe(sideView)
+      panelWin.minimize()
+      expect(remountedView.webContents.close).toHaveBeenCalledTimes(1)
+      expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+
+      // Non-macOS platforms still unmount unconditionally on 'hide'
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      panelWin.restore()
+      panel.show()
+      const win32View = createdViews.at(-1)!
+      panelWin.emit('hide')
+      expect(win32View.webContents.close).toHaveBeenCalledTimes(1)
+      expect(panel.getPrimarySidePanelWebContents()).toBeNull()
+    } finally {
+      panel.dispose()
+      dockManager.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 })

@@ -97,10 +97,16 @@ export function orderRuntimesForBossKey<T extends { profileId: string }>(
   return action === 'hide' ? [...secondary, ...primary] : [...primary, ...secondary]
 }
 
-export interface BossKeyTargetWindow {
+export interface WindowVisibilityState {
   isDestroyed(): boolean
   isVisible(): boolean
   isMinimized(): boolean
+}
+
+export type WindowVisibilityProbe = Pick<WindowVisibilityState, 'isDestroyed'> &
+  Partial<Omit<WindowVisibilityState, 'isDestroyed'>>
+
+export interface BossKeyTargetWindow extends WindowVisibilityState {
   show(): void
   showInactive(): void
   hide(): void
@@ -118,7 +124,7 @@ export interface BossKeyWindowVisibility {
  * so Boss Key hide/restore must treat `isVisible() || isMinimized()` as present.
  */
 export function captureWindowBossKeyVisibility(
-  win: Pick<BossKeyTargetWindow, 'isDestroyed' | 'isVisible' | 'isMinimized'> | null | undefined,
+  win: WindowVisibilityState | null | undefined,
 ): BossKeyWindowVisibility {
   if (!win || win.isDestroyed()) {
     return { wasVisible: false, wasMinimized: false }
@@ -160,4 +166,20 @@ export function restoreWindowBossKeyVisibility(
   if (options.wasMinimized) {
     win.minimize()
   }
+}
+
+/**
+ * On macOS, Electron emits `'hide'` from `NSWindowDidChangeOcclusionStateNotification`
+ * whenever a window is completely covered by another window (such as a larger popup
+ * or download window), while `isVisible()` stays `true` and `isMinimized()` stays `false`.
+ * Explicit `win.hide()`, Boss Key, and `app.hide()` (Cmd+H) all flip `isVisible()` to `false`.
+ */
+export function isMacOcclusionHideEvent(
+  win: WindowVisibilityProbe | null | undefined,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  if (platform !== 'darwin' || !win || win.isDestroyed()) return false
+  if (typeof win.isVisible !== 'function' || !win.isVisible()) return false
+  if (typeof win.isMinimized === 'function' && win.isMinimized()) return false
+  return true
 }

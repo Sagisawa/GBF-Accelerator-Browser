@@ -28,6 +28,7 @@ import { applyOpacityToWindow } from './windowOpacityController'
 import { applyLocalWindowNavigationGuards, resolveLocalRendererUrl } from './localWindowNavigation'
 import {
   captureWindowBossKeyVisibility,
+  isMacOcclusionHideEvent,
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
 import type { DiagnosticsSink } from './diagnostics'
@@ -497,6 +498,10 @@ export class ToolPanelWindow {
       this.ensureSidePanelMountedWhenVisible()
     })
     win.on('hide', () => {
+      // On macOS, covering the panel with a larger popup (e.g. a download window) emits
+      // 'hide' while isVisible() stays true; unmounting would close the opener WebContentsView
+      // and tear down the child popup before the Save dialog appears.
+      if (isMacOcclusionHideEvent(win)) return
       this.unmountPrimarySidePanel(true)
     })
     win.on('minimize', () => {
@@ -735,7 +740,6 @@ export class ToolPanelWindow {
 
   private ensureSidePanelMountedWhenVisible(): void {
     if (!this.isPrimarySidePanelActiveMode()) return
-    this.options.onBeforeSidePanelExpand?.()
     if (!this.primarySidePanelView && this.primarySidePanelUrl && this.sidePanelSession) {
       this.mountPrimarySidePanel(this.primarySidePanelUrl, this.sidePanelSession)
     }

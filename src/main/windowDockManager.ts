@@ -20,6 +20,7 @@ import {
 } from '@shared/diagnostics'
 import type { DiagnosticsSink } from './diagnostics'
 import { clampWindowBoundsToWorkArea } from './gameViewport'
+import { isMacOcclusionHideEvent } from './lifecycle'
 import {
   attachMacChildWindow,
   detachMacChildWindow,
@@ -1520,6 +1521,7 @@ export class WindowDockManager {
       this.syncAllDockedWindows()
     }
     const onHide = (): void => {
+      if (isMacOcclusionHideEvent(win, this.platform)) return
       this.detachAllChildWindows()
       this.runWithSyncGuard(() => {
         for (const entry of this.managedWindows.values()) {
@@ -1998,6 +2000,7 @@ export class WindowDockManager {
     }
 
     const onChildHide = (): void => {
+      if (isMacOcclusionHideEvent(options.win, this.platform)) return
       const current = this.managedWindows.get(options.windowKey)
       if (current) {
         current.isHidden = true

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   captureWindowBossKeyVisibility,
   hasVisibleUserWindow,
+  isMacOcclusionHideEvent,
   isStaleRuntimeClose,
   orderRuntimesForBossKey,
   restoreWindowBossKeyVisibility,
@@ -200,5 +201,66 @@ describe('captureWindowBossKeyVisibility & restoreWindowBossKeyVisibility', () =
       wasVisible: false,
       wasMinimized: false,
     })
+  })
+})
+
+describe('isMacOcclusionHideEvent', () => {
+  it('returns true only on darwin for an alive, visible, non-minimized window', () => {
+    expect(
+      isMacOcclusionHideEvent(
+        {
+          isDestroyed: () => false,
+          isVisible: () => true,
+          isMinimized: () => false,
+        },
+        'darwin',
+      ),
+    ).toBe(true)
+
+    expect(
+      isMacOcclusionHideEvent(
+        {
+          isDestroyed: () => false,
+          isVisible: () => true,
+        },
+        'darwin',
+      ),
+    ).toBe(true)
+  })
+
+  it('returns false on non-darwin platforms or for missing, destroyed, hidden, or minimized windows', () => {
+    expect(
+      isMacOcclusionHideEvent(
+        { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false },
+        'win32',
+      ),
+    ).toBe(false)
+    expect(
+      isMacOcclusionHideEvent(
+        { isDestroyed: () => false, isVisible: () => true, isMinimized: () => false },
+        'linux',
+      ),
+    ).toBe(false)
+    expect(isMacOcclusionHideEvent(null, 'darwin')).toBe(false)
+    expect(isMacOcclusionHideEvent(undefined, 'darwin')).toBe(false)
+    expect(
+      isMacOcclusionHideEvent(
+        { isDestroyed: () => true, isVisible: () => true, isMinimized: () => false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isMacOcclusionHideEvent(
+        { isDestroyed: () => false, isVisible: () => false, isMinimized: () => false },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(
+      isMacOcclusionHideEvent(
+        { isDestroyed: () => false, isVisible: () => true, isMinimized: () => true },
+        'darwin',
+      ),
+    ).toBe(false)
+    expect(isMacOcclusionHideEvent({ isDestroyed: () => false }, 'darwin')).toBe(false)
   })
 })
