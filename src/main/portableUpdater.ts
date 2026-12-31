@@ -5,27 +5,55 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type {
+  PortableLayerKey,
+  PortableManifestExtraResource,
+  PortableManifestLayerInfo,
+  PortableUpdateManifest,
   UpdateInstallMode,
   UpdateProgressInfo,
   UpdateReleaseAssetInfo,
   UpdateReleaseAssetKind,
 } from '@shared/types'
+import {
+  EMPTY_SHA256,
+  MAX_ASAR_HEADER_BYTES,
+  WINDOWS_PORTABLE_ENGINE_BINARIES,
+  decodeStrictBase64,
+  isEngineBinaryFileName,
+  parseAsarHeaderJson,
+  type DecodedManifestAsar,
+} from './asarArchive'
+import {
+  inspectZipCentralDirectory,
+  isPlainObject,
+} from '../../scripts/lib/portable-archive-core.mjs'
+import { getRawFs } from './rawFs'
+
+export { WINDOWS_PORTABLE_ENGINE_BINARIES }
+
+export type WindowsPortablePatchMode = 'full' | 'resources-only'
+
+const PORTABLE_MANIFEST_RE =
+  /^portable-manifest-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
+const SINGLE_SEGMENT_ZIP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/i
+const VALID_LAYER_KEYS = new Set<PortableLayerKey>([
+  'code',
+  'fonts',
+  'deps',
+  'engine',
+  'static',
+])
+const REQUIRED_ELECTRON_RUNTIME_FILES = [
+  'resources.pak',
+  'chrome_100_percent.pak',
+  'v8_context_snapshot.bin',
+  'icudtl.dat',
+  'ffmpeg.dll',
+  path.join('locales', 'en-US.pak'),
+] as const
 
 const execFileAsync = promisify(execFile)
-
-function getRawFs(): typeof fs {
-  if (process.versions?.electron) {
-    try {
-      // Electron's patched `fs` virtualizes `.asar` archives and keeps handles cached;
-      // use `original-fs` so staging & cleanup of `unpacked/resources/app.asar` never hits EBUSY.
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      return require('original-fs') as typeof fs
-    } catch {
-      return fs
-    }
-  }
-  return fs
-}
 
 const TRUSTED_GITHUB_DOWNLOAD_HOSTS = new Set([
   'github.com',
@@ -116,10 +144,275 @@ export function isTrustedGithubDownloadUrl(
   }
 }
 
+/** Extracts the Electron version encoded in a portable manifest filename, if valid. */
+export function parsePortableManifestElectronVersion(name: string): string | null {
+  const match = PORTABLE_MANIFEST_RE.exec(name.trim())
+  return match ? match[1] : null
+}
+
+/**
+ * Validates the initial URL of a cross-repo patch asset (manifest or layer `.zip`).
+ * HTTP redirect hops are still checked separately by `isTrustedGithubDownloadUrl()`.
+ */
+export function isAllowedPatchAssetUrl(
+  rawUrl: string,
+  patchRepoUrl: string,
+  patchTagName: string,
+  extraAllowedOrigin?: string | null,
+): boolean {
+  if (!patchRepoUrl || !patchTagName) return false
+  if (!isTrustedGithubDownloadUrl(rawUrl, extraAllowedOrigin)) return false
+  let parsed: URL
+  let repoParsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+    repoParsed = new URL(patchRepoUrl.trim())
+  } catch {
+    return false
+  }
+  if (parsed.origin.toLowerCase() !== repoParsed.origin.toLowerCase()) return false
+  if (parsed.search || parsed.hash) return false
+  const repoBasePath = repoParsed.pathname.replace(/\/+$/, '').toLowerCase()
+  const downloadPrefix = `${repoBasePath}/releases/download/`
+  if (!parsed.pathname.toLowerCase().startsWith(downloadPrefix)) return false
+  const remainder = parsed.pathname.slice(downloadPrefix.length)
+  const segments = remainder.split('/')
+  if (segments.length !== 2 || !segments[0] || !segments[1]) return false
+  let decodedTag: string
+  let decodedFile: string
+  try {
+    decodedTag = decodeURIComponent(segments[0])
+    decodedFile = decodeURIComponent(segments[1]).trim()
+  } catch {
+    return false
+  }
+  if (decodedTag !== patchTagName) return false
+  if (
+    !decodedFile ||
+    decodedFile === '.' ||
+    decodedFile === '..' ||
+    decodedFile.includes('/') ||
+    decodedFile.includes('\\') ||
+    /[\0\r\n]/.test(decodedFile)
+  ) {
+    return false
+  }
+  return true
+}
+
+/** Verifies the local portable installation has the core Electron runtime files before patching. */
+export function hasCompleteElectronRuntime(
+  targetDir: string,
+  exeName: string,
+  existsSyncFn: (p: string) => boolean = fs.existsSync,
+): boolean {
+  if (!targetDir || !exeName) return false
+  if (!existsSyncFn(path.join(targetDir, exeName))) return false
+  return REQUIRED_ELECTRON_RUNTIME_FILES.every((rel) => existsSyncFn(path.join(targetDir, rel)))
+}
+
+function isSafePosixRelativePath(relPath: string): boolean {
+  if (!relPath || relPath.startsWith('/') || /[\0\r\n\\]/.test(relPath)) return false
+  if (/^[A-Za-z]:/.test(relPath)) return false
+  const segments = relPath.split('/')
+  return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..')
+}
+
+function isReservedExtraResourcePath(posixRelPath: string): boolean {
+  const lower = posixRelPath.toLowerCase()
+  const base = path.posix.basename(lower)
+  return (
+    lower === 'app.asar' ||
+    lower === 'app-update.yml' ||
+    lower.startsWith('app.asar.unpacked/') ||
+    base === 'elevate.exe' ||
+    base === '.engine-meta.json'
+  )
+}
+
+/**
+ * Validates a downloaded portable update manifest and returns both the normalized manifest
+ * and its pre-parsed ASAR header so downstream planning/rebuilding avoid redundant Base64
+ * decoding and JSON parsing. Throws on any anomaly (fail-closed).
+ */
+export function parseAndValidatePortableManifest(
+  raw: unknown,
+  expected: { appVersion: string; electronVersion: string },
+): { manifest: PortableUpdateManifest; decodedAsar: DecodedManifestAsar } {
+  if (!isPlainObject(raw)) {
+    throw new Error('Portable manifest must be a JSON object')
+  }
+  if (raw.schemaVersion !== 1) {
+    throw new Error(`Unsupported portable manifest schemaVersion: ${String(raw.schemaVersion)}`)
+  }
+  if (raw.platform !== 'win32' || raw.arch !== 'x64') {
+    throw new Error('Portable manifest target platform/arch mismatch')
+  }
+  if (typeof raw.appVersion !== 'string' || raw.appVersion !== expected.appVersion) {
+    throw new Error('Portable manifest appVersion mismatch')
+  }
+  if (
+    typeof raw.electronVersion !== 'string' ||
+    raw.electronVersion !== expected.electronVersion
+  ) {
+    throw new Error('Portable manifest electronVersion mismatch')
+  }
+
+  if (!isPlainObject(raw.asar)) {
+    throw new Error('Portable manifest is missing asar descriptor')
+  }
+  const asarSha =
+    typeof raw.asar.sha256 === 'string' && SHA256_HEX_RE.test(raw.asar.sha256)
+      ? raw.asar.sha256.toLowerCase()
+      : ''
+  if (!asarSha) {
+    throw new Error('Portable manifest asar.sha256 is invalid')
+  }
+  const asarSize = raw.asar.size
+  if (typeof asarSize !== 'number' || !Number.isSafeInteger(asarSize) || asarSize <= 0) {
+    throw new Error('Portable manifest asar.size is invalid')
+  }
+  const headerJsonBase64 = raw.asar.headerJsonBase64
+  if (typeof headerJsonBase64 !== 'string' || !headerJsonBase64) {
+    throw new Error('Portable manifest asar.headerJsonBase64 is missing')
+  }
+  const headerJsonBytes = decodeStrictBase64(headerJsonBase64, MAX_ASAR_HEADER_BYTES)
+  const parsedAsar = parseAsarHeaderJson(headerJsonBytes, asarSize)
+
+  const requiredLayers = new Set<PortableLayerKey>()
+  for (const entry of parsedAsar.files) {
+    if (entry.size > 0) {
+      requiredLayers.add(entry.layer)
+    }
+  }
+
+  if (!Array.isArray(raw.extraResources)) {
+    throw new Error('Portable manifest extraResources must be an array')
+  }
+  const extraResources: PortableManifestExtraResource[] = []
+  const seenLower = new Set<string>()
+  let hasEngineBinary = false
+  for (const item of raw.extraResources) {
+    if (!isPlainObject(item)) {
+      throw new Error('Portable manifest extraResource entry must be an object')
+    }
+    const relPath = typeof item.path === 'string' ? item.path : ''
+    if (!isSafePosixRelativePath(relPath) || isReservedExtraResourcePath(relPath)) {
+      throw new Error(`Portable manifest contains invalid extraResource path: ${relPath}`)
+    }
+    const lower = relPath.toLowerCase()
+    if (seenLower.has(lower)) {
+      throw new Error(`Portable manifest contains duplicate extraResource path: ${relPath}`)
+    }
+    seenLower.add(lower)
+
+    const size = item.size
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+      throw new Error(`Portable manifest extraResource has invalid size: ${relPath}`)
+    }
+    const sha256 =
+      typeof item.sha256 === 'string' && SHA256_HEX_RE.test(item.sha256)
+        ? item.sha256.toLowerCase()
+        : ''
+    if (!sha256) {
+      throw new Error(`Portable manifest extraResource has invalid sha256: ${relPath}`)
+    }
+    if (size === 0 && sha256 !== EMPTY_SHA256) {
+      throw new Error(`Zero-byte portable manifest extraResource has non-empty sha256: ${relPath}`)
+    }
+    const layer = item.layer
+    if (layer !== 'engine' && layer !== 'static') {
+      throw new Error(`Portable manifest extraResource has invalid layer: ${relPath}`)
+    }
+    const isUnderEngine = lower.startsWith('engine/')
+    if ((layer === 'engine') !== isUnderEngine) {
+      throw new Error(`Portable manifest extraResource layer mismatch: ${relPath}`)
+    }
+    if (layer === 'engine' && isEngineBinaryFileName(path.posix.basename(relPath))) {
+      hasEngineBinary = true
+    }
+    requiredLayers.add(layer)
+    extraResources.push({ path: relPath, size, sha256, layer })
+  }
+  if (!hasEngineBinary) {
+    throw new Error('Portable manifest extraResources is missing an engine binary')
+  }
+
+  if (!isPlainObject(raw.layers)) {
+    throw new Error('Portable manifest layers must be an object')
+  }
+  const layers: Partial<Record<PortableLayerKey, PortableManifestLayerInfo>> = {}
+  for (const [key, value] of Object.entries(raw.layers)) {
+    if (!VALID_LAYER_KEYS.has(key as PortableLayerKey)) {
+      throw new Error(`Portable manifest declares unknown layer: ${key}`)
+    }
+    if (!isPlainObject(value)) {
+      throw new Error(`Portable manifest layer descriptor must be an object: ${key}`)
+    }
+    const file = typeof value.file === 'string' ? value.file : ''
+    if (!SINGLE_SEGMENT_ZIP_RE.test(file) || file.includes('..')) {
+      throw new Error(`Portable manifest layer has unsafe archive filename: ${file}`)
+    }
+    const size = value.size
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0) {
+      throw new Error(`Portable manifest layer has invalid size: ${key}`)
+    }
+    const sha256 =
+      typeof value.sha256 === 'string' && SHA256_HEX_RE.test(value.sha256)
+        ? value.sha256.toLowerCase()
+        : ''
+    if (!sha256) {
+      throw new Error(`Portable manifest layer has invalid sha256: ${key}`)
+    }
+    layers[key as PortableLayerKey] = { file, size, sha256 }
+  }
+
+  for (const layerKey of requiredLayers) {
+    if (!layers[layerKey]) {
+      throw new Error(`Portable manifest is missing required layer: ${layerKey}`)
+    }
+  }
+
+  return {
+    manifest: {
+      schemaVersion: 1,
+      appVersion: raw.appVersion,
+      platform: 'win32',
+      arch: 'x64',
+      electronVersion: raw.electronVersion,
+      asar: {
+        sha256: asarSha,
+        size: asarSize,
+        headerJsonBase64,
+      },
+      extraResources,
+      layers,
+    },
+    decodedAsar: {
+      headerJsonBytes,
+      parsed: parsedAsar,
+    },
+  }
+}
+
+/**
+ * Strictly validates a downloaded portable update manifest against the expected app/Electron
+ * versions and ASAR structural invariants. Throws on any anomaly (fail-closed).
+ */
+export function validatePortableManifest(
+  raw: unknown,
+  expected: { appVersion: string; electronVersion: string },
+): PortableUpdateManifest {
+  return parseAndValidatePortableManifest(raw, expected).manifest
+}
+
 function classifyAssetKind(name: string): UpdateReleaseAssetKind | null {
   const lower = name.toLowerCase()
   if (IGNORED_ASSET_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
     return null
+  }
+  if (parsePortableManifestElectronVersion(name)) {
+    return 'win-portable-manifest'
   }
   if (/setup.*\.exe$/i.test(lower)) {
     return 'nsis'
@@ -177,12 +470,15 @@ export function classifyReleaseAssets(
     const size = typeof record.size === 'number' && Number.isFinite(record.size) && record.size >= 0
       ? record.size
       : 0
+    const electronVersion =
+      kind === 'win-portable-manifest' ? parsePortableManifestElectronVersion(name) : undefined
     result.push({
       name,
       url,
       size,
       sha256: parseSha256Digest(record.digest),
       kind,
+      ...(electronVersion ? { electronVersion } : {}),
     })
   }
   return result
@@ -201,12 +497,29 @@ export function pickPreferredAsset(
     platform: NodeJS.Platform
     arch: string
     installMode: UpdateInstallMode
+    currentElectronVersion?: string | null
+    hasCompleteRuntime?: boolean
   },
 ): UpdateReleaseAssetInfo | null {
   if (assets.length === 0 || options.installMode === 'none') {
     return null
   }
   if (options.platform === 'win32') {
+    if (
+      options.installMode === 'portable' &&
+      options.arch === 'x64' &&
+      options.currentElectronVersion &&
+      options.hasCompleteRuntime === true
+    ) {
+      const manifestAsset = assets.find(
+        (a) =>
+          a.kind === 'win-portable-manifest' &&
+          a.electronVersion === options.currentElectronVersion,
+      )
+      if (manifestAsset) {
+        return manifestAsset
+      }
+    }
     const targetKind: UpdateReleaseAssetKind =
       options.installMode === 'nsis' ? 'nsis' : 'win-zip'
     return assets.find((a) => a.kind === targetKind) ?? null
@@ -248,27 +561,6 @@ export function allocateUniqueFilePath(
   return path.join(dir, `${stem}-${Date.now()}${ext}`)
 }
 
-const EOCD_SIGNATURE = 0x06054b50
-const CENTRAL_DIRECTORY_SIGNATURE = 0x02014b50
-const EOCD_MIN_SIZE = 22
-const MAX_EOCD_SEARCH = 65_557
-const MAX_ZIP_ENTRIES = 20_000
-const MAX_ZIP_TOTAL_UNCOMPRESSED = 1.5 * 1024 * 1024 * 1024
-const MAX_CENTRAL_DIRECTORY_BYTES = 32 * 1024 * 1024
-
-function normalizeZipEntryName(raw: string): string {
-  return raw.replace(/\\/g, '/')
-}
-
-/** Rejects one central-directory file name: traversal, absolute paths, drive letters. */
-function isUnsafeZipEntryName(name: string): boolean {
-  if (!name || /[\0\r\n]/.test(name)) return true
-  const normalized = normalizeZipEntryName(name)
-  if (normalized.startsWith('/')) return true
-  if (/^[A-Za-z]:/.test(normalized)) return true
-  return normalized.split('/').some((segment) => segment === '..')
-}
-
 /**
  * Pure-Node ZIP Central Directory validation run before any extraction tool sees the file.
  *
@@ -277,89 +569,7 @@ function isUnsafeZipEntryName(name: string): boolean {
  * (fail closed instead of guessing).
  */
 export function validatePortableZipArchive(zipPath: string): void {
-  const stat = fs.statSync(zipPath)
-  if (!stat.isFile() || stat.size < EOCD_MIN_SIZE) {
-    throw new Error('Update archive is not a valid ZIP file')
-  }
-  const tailSize = Math.min(stat.size, MAX_EOCD_SEARCH)
-  const tail = Buffer.alloc(tailSize)
-  const tailFd = fs.openSync(zipPath, 'r')
-  try {
-    fs.readSync(tailFd, tail, 0, tailSize, stat.size - tailSize)
-  } finally {
-    fs.closeSync(tailFd)
-  }
-
-  let eocdOffset = -1
-  for (let i = tail.length - EOCD_MIN_SIZE; i >= 0; i -= 1) {
-    if (tail.readUInt32LE(i) === EOCD_SIGNATURE) {
-      eocdOffset = i
-      break
-    }
-  }
-  if (eocdOffset < 0) {
-    throw new Error('Update archive is missing its ZIP central directory')
-  }
-
-  const entryCount = tail.readUInt16LE(eocdOffset + 10)
-  const centralDirSize = tail.readUInt32LE(eocdOffset + 12)
-  const centralDirOffset = tail.readUInt32LE(eocdOffset + 16)
-  if (entryCount === 0xffff || centralDirSize === 0xffffffff || centralDirOffset === 0xffffffff) {
-    throw new Error('ZIP64 update archives are not supported')
-  }
-  if (entryCount > MAX_ZIP_ENTRIES) {
-    throw new Error(`Update archive contains too many entries (${entryCount})`)
-  }
-  if (
-    centralDirSize > MAX_CENTRAL_DIRECTORY_BYTES ||
-    centralDirOffset + centralDirSize > stat.size
-  ) {
-    throw new Error('Update archive central directory is out of bounds')
-  }
-
-  const directory = Buffer.alloc(centralDirSize)
-  if (centralDirSize > 0) {
-    const dirFd = fs.openSync(zipPath, 'r')
-    try {
-      fs.readSync(dirFd, directory, 0, centralDirSize, centralDirOffset)
-    } finally {
-      fs.closeSync(dirFd)
-    }
-  }
-
-  let offset = 0
-  let totalUncompressed = 0
-  for (let index = 0; index < entryCount; index += 1) {
-    if (offset + 46 > directory.length) {
-      throw new Error('Update archive central directory is truncated')
-    }
-    if (directory.readUInt32LE(offset) !== CENTRAL_DIRECTORY_SIGNATURE) {
-      throw new Error('Update archive central directory is malformed')
-    }
-    const uncompressedSize = directory.readUInt32LE(offset + 24)
-    const fileNameLength = directory.readUInt16LE(offset + 28)
-    const extraLength = directory.readUInt16LE(offset + 30)
-    const commentLength = directory.readUInt16LE(offset + 32)
-    const externalAttributes = directory.readUInt32LE(offset + 38)
-    const nameStart = offset + 46
-    const nameEnd = nameStart + fileNameLength
-    if (nameEnd > directory.length) {
-      throw new Error('Update archive central directory is truncated')
-    }
-    const name = directory.subarray(nameStart, nameEnd).toString('utf8')
-    if (isUnsafeZipEntryName(name)) {
-      throw new Error('Update archive contains an unsafe entry path')
-    }
-    const unixMode = (externalAttributes >>> 16) & 0o170000
-    if (unixMode === 0o120000) {
-      throw new Error('Update archive contains a symbolic link entry')
-    }
-    totalUncompressed += uncompressedSize
-    if (totalUncompressed > MAX_ZIP_TOTAL_UNCOMPRESSED) {
-      throw new Error('Update archive expands beyond the allowed size')
-    }
-    offset = nameEnd + extraLength + commentLength
-  }
+  inspectZipCentralDirectory(zipPath, { fsImpl: fs })
 }
 
 export interface DownloadAssetOptions {
@@ -400,6 +610,10 @@ export async function fetchTrustedWithManualRedirects(options: {
       signal: options.signal,
     })
     if (resp.status < 300 || resp.status >= 400) {
+      if (resp.url && options.validateFinalUrl && !options.validateFinalUrl(resp.url)) {
+        void resp.body?.cancel().catch(() => {})
+        throw new Error('Download redirected to an untrusted host')
+      }
       return resp
     }
     const location = resp.headers.get('location')
@@ -625,28 +839,26 @@ export async function downloadAssetToFile(
   }
 }
 
-export async function stageWindowsPortableZip(options: {
+async function extractZipWithFallback(options: {
   zipPath: string
-  stagingDir: string
-  expectedExeName: string
+  destDir: string
   execFileFn?: ExecFileFn
   signal?: AbortSignal
-}): Promise<{ unpackedRootDir: string; exeName: string }> {
+}): Promise<void> {
   const execFn = options.execFileFn ?? defaultExecFile
   const rawFs = getRawFs()
   // Never hand an unparsed archive to an extraction tool: reject traversal, symlinks,
   // oversized expansions and malformed directories first.
   validatePortableZipArchive(options.zipPath)
-  const unpackedDir = path.join(options.stagingDir, 'unpacked')
-  await rawFs.promises.rm(unpackedDir, { recursive: true, force: true })
-  await rawFs.promises.mkdir(unpackedDir, { recursive: true })
+  await rawFs.promises.rm(options.destDir, { recursive: true, force: true })
+  await rawFs.promises.mkdir(options.destDir, { recursive: true })
 
   if (options.signal?.aborted) {
     throw new DOMException('Update staging aborted', 'AbortError')
   }
 
   try {
-    await execFn('tar.exe', ['-xf', options.zipPath, '-C', unpackedDir], {
+    await execFn('tar.exe', ['-xf', options.zipPath, '-C', options.destDir], {
       windowsHide: true,
       timeout: 180_000,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -656,10 +868,10 @@ export async function stageWindowsPortableZip(options: {
       throw new DOMException('Update staging aborted', 'AbortError')
     }
     // A partially extracted tar.exe run must not survive into the PowerShell fallback.
-    await rawFs.promises.rm(unpackedDir, { recursive: true, force: true })
-    await rawFs.promises.mkdir(unpackedDir, { recursive: true })
+    await rawFs.promises.rm(options.destDir, { recursive: true, force: true })
+    await rawFs.promises.mkdir(options.destDir, { recursive: true })
     const safeZipPath = assertSafeScriptPath(options.zipPath, 'zipPath')
-    const safeDestination = assertSafeScriptPath(unpackedDir, 'stagingDir')
+    const safeDestination = assertSafeScriptPath(options.destDir, 'stagingDir')
     // Paths travel through the environment so no value is ever interpolated into
     // PowerShell source (PowerShell 5.1 also treats Unicode quotes as delimiters).
     const psCmd =
@@ -675,6 +887,33 @@ export async function stageWindowsPortableZip(options: {
       },
     )
   }
+}
+
+/** Validates and extracts a single portable layer archive into an isolated directory. */
+export async function extractValidatedLayerZip(options: {
+  zipPath: string
+  destDir: string
+  execFileFn?: ExecFileFn
+  signal?: AbortSignal
+}): Promise<void> {
+  await extractZipWithFallback(options)
+}
+
+export async function stageWindowsPortableZip(options: {
+  zipPath: string
+  stagingDir: string
+  expectedExeName: string
+  execFileFn?: ExecFileFn
+  signal?: AbortSignal
+}): Promise<{ unpackedRootDir: string; exeName: string }> {
+  const rawFs = getRawFs()
+  const unpackedDir = path.join(options.stagingDir, 'unpacked')
+  await extractZipWithFallback({
+    zipPath: options.zipPath,
+    destDir: unpackedDir,
+    execFileFn: options.execFileFn,
+    signal: options.signal,
+  })
 
   let rootDir = unpackedDir
   const topEntries = await rawFs.promises.readdir(unpackedDir, { withFileTypes: true })
@@ -729,6 +968,7 @@ export function buildWindowsPortableSwapScript(options: {
   unpackedDir: string
   stagingDir: string
   exeName: string
+  patchMode?: WindowsPortablePatchMode
 }): string {
   if (!Number.isInteger(options.pid) || options.pid <= 0) {
     throw new Error('Invalid process PID')
@@ -750,8 +990,9 @@ export function buildWindowsPortableSwapScript(options: {
     throw new Error('Invalid executable name')
   }
   const exeName = escapePowerShellSingleQuoted(exeNameRaw)
+  const patchMode: WindowsPortablePatchMode = options.patchMode ?? 'full'
 
-  return [
+  const headerLines = [
     "$ErrorActionPreference = 'Stop'",
     `$TargetPid = ${options.pid}`,
     `$TargetDir = '${targetDir}'`,
@@ -775,33 +1016,79 @@ export function buildWindowsPortableSwapScript(options: {
     '    Start-Sleep -Milliseconds 250',
     '  }',
     '  Start-Sleep -Milliseconds 400',
-    "  if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force }",
-    '  New-Item -ItemType Directory -Path $BackupDir | Out-Null',
-    "  foreach ($sub in @('resources', 'locales')) {",
-    '    $src = Join-Path $TargetDir $sub',
-    '    if (Test-Path -LiteralPath $src) {',
-    '      & robocopy.exe $src (Join-Path $BackupDir $sub) /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
-    '      if ($LASTEXITCODE -ge 8) { throw "backup $sub failed: $LASTEXITCODE" }',
-    '    }',
-    '  }',
-    '  Get-ChildItem -LiteralPath $TargetDir -File | Where-Object { $_.Name -notlike \'_update_*\' } | ForEach-Object {',
-    '    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $BackupDir $_.Name) -Force',
-    '  }',
-    '  $SwapStarted = $true',
-    "  $resSrc = Join-Path $UnpackedDir 'resources'",
-    "  $resDst = Join-Path $TargetDir 'resources'",
-    '  if (Test-Path -LiteralPath $resSrc) {',
-    '    & robocopy.exe $resSrc $resDst /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
-    '    if ($LASTEXITCODE -ge 8) { throw "robocopy resources failed: $LASTEXITCODE" }',
-    '  }',
-    "  $locSrc = Join-Path $UnpackedDir 'locales'",
-    "  $locDst = Join-Path $TargetDir 'locales'",
-    '  if (Test-Path -LiteralPath $locSrc) {',
-    '    & robocopy.exe $locSrc $locDst /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
-    '    if ($LASTEXITCODE -ge 8) { throw "robocopy locales failed: $LASTEXITCODE" }',
-    '  }',
-    '  & robocopy.exe $UnpackedDir $TargetDir /E /R:8 /W:1 /XD data resources locales _update_backup /NFL /NDL /NJH /NJS /NP | Out-Null',
-    '  if ($LASTEXITCODE -ge 8) { throw "robocopy root failed: $LASTEXITCODE" }',
+  ]
+
+  const swapBodyLines =
+    patchMode === 'resources-only'
+      ? [
+          "  $resSrc = Join-Path $UnpackedDir 'resources'",
+          "  $resDst = Join-Path $TargetDir 'resources'",
+          "  if (-not (Test-Path -LiteralPath $resSrc) -or -not (Test-Path -LiteralPath (Join-Path $resSrc 'app.asar'))) {",
+          "    throw 'Staged resources/app.asar is missing'",
+          '  }',
+          "  if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force }",
+          '  New-Item -ItemType Directory -Path $BackupDir | Out-Null',
+          '  if (Test-Path -LiteralPath $resDst) {',
+          "    & robocopy.exe $resDst (Join-Path $BackupDir 'resources') /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null",
+          '    if ($LASTEXITCODE -ge 8) { throw "backup resources failed: $LASTEXITCODE" }',
+          '  }',
+          '  $SwapStarted = $true',
+          '  & robocopy.exe $resSrc $resDst /MIR /XF app-update.yml /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '  if ($LASTEXITCODE -ge 8) { throw "robocopy resources failed: $LASTEXITCODE" }',
+        ]
+      : [
+          "  if (Test-Path -LiteralPath $BackupDir) { Remove-Item -LiteralPath $BackupDir -Recurse -Force }",
+          '  New-Item -ItemType Directory -Path $BackupDir | Out-Null',
+          "  foreach ($sub in @('resources', 'locales')) {",
+          '    $src = Join-Path $TargetDir $sub',
+          '    if (Test-Path -LiteralPath $src) {',
+          '      & robocopy.exe $src (Join-Path $BackupDir $sub) /E /R:2 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '      if ($LASTEXITCODE -ge 8) { throw "backup $sub failed: $LASTEXITCODE" }',
+          '    }',
+          '  }',
+          '  Get-ChildItem -LiteralPath $TargetDir -File | Where-Object { $_.Name -notlike \'_update_*\' } | ForEach-Object {',
+          '    Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $BackupDir $_.Name) -Force',
+          '  }',
+          '  $SwapStarted = $true',
+          "  $resSrc = Join-Path $UnpackedDir 'resources'",
+          "  $resDst = Join-Path $TargetDir 'resources'",
+          '  if (Test-Path -LiteralPath $resSrc) {',
+          '    & robocopy.exe $resSrc $resDst /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '    if ($LASTEXITCODE -ge 8) { throw "robocopy resources failed: $LASTEXITCODE" }',
+          '  }',
+          "  $locSrc = Join-Path $UnpackedDir 'locales'",
+          "  $locDst = Join-Path $TargetDir 'locales'",
+          '  if (Test-Path -LiteralPath $locSrc) {',
+          '    & robocopy.exe $locSrc $locDst /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '    if ($LASTEXITCODE -ge 8) { throw "robocopy locales failed: $LASTEXITCODE" }',
+          '  }',
+          '  & robocopy.exe $UnpackedDir $TargetDir /E /R:8 /W:1 /XD data resources locales _update_backup /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '  if ($LASTEXITCODE -ge 8) { throw "robocopy root failed: $LASTEXITCODE" }',
+        ]
+
+  const rollbackLines =
+    patchMode === 'resources-only'
+      ? [
+          "      $backupSub = Join-Path $BackupDir 'resources'",
+          '      if (Test-Path -LiteralPath $backupSub) {',
+          "        & robocopy.exe $backupSub (Join-Path $TargetDir 'resources') /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null",
+          '      }',
+        ]
+      : [
+          "      foreach ($sub in @('resources', 'locales')) {",
+          '        $backupSub = Join-Path $BackupDir $sub',
+          '        if (Test-Path -LiteralPath $backupSub) {',
+          '          & robocopy.exe $backupSub (Join-Path $TargetDir $sub) /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
+          '        }',
+          '      }',
+          '      Get-ChildItem -LiteralPath $BackupDir -File | ForEach-Object {',
+          '        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force',
+          '      }',
+        ]
+
+  return [
+    ...headerLines,
+    ...swapBodyLines,
     '  if (Test-Path -LiteralPath $StagingDir) {',
     '    Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue',
     '  }',
@@ -811,15 +1098,7 @@ export function buildWindowsPortableSwapScript(options: {
     '} catch {',
     '  try {',
     '    if ($SwapStarted -and (Test-Path -LiteralPath $BackupDir)) {',
-    "      foreach ($sub in @('resources', 'locales')) {",
-    '        $backupSub = Join-Path $BackupDir $sub',
-    '        if (Test-Path -LiteralPath $backupSub) {',
-    '          & robocopy.exe $backupSub (Join-Path $TargetDir $sub) /MIR /R:8 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null',
-    '        }',
-    '      }',
-    '      Get-ChildItem -LiteralPath $BackupDir -File | ForEach-Object {',
-    '        Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $TargetDir $_.Name) -Force',
-    '      }',
+    ...rollbackLines,
     '    } elseif (Test-Path -LiteralPath $BackupDir) {',
     '      Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue',
     '    }',
@@ -844,6 +1123,7 @@ export function launchWindowsPortableSwapper(options: {
   unpackedDir: string
   stagingDir: string
   exeName: string
+  patchMode?: WindowsPortablePatchMode
 }): string {
   const scriptContent = buildWindowsPortableSwapScript(options)
   const scriptPath = path.join(

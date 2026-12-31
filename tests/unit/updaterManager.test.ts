@@ -2145,3 +2145,490 @@ describe('GitHub web fallback enrichment (Atom + expanded_assets)', () => {
     mgr.dispose()
   })
 })
+
+describe('UpdaterManager layered portable patch orchestration', () => {
+  const portableDir = process.platform === 'win32' ? 'D:\\Portable' : '/mock/portable'
+  const portableExe = path.join(portableDir, 'GBF Accelerator Browser.exe')
+  const mkRuntimeExists = (appDir: string) => {
+    const set = new Set([
+      path.join(appDir, 'GBF Accelerator Browser.exe'),
+      path.join(appDir, 'resources.pak'),
+      path.join(appDir, 'chrome_100_percent.pak'),
+      path.join(appDir, 'v8_context_snapshot.bin'),
+      path.join(appDir, 'icudtl.dat'),
+      path.join(appDir, 'ffmpeg.dll'),
+      path.join(appDir, 'locales', 'en-US.pak'),
+    ])
+    return (p: string) => set.has(p)
+  }
+
+  it('issues zero asset-repo requests for NSIS, macOS, download-only, non-x64, up-to-date, incomplete runtime, or customFeedUrl', async () => {
+    const baseMainLatest = (tag = 'v1.9.0') =>
+      new Response(
+        JSON.stringify({
+          tag_name: tag,
+          published_at: '2027-01-01T00:00:00Z',
+          body: 'notes',
+          assets: [
+            {
+              name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+              browser_download_url:
+                'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip',
+              size: 1000,
+              digest: `sha256:${'a'.repeat(64)}`,
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+
+    const cases: Array<Record<string, unknown>> = [
+      { platform: 'darwin', arch: 'arm64', isDirWritableFn: () => true },
+      { platform: 'win32', arch: 'x64', isDirWritableFn: () => false }, // download-only
+      { platform: 'win32', arch: 'arm64', isDirWritableFn: () => true },
+      { platform: 'win32', arch: 'x64', isDirWritableFn: () => true, fsExistsSync: () => false }, // incomplete runtime
+      { platform: 'win32', arch: 'x64', isDirWritableFn: () => true, tag: 'v1.8.0' }, // up to date
+    ]
+
+    for (const c of cases) {
+      const requested: string[] = []
+      const mgr = new UpdaterManager({
+        currentVersion: '1.8.0',
+        isPackaged: true,
+        execPath: portableExe,
+        userDataPath: path.join(portableDir, 'data'),
+        electronVersion: '45.8.3',
+        fsExistsSync: (c.fsExistsSync as ((p: string) => boolean) | undefined) ?? mkRuntimeExists(portableDir),
+        fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'not-now',
+        fetchFn: (async (url: string | URL | Request) => {
+          requested.push(String(url))
+          return baseMainLatest((c.tag as string) ?? 'v1.9.0')
+        }) as typeof fetch,
+        ...c,
+      })
+      await mgr.checkForUpdates({ manual: true })
+      expect(requested.some((u) => u.includes('GBF-Accelerator-Assets'))).toBe(false)
+      mgr.dispose()
+    }
+
+    // NSIS mode & customFeedUrl also never query the asset repo.
+    const nsisRequested: string[] = []
+    const adapter = new MockAutoUpdater()
+    const nsisMgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: 'C:\\App\\GBF.exe',
+      resourcesPath: 'C:\\App\\resources',
+      customFeedUrl: 'http://127.0.0.1:9999/feed',
+      electronVersion: '45.8.3',
+      updaterAdapter: adapter,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      fetchFn: (async (url: string | URL | Request) => {
+        nsisRequested.push(String(url))
+        return baseMainLatest()
+      }) as typeof fetch,
+    })
+    await nsisMgr.checkForUpdates({ manual: true })
+    expect(nsisRequested.some((u) => u.includes('GBF-Accelerator-Assets'))).toBe(false)
+    nsisMgr.dispose()
+  })
+
+  it('probes SHA256SUMS.txt directly (0 api.github.com patch calls) even after main repo 429 web fallback, and hides .json from availableAssets', async () => {
+    const manifestName = 'portable-manifest-electron45.8.3.json'
+    const manifestSha = 'b'.repeat(64)
+    const calls: string[] = []
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: portableExe,
+      userDataPath: os.tmpdir(),
+      electronVersion: '45.8.3',
+      fsExistsSync: mkRuntimeExists(portableDir),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        calls.push(u)
+        if (u === 'https://api.github.com/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest') {
+          return new Response('rate limit', { status: 429 })
+        }
+        if (u === 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/latest') {
+          return new Response(
+            JSON.stringify({ tag_name: 'v1.9.0', published_at: '2027-01-01T00:00:00Z', body: 'notes' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        if (u.includes('/releases/expanded_assets/v1.9.0')) {
+          return new Response(
+            `<ul><li><a href="/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip">zip</a> sha256:${'a'.repeat(64)}</li></ul>`,
+            { status: 200, headers: { 'Content-Type': 'text/html' } },
+          )
+        }
+        if (u === 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.9.0/SHA256SUMS.txt') {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://objects.githubusercontent.com/assets/SHA256SUMS.txt' },
+          })
+        }
+        if (u === 'https://objects.githubusercontent.com/assets/SHA256SUMS.txt') {
+          return new Response(`${manifestSha} *${manifestName}\n`, { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const state = await mgr.checkForUpdates({ manual: true })
+    expect(state.selectedAsset).toMatchObject({
+      kind: 'win-portable-manifest',
+      name: manifestName,
+      sha256: manifestSha,
+      electronVersion: '45.8.3',
+    })
+    expect(state.availableAssets).toHaveLength(1)
+    expect(state.availableAssets[0].kind).toBe('win-zip')
+    expect(calls.some((u) => u.includes('api.github.com') && u.includes('Assets'))).toBe(false)
+    mgr.dispose()
+  })
+
+  it('silently falls back to main win-zip on asset-repo 404, wrong electron version, or untrusted redirect', async () => {
+    const scenarios = [
+      () => new Response('missing', { status: 404 }),
+      () => new Response(`${'c'.repeat(64)} *portable-manifest-electron99.0.0.json\n`, { status: 200 }),
+      () => new Response(null, { status: 302, headers: { location: 'https://evil.example/SHA256SUMS.txt' } }),
+    ]
+
+    for (const sumsHandler of scenarios) {
+      const mgr = new UpdaterManager({
+        currentVersion: '1.8.0',
+        isPackaged: true,
+        platform: 'win32',
+        arch: 'x64',
+        execPath: portableExe,
+        userDataPath: os.tmpdir(),
+        electronVersion: '45.8.3',
+        fsExistsSync: mkRuntimeExists(portableDir),
+        fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+        isDirWritableFn: () => true,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'not-now',
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          if (u.includes('/releases/latest')) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v1.9.0',
+                assets: [
+                  {
+                    name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+                    browser_download_url:
+                      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip',
+                    size: 1000,
+                    digest: `sha256:${'a'.repeat(64)}`,
+                  },
+                ],
+              }),
+              { status: 200 },
+            )
+          }
+          return sumsHandler()
+        }) as typeof fetch,
+      })
+
+      const state = await mgr.checkForUpdates({ manual: true })
+      expect(state.selectedAsset?.kind).toBe('win-zip')
+      mgr.dispose()
+    }
+  })
+
+  it('never falls back to full win-zip when the user cancels during manifest verification', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-cancel-patch-'))
+    const requested: string[] = []
+    let releaseManifest!: () => void
+    let manifestStarted!: () => void
+    const manifestStartedPromise = new Promise<void>((resolve) => {
+      manifestStarted = resolve
+    })
+    const manifestHoldPromise = new Promise<void>((resolve) => {
+      releaseManifest = resolve
+    })
+
+    const manifestName = 'portable-manifest-electron45.8.3.json'
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: portableExe,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: mkRuntimeExists(portableDir),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url)
+        requested.push(u)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+                  browser_download_url:
+                    'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip',
+                  size: 1000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${manifestName}\n`, { status: 200 })
+        }
+        if (u.endsWith(`/${manifestName}`)) {
+          manifestStarted()
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
+            if (init?.signal?.aborted) return onAbort()
+            init?.signal?.addEventListener('abort', onAbort, { once: true })
+            void manifestHoldPromise.then(resolve)
+          })
+          return new Response('{}', { status: 200 })
+        }
+        return new Response('unexpected', { status: 500 })
+      }) as typeof fetch,
+    })
+
+    try {
+      await mgr.checkForUpdates({ manual: true })
+      const dlPromise = mgr.downloadUpdate()
+      await manifestStartedPromise
+      expect(mgr.getState().stageNote).toBe('verifying')
+      mgr.cancelDownload()
+      releaseManifest()
+      const finalState = await dlPromise
+      expect(finalState.phase).toBe('available')
+      expect(finalState.selectedAsset?.kind).toBe('win-portable-manifest')
+      expect(requested.some((u) => u.endsWith('-win.zip'))).toBe(false)
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('falls back once to full win-zip when manifest hash verification fails', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-fallback-sha-'))
+    const zipBytes = Buffer.from('full-win-zip-bytes')
+    const zipSha = crypto.createHash('sha256').update(zipBytes).digest('hex')
+    const manifestName = 'portable-manifest-electron45.8.3.json'
+    const zipDownloads: string[] = []
+    const stageSpy = vi.fn(async () => ({
+      unpackedRootDir: path.join(tmpDir, '_update_staging', 'unpacked'),
+      exeName: 'GBF Accelerator Browser.exe',
+    }))
+    const launchSpy = vi.fn(() => 'C:\\Temp\\swap.ps1')
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: portableExe,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: mkRuntimeExists(portableDir),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      stagePortableZipFn: stageSpy,
+      launchPortableSwapperFn: launchSpy,
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+                  browser_download_url:
+                    'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip',
+                  size: zipBytes.length,
+                  digest: `sha256:${zipSha}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${manifestName}\n`, { status: 200 })
+        }
+        if (u.endsWith(`/${manifestName}`)) {
+          return new Response('{"tampered":true}', { status: 200 })
+        }
+        if (u.endsWith('-win.zip')) {
+          zipDownloads.push(u)
+          return new Response(zipBytes, {
+            status: 200,
+            headers: { 'Content-Length': String(zipBytes.length) },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    try {
+      await mgr.checkForUpdates({ manual: true })
+      const state = await mgr.downloadUpdate()
+      expect(state.phase).toBe('downloaded')
+      expect(state.selectedAsset?.kind).toBe('win-zip')
+      expect(zipDownloads).toHaveLength(1)
+      expect(stageSpy).toHaveBeenCalledTimes(1)
+      expect(await mgr.installUpdate()).toEqual({ ok: true })
+      expect(launchSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ patchMode: 'full' }),
+      )
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('returns the full win-zip URL (never the .json manifest) from getAssetDownloadUrl when omitted', async () => {
+    const manifestName = 'portable-manifest-electron45.8.3.json'
+    const fullZipUrl =
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip'
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: portableExe,
+      userDataPath: os.tmpdir(),
+      electronVersion: '45.8.3',
+      fsExistsSync: mkRuntimeExists(portableDir),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+                  browser_download_url: fullZipUrl,
+                  size: 1000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${manifestName}\n`, { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    await mgr.checkForUpdates({ manual: true })
+    expect(mgr.getState().selectedAsset?.kind).toBe('win-portable-manifest')
+    expect(mgr.getAssetDownloadUrl()).toEqual({ ok: true, url: fullZipUrl })
+    mgr.dispose()
+  })
+
+  it('rejects a silently redirected untrusted response URL when probing SHA256SUMS.txt', async () => {
+    const manifestName = 'portable-manifest-electron45.8.3.json'
+    const fullZipUrl =
+      'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip'
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'win32',
+      arch: 'x64',
+      execPath: portableExe,
+      userDataPath: os.tmpdir(),
+      electronVersion: '45.8.3',
+      fsExistsSync: mkRuntimeExists(portableDir),
+      fsReaddirSync: () => ['GBF Accelerator Browser.exe', 'resources', 'locales'],
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+                  browser_download_url: fullZipUrl,
+                  size: 1000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          const spoofed = new Response(`${'b'.repeat(64)} *${manifestName}\n`, { status: 200 })
+          Object.defineProperty(spoofed, 'url', {
+            value: 'https://evil.example.com/SHA256SUMS.txt',
+          })
+          return spoofed
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    const checked = await mgr.checkForUpdates({ manual: true })
+    expect(checked.selectedAsset?.kind).toBe('win-zip')
+    mgr.dispose()
+  })
+})

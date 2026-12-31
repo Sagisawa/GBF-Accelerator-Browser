@@ -1,5 +1,6 @@
 import { compareSemver, normalizeVersionString } from '@shared/semver'
 import type {
+  UpdateReleaseAssetInfo,
   UpdateReleaseAssetKind,
   UpdateStatusState,
 } from '@shared/types'
@@ -13,6 +14,8 @@ export function formatAssetKindBadge(kind: UpdateReleaseAssetKind): string {
       return 'ZIP'
     case 'mac-dmg':
       return 'DMG'
+    case 'win-portable-manifest':
+      return 'PATCH'
   }
 }
 
@@ -65,6 +68,37 @@ export function getUpdateProgressPercent(state: UpdateStatusState): number {
   return Math.max(0, Math.min(100, Math.round(state.progress?.percent ?? 0)))
 }
 
+export function isIndeterminateUpdateStage(
+  stageNote: UpdateStatusState['stageNote'],
+): boolean {
+  return stageNote === 'verifying' || stageNote === 'extracting'
+}
+
+export function getUpdateProgressBarWidth(state: UpdateStatusState): string {
+  return state.stageNote === 'verifying' ? '100%' : `${getUpdateProgressPercent(state)}%`
+}
+
+export function isPortablePatchManifestAsset(
+  asset: UpdateReleaseAssetInfo | null | undefined,
+): boolean {
+  return asset?.kind === 'win-portable-manifest'
+}
+
+export function shouldShowSelectedAssetSize(
+  asset: UpdateReleaseAssetInfo | null | undefined,
+): boolean {
+  return Boolean(asset && !isPortablePatchManifestAsset(asset) && asset.size > 0)
+}
+
+export function getSelectedAssetDisplayLabel(
+  asset: UpdateReleaseAssetInfo,
+  t: UpdateStatusTranslator,
+): string {
+  return isPortablePatchManifestAsset(asset)
+    ? t('settings.update.portablePatchLabel')
+    : asset.name
+}
+
 export function getUpdateTone(
   phase: UpdateStatusState['phase'],
 ): 'neutral' | 'sky' | 'rose' | 'emerald' {
@@ -93,6 +127,9 @@ export function resolveUpdateStatusMessage(
     case 'available':
       return t('settings.update.statusAvailable', { version })
     case 'downloading':
+      if (state.stageNote === 'verifying') {
+        return t('settings.update.statusVerifying', { version })
+      }
       if (state.stageNote === 'extracting') {
         return t('settings.update.statusExtracting', { version })
       }

@@ -14,15 +14,21 @@ import {
 import { formatByteSize } from '@shared/releaseNotes'
 import {
   canDownloadInApp,
+  formatAssetKindBadge,
   getInstallPrimaryLabelKey,
+  getSelectedAssetDisplayLabel,
+  getUpdateProgressBarWidth,
   getUpdateProgressPercent,
   getUpdateTone,
   getVisibleIgnoredUpdateVersion,
   isActionableUpdatePhase,
   isDownloadCancellable,
+  isIndeterminateUpdateStage,
+  isPortablePatchManifestAsset,
   isUpdateBusy,
   resolveAvailableHintKey,
   resolveUpdateStatusMessage,
+  shouldShowSelectedAssetSize,
 } from '../../utils/updateUi'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -172,13 +178,23 @@ onBeforeUnmount(() => {
           <div class="flex items-center gap-1.5 min-w-0 flex-1">
             <Package class="w-3.5 h-3.5 text-sys-blue shrink-0" />
             <span
-              class="font-mono text-fs-11 truncate"
-              :title="store.updateState.selectedAsset.name"
+              v-if="isPortablePatchManifestAsset(store.updateState.selectedAsset)"
+              class="code-chip text-fs-10 font-bold shrink-0"
             >
-              {{ store.updateState.selectedAsset.name }}
+              {{ formatAssetKindBadge(store.updateState.selectedAsset.kind) }}
             </span>
             <span
-              v-if="store.updateState.selectedAsset.size > 0"
+              :class="
+                isPortablePatchManifestAsset(store.updateState.selectedAsset)
+                  ? 'text-fs-11 font-medium truncate'
+                  : 'font-mono text-fs-11 truncate'
+              "
+              :title="getSelectedAssetDisplayLabel(store.updateState.selectedAsset, t)"
+            >
+              {{ getSelectedAssetDisplayLabel(store.updateState.selectedAsset, t) }}
+            </span>
+            <span
+              v-if="shouldShowSelectedAssetSize(store.updateState.selectedAsset)"
               class="text-fs-105 opacity-75 font-mono tnum shrink-0"
             >
               {{ formatByteSize(store.updateState.selectedAsset.size) }}
@@ -215,8 +231,8 @@ onBeforeUnmount(() => {
         >
           <div
             class="h-full bg-sky-500 transition-[width] duration-200"
-            :class="store.updateState.stageNote === 'extracting' ? 'animate-pulse' : ''"
-            :style="{ width: `${updateProgressPercent}%` }"
+            :class="isIndeterminateUpdateStage(store.updateState.stageNote) ? 'animate-pulse' : ''"
+            :style="{ width: getUpdateProgressBarWidth(store.updateState) }"
           />
         </div>
 

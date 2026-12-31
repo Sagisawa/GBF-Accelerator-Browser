@@ -113,4 +113,71 @@ describe('UpdateDialogApp.vue cache directory risk warning', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="update-cache-risk-banner"]').exists()).toBe(false)
   })
+
+  it('renders PATCH badge and friendly label for layered portable updates, pulses on verifying, and excludes manifests from direct links', async () => {
+    let pushSnapshot!: (s: UpdateDialogSnapshot) => void
+    const patchSnapshot = buildSnapshot({
+      state: {
+        ...buildSnapshot().state,
+        phase: 'available',
+        canAutoInstall: false,
+        installMode: 'portable',
+        selectedAsset: {
+          name: 'portable-manifest-electron45.8.3.json',
+          url: 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.9.0/portable-manifest-electron45.8.3.json',
+          size: 184533,
+          sha256: 'b'.repeat(64),
+          kind: 'win-portable-manifest',
+          electronVersion: '45.8.3',
+        },
+        availableAssets: [
+          {
+            name: 'GBF-Accelerator-Browser-1.9.0-win.zip',
+            url: 'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-win.zip',
+            size: 170_000_000,
+            sha256: 'a'.repeat(64),
+            kind: 'win-zip',
+          },
+        ],
+      },
+    })
+    window.updateDialog = {
+      getSnapshot: vi.fn(async () => patchSnapshot),
+      onSnapshot: vi.fn((cb) => {
+        pushSnapshot = cb
+        return () => {}
+      }),
+      performAction: vi.fn(async () => ({ ok: true })),
+    }
+
+    wrapper = mount(UpdateDialogApp)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('PATCH')
+    expect(wrapper.text()).toContain('轻量增量更新')
+    expect(wrapper.text()).not.toContain('portable-manifest-electron45.8.3.json')
+
+    // Direct links drawer only lists standalone full packages.
+    const toggleBtn = wrapper.findAll('button').find((b) => b.text().includes('下载'))
+    expect(toggleBtn).toBeDefined()
+    await toggleBtn!.trigger('click')
+    expect(wrapper.text()).toContain('GBF-Accelerator-Browser-1.9.0-win.zip')
+    expect(wrapper.text()).not.toContain('portable-manifest-electron45.8.3.json')
+
+    // Verifying stage pulses at 100% width with verifying status text.
+    pushSnapshot({
+      ...patchSnapshot,
+      state: {
+        ...patchSnapshot.state,
+        phase: 'downloading',
+        stageNote: 'verifying',
+        progress: { percent: 0, transferred: 0, total: 0, bytesPerSecond: 0 },
+      },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('正在校验增量更新清单')
+    const progressFill = wrapper.get('.bg-sky-500')
+    expect(progressFill.classes()).toContain('animate-pulse')
+    expect(progressFill.attributes('style')).toContain('width: 100%')
+  })
 })

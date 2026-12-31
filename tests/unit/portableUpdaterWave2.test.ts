@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { readBoundedResponseBytes } from '../../src/main/portableUpdateRunner'
 import {
   buildWindowsPortableSwapScript,
   downloadAssetToFile,
@@ -79,6 +80,31 @@ describe('PowerShell smart-quote injection defense', () => {
     expect(catchBlock).toContain('robocopy.exe $backupSub')
     expect(catchBlock).toContain('Copy-Item -LiteralPath $_.FullName')
     expect(ps).toContain('/XD data resources locales _update_backup')
+  })
+
+  it('generates resources-only swap script without touching locales, root files, or data', () => {
+    const ps = buildWindowsPortableSwapScript({
+      pid: 99,
+      targetDir: 'D:\\Game',
+      unpackedDir: 'D:\\Game\\data\\_update_staging\\rebuilt',
+      stagingDir: 'D:\\Game\\data\\_update_staging',
+      exeName: 'GBF.exe',
+      patchMode: 'resources-only',
+    })
+    expect(ps).toContain('$TargetPid = 99')
+    expect(ps).toContain('$proc.WaitForExit(30000)')
+    expect(ps).toContain('AddSeconds(15)')
+    expect(ps).toContain("Join-Path $resSrc 'app.asar'")
+    expect(ps).toContain('backup resources failed')
+    expect(ps).toContain('/MIR /XF app-update.yml /R:8 /W:1')
+    expect(ps).not.toContain("'locales'")
+    expect(ps).not.toContain('robocopy root failed')
+    const catchIdx = ps.indexOf('} catch {')
+    expect(catchIdx).toBeGreaterThan(0)
+    const catchBlock = ps.slice(catchIdx)
+    expect(catchBlock).toContain('if ($SwapStarted -and (Test-Path -LiteralPath $BackupDir))')
+    expect(catchBlock).toContain("Join-Path $BackupDir 'resources'")
+    expect(catchBlock).not.toContain('locales')
   })
 })
 
@@ -183,5 +209,23 @@ describe('ZIP validation entry points', () => {
     const zipPath = path.join(dir, 'app.zip')
     writeEmptyZip(zipPath)
     expect(() => validatePortableZipArchive(zipPath)).not.toThrow()
+  })
+
+  it('aborts readBoundedResponseBytes immediately when signal fires mid-stream', async () => {
+    let cancelled = false
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Never enqueues or closes until cancelled.
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const resp = new Response(stalledStream, { status: 200 })
+    const controller = new AbortController()
+    const pending = readBoundedResponseBytes(resp, 1024, controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(cancelled).toBe(true)
   })
 })

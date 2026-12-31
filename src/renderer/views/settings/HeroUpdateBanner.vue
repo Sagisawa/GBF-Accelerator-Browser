@@ -6,9 +6,10 @@ import { useShellStore } from '../../stores/shellStore'
 import {
   canDownloadInApp,
   getInstallPrimaryLabelKey,
-  getUpdateProgressPercent,
+  getUpdateProgressBarWidth,
   getUpdateTone,
   isActionableUpdatePhase,
+  isIndeterminateUpdateStage,
   resolveUpdateStatusMessage,
 } from '../../utils/updateUi'
 import UiButton from '../../components/ui/UiButton.vue'
@@ -20,7 +21,6 @@ const { t } = useI18n()
 const isVisible = computed(() => isActionableUpdatePhase(store.updateState.phase))
 const bannerTone = computed(() => getUpdateTone(store.updateState.phase))
 const statusMessage = computed(() => resolveUpdateStatusMessage(store.updateState, t))
-const updateProgressPercent = computed(() => getUpdateProgressPercent(store.updateState))
 const canDownloadUpdateInApp = computed(() => canDownloadInApp(store.updateState))
 const installPrimaryLabel = computed(() =>
   t(getInstallPrimaryLabelKey(store.updateState.installMode)),
@@ -93,8 +93,8 @@ const installPrimaryLabel = computed(() =>
     >
       <div
         class="h-full bg-sky-500 transition-[width] duration-200"
-        :class="store.updateState.stageNote === 'extracting' ? 'animate-pulse' : ''"
-        :style="{ width: `${updateProgressPercent}%` }"
+        :class="isIndeterminateUpdateStage(store.updateState.stageNote) ? 'animate-pulse' : ''"
+        :style="{ width: getUpdateProgressBarWidth(store.updateState) }"
       />
     </div>
   </UiInsetPanel>
