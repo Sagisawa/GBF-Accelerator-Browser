@@ -1,6 +1,5 @@
 name: "Feature Request / 功能建议"
 description: "Suggest a QoL enhancement or desktop workflow improvement / 提出桌面体验优化或新功能建议"
-title: "[Feature]: "
 labels:
   - enhancement
 body:
@@ -28,14 +27,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: target_platform
     attributes:
       label: "适用平台 / Target Platform"
-      options:
-        - "Windows & macOS 双平台"
-        - "仅 Windows"
-        - "仅 macOS"
+      description: "从浏览器点击「功能建议」会自动填充；手动提交可填写：Windows & macOS 双平台 / 仅 Windows / 仅 macOS"
+      placeholder: "Windows & macOS 双平台"
     validations:
       required: true
 

@@ -1,6 +1,5 @@
 name: "Bug Report / 问题反馈"
 description: "Report a bug, crash, rendering glitch, or login/proxy issue / 反馈程序异常、崩溃、界面显示或登录加速问题"
-title: "[Bug]: "
 labels:
   - bug
 body:
@@ -11,16 +10,12 @@ body:
 
         Thanks for reporting! Please verify the issue on the latest release and attach the redacted diagnostics JSON when possible (**never include passwords, cookies, or proxy credentials**).
 
-  - type: dropdown
+  - type: input
     id: platform
     attributes:
       label: "运行平台与分发方式 / Platform & Distribution"
-      options:
-        - "Windows x64 — 安装版 (NSIS Setup.exe)"
-        - "Windows x64 — 便携版 (.zip)"
-        - "macOS — Apple Silicon (M 系列 .dmg)"
-        - "macOS — Intel (.dmg)"
-        - "源码构建 / Dev build"
+      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：Windows 安装版 / Windows 便携版 / macOS Apple Silicon / macOS Intel / 源码构建"
+      placeholder: "Windows x64 — 安装版 (NSIS Setup.exe)"
     validations:
       required: true
 
@@ -28,32 +23,26 @@ body:
     id: version
     attributes:
       label: "浏览器版本与系统版本 / App & OS Version"
-      description: "例如：v1.9.0 / Windows 11 24H2 (150% 缩放) 或 macOS 15.3"
-      placeholder: "v1.9.0 / Windows 11 24H2 (150% DPI)"
+      description: "例如：v1.10.0 / Windows 11 (10.0.26100, 150% DPI) 或 macOS 15.3"
+      placeholder: "v1.10.0 / Windows 11 (10.0.26100, 150% DPI)"
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: game_entry
     attributes:
       label: "游戏入口 / Game Entry"
-      options:
-        - "网页端 (Mobage / DMM)"
-        - "Steam 端"
-        - "GREE 移动 SP 端"
-        - "多入口 / 与入口无关 (N/A)"
+      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：网页端 (Mobage / DMM) / Steam 端 / GREE 移动 SP 端 / 与入口无关 (N/A)"
+      placeholder: "网页端 (Mobage / DMM)"
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: engine_mode
     attributes:
       label: "Go 加速引擎状态 / Engine Mode"
-      options:
-        - "spawned（内置自动启动）"
-        - "attached（复用本地独立版 GBF-Accelerator）"
-        - "unavailable / 直连模式"
-        - "不确定 / Not sure"
+      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：spawned（内置自动启动）/ attached（复用本地独立版）/ unavailable / 直连模式"
+      placeholder: "spawned（内置自动启动）"
     validations:
       required: true
 

@@ -52,7 +52,7 @@ const SAMPLE_ENV: FeedbackEnvironmentInput = {
 }
 
 describe('shared/feedback builders and GitHub template alignment', () => {
-  it('stays verbatim-aligned with .github/ISSUE_TEMPLATE/bug_report.yml and feature_request.yml options', () => {
+  it('aligns with .github/ISSUE_TEMPLATE/bug_report.yml and feature_request.yml prefillable input fields', () => {
     const repoRoot = process.cwd()
     const bugYaml = fs.readFileSync(
       path.join(repoRoot, '.github', 'ISSUE_TEMPLATE', 'bug_report.yml'),
@@ -63,18 +63,15 @@ describe('shared/feedback builders and GitHub template alignment', () => {
       'utf8',
     )
 
-    for (const opt of Object.values(GITHUB_BUG_PLATFORM_OPTIONS)) {
-      expect(bugYaml).toContain(`"${opt}"`)
+    // Avoid default title prefixes that cause GitHub's React form autofocus caret to land before the prefix
+    expect(bugYaml).not.toMatch(/^title:/m)
+    expect(featureYaml).not.toMatch(/^title:/m)
+
+    // GitHub Issue Forms only support URL query prefilling for `input` / `textarea`, not `dropdown`
+    for (const id of ['platform', 'version', 'game_entry', 'engine_mode']) {
+      expect(bugYaml).toMatch(new RegExp(`- type: input\\r?\\n\\s+id: ${id}\\b`))
     }
-    for (const opt of Object.values(GITHUB_BUG_GAME_ENTRY_OPTIONS)) {
-      expect(bugYaml).toContain(`"${opt}"`)
-    }
-    for (const opt of Object.values(GITHUB_BUG_ENGINE_MODE_OPTIONS)) {
-      expect(bugYaml).toContain(`"${opt}"`)
-    }
-    for (const opt of Object.values(GITHUB_FEATURE_PLATFORM_OPTIONS)) {
-      expect(featureYaml).toContain(`"${opt}"`)
-    }
+    expect(featureYaml).toMatch(/- type: input\r?\n\s+id: target_platform\b/)
   })
 
   it('resolves distribution, platform, game entry, engine mode, and feature target platform', () => {

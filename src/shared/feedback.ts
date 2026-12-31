@@ -68,8 +68,7 @@ export interface FeedbackExportDiagnosticsResult {
 }
 
 /**
- * Exact option strings matching `.github/ISSUE_TEMPLATE/bug_report.yml` dropdowns.
- * GitHub Issue Forms prefill requires verbatim matches.
+ * Canonical values prefilled into `.github/ISSUE_TEMPLATE/bug_report.yml` `input` fields.
  */
 export const GITHUB_BUG_PLATFORM_OPTIONS: Readonly<Record<FeedbackDistribution, string>> = {
   'win-installer': 'Windows x64 — 安装版 (NSIS Setup.exe)',
@@ -94,7 +93,7 @@ export const GITHUB_BUG_ENGINE_MODE_OPTIONS = {
 } as const
 
 /**
- * Exact option strings matching `.github/ISSUE_TEMPLATE/feature_request.yml` dropdowns.
+ * Canonical values prefilled into `.github/ISSUE_TEMPLATE/feature_request.yml` `target_platform` input.
  */
 export const GITHUB_FEATURE_PLATFORM_OPTIONS = {
   both: 'Windows & macOS 双平台',
