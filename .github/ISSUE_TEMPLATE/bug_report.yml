@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！提交前请先确认您使用的是 [最新 Release 版本](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)，并尽可能附上内置诊断窗口导出的脱敏 JSON（**请勿包含账号密码、Cookie 或代理鉴权密钥**）。
+        感谢反馈！提交前请先确认您使用的是 [最新 Release 版本](https://github.com/Sagisawa/GBF-Accelerator-Browser/releases)，并尽可能附上内置诊断工具导出的脱敏 JSON（**请勿包含账号密码、Cookie 或代理鉴权密钥**）。
 
         Thanks for reporting! Please verify the issue on the latest release and attach the redacted diagnostics JSON when possible (**never include passwords, cookies, or proxy credentials**).
 
@@ -14,8 +14,10 @@ body:
     id: platform
     attributes:
       label: "运行平台与分发方式 / Platform & Distribution"
-      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：Windows 安装版 / Windows 便携版 / macOS Apple Silicon / macOS Intel / 源码构建"
-      placeholder: "Windows x64 — 安装版 (NSIS Setup.exe)"
+      description: |
+        从浏览器点击「报告 Bug」会自动填充；手动提交可填写：Windows 安装版 / Windows 便携版 / macOS Apple Silicon / macOS Intel / 源码构建。
+        Auto-filled from the browser; if submitting manually, specify e.g. Windows Installer / Windows Portable / macOS Apple Silicon / macOS Intel / Dev build.
+      placeholder: "Windows x64 — 安装版 (NSIS Setup.exe) / Windows x64 — Installer"
     validations:
       required: true
 
@@ -23,7 +25,7 @@ body:
     id: version
     attributes:
       label: "浏览器版本与系统版本 / App & OS Version"
-      description: "例如：v1.10.0 / Windows 11 (10.0.26100, 150% DPI) 或 macOS 15.3"
+      description: "例如：v1.10.0 / Windows 11 (10.0.26100, 150% DPI) 或 macOS 15.3 / e.g. v1.10.0 / Windows 11 (10.0.26100, 150% DPI) or macOS 15.3"
       placeholder: "v1.10.0 / Windows 11 (10.0.26100, 150% DPI)"
     validations:
       required: true
@@ -32,8 +34,10 @@ body:
     id: game_entry
     attributes:
       label: "游戏入口 / Game Entry"
-      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：网页端 (Mobage / DMM) / Steam 端 / GREE 移动 SP 端 / 与入口无关 (N/A)"
-      placeholder: "网页端 (Mobage / DMM)"
+      description: |
+        从浏览器点击「报告 Bug」会自动填充；手动提交可填写：网页端 (Mobage / DMM) / Steam 端 / GREE 移动 SP 端 / 与入口无关 (N/A)。
+        Auto-filled from the browser; if submitting manually, specify Web (Mobage / DMM) / Steam / GREE Mobile SP / N/A.
+      placeholder: "网页端 (Mobage / DMM) / Web"
     validations:
       required: true
 
@@ -41,8 +45,10 @@ body:
     id: engine_mode
     attributes:
       label: "Go 加速引擎状态 / Engine Mode"
-      description: "从浏览器点击「报告 Bug」会自动填充；手动提交可填写：spawned（内置自动启动）/ attached（复用本地独立版）/ unavailable / 直连模式"
-      placeholder: "spawned（内置自动启动）"
+      description: |
+        从浏览器点击「报告 Bug」会自动填充；手动提交可填写：spawned（内置自动启动）/ attached（复用本地独立版）/ unavailable（直连模式）。
+        Auto-filled from the browser; if submitting manually, specify spawned (built-in) / attached (external GBF-Accelerator) / unavailable (direct).
+      placeholder: "spawned（内置自动启动） / spawned (built-in)"
     validations:
       required: true
 
@@ -50,11 +56,13 @@ body:
     id: description
     attributes:
       label: "问题描述与复现步骤 / Description & Steps to Reproduce"
-      description: "请清楚描述发生了什么，以及如何稳定触发该问题。"
+      description: |
+        请清楚描述发生了什么，以及如何稳定触发该问题。
+        Clearly describe what happened and the exact steps to reproduce the issue.
       placeholder: |
-        1. 打开浏览器并进入 ...
-        2. 点击 / 切换 ...
-        3. 实际发生的结果：...
+        1. 打开浏览器并进入 ... / Open the browser and go to ...
+        2. 点击或切换 ... / Click or toggle ...
+        3. 实际发生的结果：... / Actual result: ...
     validations:
       required: true
 
@@ -62,7 +70,7 @@ body:
     id: expected
     attributes:
       label: "期望行为 / Expected Behavior"
-      placeholder: "正常情况下应该表现为..."
+      placeholder: "正常情况下应该表现为... / Describe what you expected to happen..."
 
   - type: textarea
     id: diagnostics
@@ -72,8 +80,12 @@ body:
         如何导出单文件脱敏诊断报告：
         1. 打开「设置 → 数据与维护 → 问题反馈与交流」，建议先开启 **Debug 模式（详尽日志）** 并复现一次问题；
         2. 点击 **导出脱敏诊断 JSON**（或在弹出的诊断窗口点击 **保存 JSON**），直接将 `.json` 文件拖入下方输入框（偶发或刚崩溃也可直接导出基础报告）。
-        注：程序已对本机用户名路径和敏感字段做脱敏，但提交前仍请检查不含个人隐私。
-      placeholder: "将导出的 gbf-debug-*.json 或截图直接拖放到此处..."
+
+        How to export a single redacted diagnostics JSON:
+        1. Open **Settings → Maintenance → Feedback & Support**, enable **Debug Mode (Verbose Logs)**, and reproduce the issue once;
+        2. Click **Export Redacted JSON** (or **Save JSON** in the diagnostics window) and drag the `.json` file below (for one-off crashes, you can export a baseline report directly).
+        Note: local home paths and sensitive fields are redacted automatically, though please double-check before posting.
+      placeholder: "将导出的 gbf-debug-*.json 或截图直接拖放到此处... / Drag & drop the exported gbf-debug-*.json or screenshots here..."
 
   - type: checkboxes
     id: checklist

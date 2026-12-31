@@ -8,13 +8,17 @@ body:
       value: |
         > **项目红线提示 / Scope Boundary**:
         > 本项目严格坚持 **P0 零侵入与零自动化** 原则，**不接受**任何自动战斗、自动点技能/参戦、宏连发、改包/改游戏客户端逻辑、或向游戏主世界注入篡改脚本的功能请求。
+        >
+        > This project strictly enforces **P0 zero-intrusion and zero-automation**. Requests involving auto-battle, auto-click/raid-join macros, packet/client modification, or game main-world script tampering will not be accepted.
 
   - type: textarea
     id: problem
     attributes:
       label: "使用场景与痛点 / Use Case & Problem"
-      description: "您在使用过程中遇到了什么不方便？这个功能希望解决什么问题？"
-      placeholder: "例如：在双屏 / 古战场多开场景下，希望..."
+      description: |
+        您在使用过程中遇到了什么不方便？这个功能希望解决什么问题？
+        What workflow friction did you run into, and what problem should this solve?
+      placeholder: "例如：在双屏 / 古战场多开场景下，希望... / e.g. When playing with dual monitors or companion windows, I'd like to..."
     validations:
       required: true
 
@@ -22,8 +26,10 @@ body:
     id: proposal
     attributes:
       label: "期望方案 / Proposed Solution"
-      description: "描述您理想中的交互方式或设置项设计。"
-      placeholder: "例如：在工具栏 / 设置页增加..."
+      description: |
+        描述您理想中的交互方式或设置项设计。
+        Describe your ideal UX flow or setting design.
+      placeholder: "例如：在工具栏 / 设置页增加... / e.g. Add an option in the toolbar or settings to..."
     validations:
       required: true
 
@@ -31,8 +37,10 @@ body:
     id: target_platform
     attributes:
       label: "适用平台 / Target Platform"
-      description: "从浏览器点击「功能建议」会自动填充；手动提交可填写：Windows & macOS 双平台 / 仅 Windows / 仅 macOS"
-      placeholder: "Windows & macOS 双平台"
+      description: |
+        从浏览器点击「功能建议」会自动填充；手动提交可填写：Windows & macOS 双平台 / 仅 Windows / 仅 macOS。
+        Auto-filled from the browser; if submitting manually, specify Windows & macOS / Windows only / macOS only.
+      placeholder: "Windows & macOS 双平台 / Windows & macOS"
     validations:
       required: true
 
