@@ -174,7 +174,7 @@ function makeRuntimeHarness(overrides?: HarnessOverrides) {
   }
 
   const mainWindow = makeMockWindow({ x: 0, y: 0, width: 1280, height: 800 })
-  const shellWc = { id: 1, isDestroyed: () => false } as unknown as WebContents
+  const shellWc = { id: 1, isDestroyed: () => false, send: vi.fn() } as unknown as WebContents
   const overlayPool = new OverlayLifecyclePool()
 
   const windowManager = {
