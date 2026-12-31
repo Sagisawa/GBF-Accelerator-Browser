@@ -598,13 +598,27 @@ async function runGameSurfaceOverlayProbe() {
       showTrail: true,
       showHint: true,
     })
-    await delay(50)
-    const shownLayers = await win.webContents.executeJavaScript(`({
-      bookmark: document.getElementById('bookmark-viewport')?.style.display,
-      floatingBall: document.getElementById('floating-ball-root')?.style.display,
-      gesture: document.getElementById('gesture-root')?.style.display,
-    })`)
-    assert.deepEqual(shownLayers, { bookmark: '', floatingBall: '', gesture: '' })
+    const readLayerDisplays = () =>
+      win.webContents.executeJavaScript(`({
+        bookmark: document.getElementById('bookmark-viewport')?.style.display,
+        floatingBall: document.getElementById('floating-ball-root')?.style.display,
+        gesture: document.getElementById('gesture-root')?.style.display,
+      })`)
+    const waitForLayerDisplays = async (expected, timeoutMs = 1500) => {
+      const deadline = Date.now() + timeoutMs
+      let actual = await readLayerDisplays()
+      while (
+        (actual.bookmark !== expected.bookmark ||
+          actual.floatingBall !== expected.floatingBall ||
+          actual.gesture !== expected.gesture) &&
+        Date.now() < deadline
+      ) {
+        await delay(25)
+        actual = await readLayerDisplays()
+      }
+      assert.deepEqual(actual, expected)
+    }
+    await waitForLayerDisplays({ bookmark: '', floatingBall: '', gesture: '' })
 
     win.webContents.send('floatingBall:overlaySnapshot', {
       state: { enabled: false, reloadOnSameUrl: false, balls: [] },
@@ -616,13 +630,7 @@ async function runGameSurfaceOverlayProbe() {
       feedback: null,
       overlayVisible: false,
     })
-    await delay(50)
-    const afterBallHide = await win.webContents.executeJavaScript(`({
-      bookmark: document.getElementById('bookmark-viewport')?.style.display,
-      floatingBall: document.getElementById('floating-ball-root')?.style.display,
-      gesture: document.getElementById('gesture-root')?.style.display,
-    })`)
-    assert.deepEqual(afterBallHide, { bookmark: '', floatingBall: 'none', gesture: '' })
+    await waitForLayerDisplays({ bookmark: '', floatingBall: 'none', gesture: '' })
   } finally {
     ipcMain.removeHandler('bookmark:getState')
     ipcMain.removeHandler('floatingBall:getOverlaySnapshot')
