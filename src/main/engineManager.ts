@@ -205,6 +205,10 @@ export interface EngineManagerRuntimeEnv {
   fsStatSync?: (p: string) => { isDirectory(): boolean; isFile(): boolean }
 }
 
+function hasChildExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
 export class EngineManager {
   private child: ChildProcess | null = null
   private info: EngineInfo
@@ -234,6 +238,9 @@ export class EngineManager {
   private resolveBootstrapDispatched: (() => void) | null = null
   private spawnedControlPort: number | null = null
   private stopping = false
+  private lifecycleEpoch = 0
+  private startSeq = 0
+  private readonly exitedChildren = new WeakSet<ChildProcess>()
   /** Memoized teardown so concurrent stop() callers await the real child exit. */
   private stopPromise: Promise<void> | null = null
   private unexpectedExitHandler:
@@ -412,16 +419,23 @@ export class EngineManager {
    */
   start(): Promise<EngineInfo> {
     if (!this.startPromise) {
+      const startId = ++this.startSeq
+      const expectedEpoch = this.lifecycleEpoch
       this.bootstrapDispatchedPromise = new Promise<void>((resolve) => {
         this.resolveBootstrapDispatched = resolve
       })
-      this.startPromise = this.startInternal().catch((err) => {
-        this.markBootstrapDispatched()
-        this.bootstrapDispatchedPromise = null
-        // Allow an explicit retry after a failed attempt
-        this.startPromise = null
+      const promise = this.startInternal(startId, expectedEpoch).catch((err) => {
+        if (this.startSeq === startId) {
+          this.markBootstrapDispatched()
+          this.bootstrapDispatchedPromise = null
+        }
+        // Allow an explicit retry after a failed attempt without clearing a newer start().
+        if (this.startPromise === promise) {
+          this.startPromise = null
+        }
         throw err
       })
+      this.startPromise = promise
     }
     return this.startPromise
   }
@@ -442,7 +456,26 @@ export class EngineManager {
     }
   }
 
-  private async startInternal(): Promise<EngineInfo> {
+  private isStartSuperseded(expectedEpoch: number): boolean {
+    return this.stopping || this.lifecycleEpoch !== expectedEpoch
+  }
+
+  private assertStartActive(expectedEpoch: number, message = 'Engine stopped during startup'): void {
+    if (this.isStartSuperseded(expectedEpoch)) {
+      throw new Error(message)
+    }
+  }
+
+  private async startInternal(startId: number, expectedEpoch: number): Promise<EngineInfo> {
+    while (this.stopPromise) {
+      await this.stopPromise
+      if (this.lifecycleEpoch !== expectedEpoch) {
+        throw new Error('Engine stopped during startup')
+      }
+    }
+    if (this.lifecycleEpoch !== expectedEpoch) {
+      throw new Error('Engine stopped during startup')
+    }
     this.stopping = false
     this.cachedCaBundle = null
     this.caFetchInFlight = null
@@ -460,6 +493,7 @@ export class EngineManager {
           this.readExistingConfig(cfgPath),
         ])
         existingCfg = cfg
+        this.assertStartActive(expectedEpoch)
         if (controlPortOccupied) {
           // Attached mode may call /api/status (slow networksetup on macOS),
           // so unblock window creation before running the attach probe.
@@ -477,6 +511,7 @@ export class EngineManager {
 
       // 1. Check if a standalone GBF-Accelerator instance is already running on 8125
       if (running && typeof running.listen_port === 'number') {
+        this.assertStartActive(expectedEpoch)
         const attachedCacheDir = running.cache?.cache_dir
         const bootstrap = await discoverEngineBootstrapConfigAsync({
           userDataDir: this.userDataDir,
@@ -484,6 +519,7 @@ export class EngineManager {
           appRootDir: this.appRootDir,
           skipHeuristicScan: Boolean(attachedCacheDir),
         })
+        this.assertStartActive(expectedEpoch)
         this.info = {
           mode: 'attached',
           managed: false,
@@ -605,18 +641,22 @@ export class EngineManager {
 
       // 2. Spawn managed Go Sidecar (prefer -watch-stdin, fallback without it for v2.6.0)
       if (!bootstrap.binaryPath) {
-        this.startPromise = null
-        this.info = {
-          ...this.info,
-          mode: 'unavailable',
-          managed: false,
-          detectedCacheDir: effectiveCacheDir,
-          cacheSource: effectiveCacheSource,
-          error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
+        if (this.startSeq === startId) {
+          this.startPromise = null
+          this.info = {
+            ...this.info,
+            mode: 'unavailable',
+            managed: false,
+            detectedCacheDir: effectiveCacheDir,
+            cacheSource: effectiveCacheSource,
+            error: 'GBF_Accelerator binary not found; please start it manually or set GBF_ACCELERATOR_BIN',
+          }
+          this.emitInfoChanged()
         }
-        this.emitInfoChanged()
         return this.getInfo()
       }
+
+      this.assertStartActive(expectedEpoch, 'Engine stopped before spawning sidecar')
 
       this.info = {
         ...this.info,
@@ -673,6 +713,7 @@ export class EngineManager {
           auto_system_proxy: false,
           auto_start: false,
         }
+        this.assertStartActive(expectedEpoch, 'Engine stopped before writing engine config')
         await writeJsonAtomic(cfgPath, mergedCfg)
 
         this.diagnosticsSink?.({
@@ -700,9 +741,10 @@ export class EngineManager {
             proxyPort,
             controlPort,
             { useWatchStdin: true, useManaged: true },
+            expectedEpoch,
           )
         } catch (err) {
-          if (!this.stopping && err instanceof ManagedFlagUnsupportedError) {
+          if (!this.isStartSuperseded(expectedEpoch) && err instanceof ManagedFlagUnsupportedError) {
             console.warn('[EngineManager] Binary does not support -managed; retrying without it')
             launchedWithManaged = false
             try {
@@ -712,9 +754,13 @@ export class EngineManager {
                 proxyPort,
                 controlPort,
                 { useWatchStdin: true, useManaged: false },
+                expectedEpoch,
               )
             } catch (retryErr) {
-              if (!this.stopping && retryErr instanceof WatchStdinUnsupportedError) {
+              if (
+                !this.isStartSuperseded(expectedEpoch) &&
+                retryErr instanceof WatchStdinUnsupportedError
+              ) {
                 console.warn(
                   '[EngineManager] Binary does not support -watch-stdin; retrying without it',
                 )
@@ -724,12 +770,16 @@ export class EngineManager {
                   proxyPort,
                   controlPort,
                   { useWatchStdin: false, useManaged: false },
+                  expectedEpoch,
                 )
               } else {
                 throw retryErr
               }
             }
-          } else if (!this.stopping && err instanceof WatchStdinUnsupportedError) {
+          } else if (
+            !this.isStartSuperseded(expectedEpoch) &&
+            err instanceof WatchStdinUnsupportedError
+          ) {
             console.warn('[EngineManager] Binary does not support -watch-stdin; retrying without it')
             launchedWithManaged = false
             readyStatus = await this.spawnSidecarAndWait(
@@ -738,16 +788,14 @@ export class EngineManager {
               proxyPort,
               controlPort,
               { useWatchStdin: false, useManaged: false },
+              expectedEpoch,
             )
           } else {
             throw err
           }
         }
 
-        if (this.stopping) {
-          await this.stop()
-          throw new Error('Engine stopped during startup')
-        }
+        this.assertStartActive(expectedEpoch)
 
         const isManagedSidecar = launchedWithManaged && readyStatus.managed !== false
         this.info = {
@@ -777,18 +825,22 @@ export class EngineManager {
         })
         return this.getInfo()
       } catch (err) {
-        this.info = {
-          ...this.info,
-          mode: 'unavailable',
-          managed: false,
-          error: err instanceof Error ? err.message : String(err),
+        if (this.startSeq === startId) {
+          this.info = {
+            ...this.info,
+            mode: 'unavailable',
+            managed: false,
+            error: err instanceof Error ? err.message : String(err),
+          }
+          this.emitInfoChanged()
         }
-        this.emitInfoChanged()
         throw err
       }
     } finally {
       cancelInitialUpstream()
-      this.markBootstrapDispatched()
+      if (this.startSeq === startId) {
+        this.markBootstrapDispatched()
+      }
     }
   }
 
@@ -798,6 +850,7 @@ export class EngineManager {
     proxyPort: number,
     controlPort: number,
     flags: { useWatchStdin: boolean; useManaged: boolean },
+    expectedEpoch: number,
   ): Promise<GoStatusSnippet> {
     const { useWatchStdin, useManaged } = flags
     const args = ['-nogui']
@@ -848,9 +901,7 @@ export class EngineManager {
       ? !(await this.isTcpPortOpenFn(controlPort))
       : true
 
-    if (this.stopping) {
-      throw new Error('Engine stopped before spawning sidecar')
-    }
+    this.assertStartActive(expectedEpoch, 'Engine stopped before spawning sidecar')
 
     this.spawnedControlPort = controlPort
     const child = this.spawnFn(binaryPath, args, {
@@ -888,6 +939,7 @@ export class EngineManager {
     child.stderr?.once('end', markStderrFlushed)
     child.stderr?.once('close', markStderrFlushed)
     child.once('close', () => {
+      this.exitedChildren.add(child)
       childClosed = true
       markChildExited()
       markStderrFlushed()
@@ -901,6 +953,7 @@ export class EngineManager {
       })
     })
     child.once('exit', (code, signal) => {
+      this.exitedChildren.add(child)
       markChildExited()
       this.diagnosticsSink?.({
         category: 'engine',
@@ -911,7 +964,14 @@ export class EngineManager {
           stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
         },
       })
-      if (this.stopping || this.child !== child || !startupSettled) return
+      if (
+        this.stopping ||
+        this.lifecycleEpoch !== expectedEpoch ||
+        this.child !== child ||
+        !startupSettled
+      ) {
+        return
+      }
       // Unexpected exit: drop the memoized start so recovery can respawn.
       this.child = null
       this.spawnedControlPort = null
@@ -952,11 +1012,13 @@ export class EngineManager {
     let lastProbeError = ''
     let openPortFastProbeMisses = 0
     while (Date.now() < deadline) {
-      if (this.stopping) {
-        await this.stop()
+      if (this.isStartSuperseded(expectedEpoch)) {
+        if (this.child === child) {
+          await this.stop()
+        }
         throw new Error('Engine stopped during startup probe')
       }
-      if (child.exitCode !== null) {
+      if (hasChildExited(child) || childExited) {
         if (!stderrClosed && !childClosed) {
           await new Promise<void>((resolve) => {
             const finish = () => {
@@ -972,8 +1034,17 @@ export class EngineManager {
         }
         const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
         const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
-        const msg = `Go sidecar exited prematurely with code ${child.exitCode}: stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`
-        this.child = null
+        const exitDesc =
+          child.exitCode !== null
+            ? `code ${child.exitCode}`
+            : child.signalCode !== null
+              ? `signal ${child.signalCode}`
+              : 'unknown exit'
+        const msg = `Go sidecar exited prematurely with ${exitDesc}: stderr: ${stderrText}; stdout: ${stdoutText}${spawnError ? `; spawnError: ${spawnError}` : ''}`
+        if (this.child === child) {
+          this.child = null
+          this.spawnedControlPort = null
+        }
         if (useWatchStdin && isUnsupportedWatchStdinStderr(stderrTail)) {
           throw new WatchStdinUnsupportedError(msg)
         }
@@ -1032,7 +1103,7 @@ export class EngineManager {
       }
       const waitMs = probeDelaysMs[Math.min(probeAttempt, probeDelaysMs.length - 1)]
       probeAttempt += 1
-      if (!childExited && child.exitCode === null) {
+      if (!childExited && !hasChildExited(child)) {
         await new Promise<void>((resolve) => {
           const finish = () => {
             clearTimeout(timer)
@@ -1061,7 +1132,7 @@ export class EngineManager {
           stdoutTail: stdoutTail ? redactDiagnosticsText(stdoutTail) : '',
         },
       })
-      if (tcpOpen && child.exitCode === null) {
+      if (tcpOpen && !hasChildExited(child) && !childExited && !this.isStartSuperseded(expectedEpoch)) {
         readyStatus = {
           engine: 'go',
           listen_port: proxyPort,
@@ -1078,7 +1149,9 @@ export class EngineManager {
           },
         })
       } else {
-        await this.stop()
+        if (this.lifecycleEpoch === expectedEpoch || this.child === child) {
+          await this.stop()
+        }
         const stderrText = stderrTail ? redactDiagnosticsText(stderrTail) : '<empty>'
         const stdoutText = stdoutTail ? redactDiagnosticsText(stdoutTail) : '<empty>'
         throw new Error(
@@ -1091,6 +1164,16 @@ export class EngineManager {
   }
 
   async stop(): Promise<void> {
+    // Always bump lifecycleEpoch & clear pending startPromise even when joining an
+    // in-flight stopPromise, so a queued start() waiting on stopPromise is cancelled
+    // instead of spawning after shutdown finishes awaiting stop().
+    this.lifecycleEpoch += 1
+    this.stopping = true
+    this.cachedCaBundle = null
+    this.caFetchInFlight = null
+    this.startPromise = null
+    this.markBootstrapDispatched()
+    this.bootstrapDispatchedPromise = null
     if (this.stopPromise) return this.stopPromise
     this.stopPromise = this.performStop().finally(() => {
       this.stopPromise = null
@@ -1099,12 +1182,6 @@ export class EngineManager {
   }
 
   private async performStop(): Promise<void> {
-    this.stopping = true
-    this.cachedCaBundle = null
-    this.caFetchInFlight = null
-    this.startPromise = null
-    this.markBootstrapDispatched()
-    this.bootstrapDispatchedPromise = null
     const quitControlPort = this.spawnedControlPort ?? this.info.controlPort
     this.spawnedControlPort = null
     if (!this.child) {
@@ -1113,7 +1190,7 @@ export class EngineManager {
     const child = this.child
     this.child = null
 
-    if (child.exitCode !== null) {
+    if (hasChildExited(child) || this.exitedChildren.has(child)) {
       return
     }
 
@@ -1134,7 +1211,7 @@ export class EngineManager {
     }
 
     await new Promise<void>((resolve) => {
-      if (child.exitCode !== null) {
+      if (hasChildExited(child) || this.exitedChildren.has(child)) {
         resolve()
         return
       }
