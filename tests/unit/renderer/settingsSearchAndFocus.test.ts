@@ -92,6 +92,12 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
     expect(filterQuickSearchItems(items, '调试')[0]?.id).toBe('sec-debug-mode')
     expect(filterQuickSearchItems(items, '详尽日志')[0]?.id).toBe('sec-debug-mode')
 
+    expect(filterQuickSearchItems(items, '反馈')[0]?.id).toBe('sec-feedback')
+    expect(filterQuickSearchItems(items, 'qq')[0]?.id).toBe('sec-feedback')
+    expect(filterQuickSearchItems(items, 'nga')[0]?.id).toBe('sec-feedback')
+    expect(filterQuickSearchItems(items, '邮箱').some((i) => i.id === 'sec-feedback')).toBe(true)
+    expect(filterQuickSearchItems(items, 'bug').some((i) => i.id === 'sec-feedback')).toBe(true)
+
     expect(filterQuickSearchItems(items, '通知')[0]?.id).toBe('sec-notifications')
     expect(filterQuickSearchItems(items, 'toast')[0]?.id).toBe('sec-notifications')
     expect(filterQuickSearchItems(items, '桌面弹窗')[0]?.id).toBe('sec-notifications')

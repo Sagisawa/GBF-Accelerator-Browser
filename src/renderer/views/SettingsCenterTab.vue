@@ -14,6 +14,7 @@ import {
   FlaskConical,
   Github,
   LayoutGrid,
+  MessageSquare,
   Minus,
   MousePointerClick,
   Palette,
@@ -61,6 +62,7 @@ import UiToggleSwitch from '../components/ui/UiToggleSwitch.vue'
 import DataBackupCard from './settings/DataBackupCard.vue'
 import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
+import FeedbackCard from './settings/FeedbackCard.vue'
 import HeroUpdateBanner from './settings/HeroUpdateBanner.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
@@ -256,6 +258,20 @@ const anchorExpandHandlers: Partial<Record<SettingsSectionAnchor, () => void>> =
   companion: () => {
     companionExpandTrigger.value += 1
   },
+}
+
+function openFeedbackSection(): void {
+  void focusSettingsSection({
+    subTab: 'maintenance',
+    anchor: 'feedback',
+  })
+}
+
+function focusDebugModeSection(): void {
+  void focusSettingsSection({
+    subTab: 'maintenance',
+    anchor: 'debug-mode',
+  })
 }
 
 function handleQuickSearchSelect(item: QuickSearchItem): void {
@@ -555,6 +571,16 @@ watch(
             >
               <Github class="w-3 h-3 shrink-0" />
               <span>{{ t('settings.about.openRepo') }}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="hero-feedback-btn"
+              class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-fs-11 font-medium leading-tight border border-hairline bg-surface-active text-label-secondary hover:text-label-primary hover:bg-slate-500/12 active:scale-95 transition-all cursor-pointer shrink-0 select-none"
+              :title="t('settings.about.feedbackTip')"
+              @click="openFeedbackSection()"
+            >
+              <MessageSquare class="w-3 h-3 shrink-0" />
+              <span>{{ t('settings.about.feedback') }}</span>
             </button>
           </div>
           <p class="text-fs-12 text-label-tertiary mt-0.5 truncate" :title="t('settings.about.tagline')">
@@ -941,6 +967,10 @@ watch(
     <div v-else key="maintenance" class="flex flex-col gap-4 animate-tab-in">
       <div data-settings-section="update" class="scroll-mt-2">
         <UpdateCard />
+      </div>
+
+      <div data-settings-section="feedback" class="scroll-mt-2">
+        <FeedbackCard @focus-debug-mode="focusDebugModeSection()" />
       </div>
 
       <!-- Onboarding Card -->

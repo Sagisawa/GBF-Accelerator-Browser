@@ -102,6 +102,13 @@ export const IPC_CHANNELS = {
   APP_GET_TRACKPAD_SWIPE_SYSTEM_STATUS: 'app:getTrackpadSwipeSystemStatus',
   APP_SETTINGS_CHANGED: 'app:settingsChanged',
 
+  // Feedback, Diagnostics Export & Community Contacts
+  FEEDBACK_OPEN_TARGET: 'feedback:openTarget',
+  FEEDBACK_COPY_ENV_SUMMARY: 'feedback:copyEnvSummary',
+  FEEDBACK_COPY_CONTACT: 'feedback:copyContact',
+  FEEDBACK_EXPORT_DIAGNOSTICS: 'feedback:exportDiagnostics',
+  FEEDBACK_REVEAL_DIAGNOSTICS_FILE: 'feedback:revealDiagnosticsFile',
+
   // Quick-site favicons (origin-keyed cache shared by the native menus and the settings list)
   QUICK_SITE_FAVICONS_GET: 'quickSites:getFavicons',
   QUICK_SITE_FAVICONS_CHANGED: 'quickSites:faviconsChanged',
@@ -268,6 +275,7 @@ export const IPC_CHANNELS = {
   DIAGNOSTICS_SAVE_REPORT: 'diagnostics:saveReport',
   DIAGNOSTICS_COPY_REPORT: 'diagnostics:copyReport',
   DIAGNOSTICS_OPEN_GAME_DEVTOOLS: 'diagnostics:openGameDevTools',
+  DIAGNOSTICS_OPEN_BUG_REPORT: 'diagnostics:openBugReport',
   DIAGNOSTICS_REPORT_STALL: 'diagnostics:reportStall',
 
   // Session Download Progress (generic, decoupled from extensions)

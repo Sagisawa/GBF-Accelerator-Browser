@@ -4,6 +4,7 @@ import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import {
   app,
+  BaseWindow,
   BrowserWindow,
   clipboard,
   dialog,
@@ -147,6 +148,8 @@ export interface DiagnosticsControllerOptions {
   rendererDir: string
   getEnvironment: () => DiagnosticsEnvironment
   openGameDevTools: () => boolean
+  /** Optional handler to launch a prefilled GitHub bug report from the diagnostics window. */
+  openBugReport?: () => Promise<{ ok: boolean; error?: string }>
   /** Optional PID -> role-tags resolver evaluated on demand when building snapshots. */
   getProcessRoles?: () => ReadonlyMap<number, readonly string[]>
   /** Optional lifecycle hook fired when debug diagnostics toggles on/off. */
@@ -290,6 +293,7 @@ export class DiagnosticsController {
   private readonly rendererDir: string
   private readonly getEnvironment: () => DiagnosticsEnvironment
   private readonly openGameDevTools: () => boolean
+  private readonly openBugReport?: () => Promise<{ ok: boolean; error?: string }>
   private readonly getProcessRoles?: () => ReadonlyMap<number, readonly string[]>
   private readonly onEnabledChanged?: (enabled: boolean) => void
   private readonly eventLoopMonitorIntervalMs: number
@@ -321,6 +325,7 @@ export class DiagnosticsController {
     this.rendererDir = options.rendererDir
     this.getEnvironment = options.getEnvironment
     this.openGameDevTools = options.openGameDevTools
+    this.openBugReport = options.openBugReport
     this.getProcessRoles = options.getProcessRoles
     this.onEnabledChanged = options.onEnabledChanged
     this.eventLoopMonitorIntervalMs = Math.max(
@@ -528,6 +533,10 @@ export class DiagnosticsController {
     this.queueEntryForWindow(entry)
   }
 
+  getPassiveCrashCount(): number {
+    return this.passiveCrashEvents.length
+  }
+
   getSnapshot(): DiagnosticsSnapshot {
     return {
       enabled: this.enabled,
@@ -632,6 +641,51 @@ export class DiagnosticsController {
     return `${JSON.stringify(snapshot, null, 2)}\n`
   }
 
+  /**
+   * Opens a native Save dialog and writes the redacted diagnostics snapshot JSON.
+   * Works even when full Debug Mode is disabled (includes sanitized environment, process
+   * metrics, and passive crash events).
+   */
+  async saveReportToDialog(parentWin?: BaseWindow | null): Promise<DiagnosticsSaveResult> {
+    if (this.disposed) {
+      return { ok: false, error: 'Diagnostics unavailable' }
+    }
+    try {
+      const defaultPath = path.join(
+        app.getPath('downloads'),
+        `gbf-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
+      )
+      const opts: Electron.SaveDialogOptions = {
+        title: 'Save diagnostics report',
+        defaultPath,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      }
+      const targetWin =
+        parentWin && typeof parentWin.isDestroyed === 'function' && !parentWin.isDestroyed()
+          ? parentWin
+          : null
+      const result = targetWin
+        ? await dialog.showSaveDialog(targetWin, opts)
+        : await dialog.showSaveDialog(opts)
+      if (this.disposed) {
+        return { ok: false, error: 'Diagnostics unavailable' }
+      }
+      if (result.canceled || !result.filePath) {
+        // Retain `error: 'Cancelled'` alongside `canceled: true` for existing diagnostics callers.
+        return { ok: false, canceled: true, error: 'Cancelled' }
+      }
+      await fs.promises.writeFile(result.filePath, this.buildReport(), 'utf8')
+      this.record({
+        category: 'app',
+        event: 'diagnostics-report-saved',
+        data: { path: result.filePath },
+      })
+      return { ok: true, path: result.filePath }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
   private isDiagnosticsSender(event: Pick<IpcMainInvokeEvent | IpcMainEvent, 'sender'>): boolean {
     return Boolean(
       this.window &&
@@ -655,29 +709,7 @@ export class DiagnosticsController {
         if (!this.isDiagnosticsSender(event) || !this.window) {
           return { ok: false, error: 'Unauthorized sender' }
         }
-        try {
-          const defaultPath = path.join(
-            app.getPath('downloads'),
-            `gbf-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
-          )
-          const result = await dialog.showSaveDialog(this.window, {
-            title: 'Save diagnostics report',
-            defaultPath,
-            filters: [{ name: 'JSON', extensions: ['json'] }],
-          })
-          if (result.canceled || !result.filePath) {
-            return { ok: false, error: 'Cancelled' }
-          }
-          fs.writeFileSync(result.filePath, this.buildReport(), 'utf8')
-          this.record({
-            category: 'app',
-            event: 'diagnostics-report-saved',
-            data: { path: result.filePath },
-          })
-          return { ok: true, path: result.filePath }
-        } catch (err) {
-          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-        }
+        return this.saveReportToDialog(this.window)
       },
     )
 
@@ -697,6 +729,26 @@ export class DiagnosticsController {
       const opened = this.openGameDevTools()
       this.record({ category: 'app', event: 'game-devtools-requested', data: { opened } })
       return opened
+    })
+
+    ipcMain.handle(IPC_CHANNELS.DIAGNOSTICS_OPEN_BUG_REPORT, async (event) => {
+      if (!this.isDiagnosticsSender(event)) {
+        return { ok: false, error: 'Unauthorized sender' }
+      }
+      if (!this.openBugReport) {
+        return { ok: false, error: 'Bug report handler unavailable' }
+      }
+      try {
+        const res = await this.openBugReport()
+        this.record({
+          category: 'app',
+          event: 'diagnostics-bug-report-requested',
+          data: { ok: res.ok },
+        })
+        return res
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
     })
 
     if (typeof ipcMain.on === 'function') {

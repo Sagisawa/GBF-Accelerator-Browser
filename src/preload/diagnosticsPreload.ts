@@ -13,6 +13,7 @@ const CHANNEL_ENTRY = 'diagnostics:entry'
 const CHANNEL_SAVE_REPORT = 'diagnostics:saveReport'
 const CHANNEL_COPY_REPORT = 'diagnostics:copyReport'
 const CHANNEL_OPEN_GAME_DEVTOOLS = 'diagnostics:openGameDevTools'
+const CHANNEL_OPEN_BUG_REPORT = 'diagnostics:openBugReport'
 const CHANNEL_REPORT_STALL = 'diagnostics:reportStall'
 
 const api: DiagnosticsApi = {
@@ -35,6 +36,8 @@ const api: DiagnosticsApi = {
   copyReport: () => ipcRenderer.invoke(CHANNEL_COPY_REPORT) as Promise<boolean>,
   openGameDevTools: () =>
     ipcRenderer.invoke(CHANNEL_OPEN_GAME_DEVTOOLS) as Promise<boolean>,
+  openBugReport: () =>
+    ipcRenderer.invoke(CHANNEL_OPEN_BUG_REPORT) as Promise<{ ok: boolean; error?: string }>,
   reportCompositorStall: (payload: DiagnosticsStallReport) => {
     ipcRenderer.send(CHANNEL_REPORT_STALL, payload)
   },

@@ -9,6 +9,7 @@ import {
   dialog,
   nativeTheme,
   net,
+  screen,
   shell,
   webContents,
   type WebContents,
@@ -18,6 +19,11 @@ import type {
   DiagnosticsEnvironment,
   DiagnosticsGpuDeviceInfo,
 } from '@shared/diagnostics'
+import {
+  buildGitHubBugReportUrl,
+  resolveFeedbackDistribution,
+  type FeedbackEnvironmentInput,
+} from '@shared/feedback'
 import { translate } from '@shared/i18n'
 import {
   DEFAULT_DOCK_STATE,
@@ -35,6 +41,7 @@ import {
   type UpdateDialogSnapshot,
 } from '@shared/types'
 import { AppSettingsManager } from './appSettingsManager'
+import { readCachedAppVersion } from './appVersion'
 import type { CorruptJsonFileReport } from './atomicFile'
 import {
   APP_DISPLAY_NAME,
@@ -73,8 +80,12 @@ import {
   shouldQuitAfterWindowClose,
 } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
+import { openAllowedFeedbackExternalUrl } from './ipc/feedbackIpc'
 import { ManagedProxyManager } from './managedProxyManager'
-import { resolvePortableUserDataDir } from './portableUserData'
+import {
+  hasWindowsNsisUninstaller,
+  resolvePortableUserDataDir,
+} from './portableUserData'
 import { ProfileManager } from './profileManager'
 import { ProfileRuntime } from './profileRuntime'
 import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
@@ -109,6 +120,10 @@ if (overriddenUserDataDir) {
   app.setPath('userData', overriddenUserDataDir)
   app.setPath('sessionData', overriddenUserDataDir)
 }
+const isWindowsPortableBuild =
+  process.platform === 'win32' &&
+  app.isPackaged &&
+  (Boolean(portableDataDir) || !hasWindowsNsisUninstaller(path.dirname(process.execPath)))
 const benchProbe = createBenchProbeSession({ isPackaged: app.isPackaged })
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
@@ -291,11 +306,75 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
   }
 }
 
+function resolveDisplayScaleFactor(
+  targetWindow?: BaseWindow | null,
+  fallbackRuntime?: ProfileRuntime | null,
+): number | null {
+  try {
+    const win =
+      targetWindow && !targetWindow.isDestroyed()
+        ? targetWindow
+        : (fallbackRuntime ?? getPrimaryRuntime())?.getMainWindow() ?? null
+    if (win && !win.isDestroyed()) {
+      const display = screen.getDisplayMatching(win.getBounds())
+      if (display && Number.isFinite(display.scaleFactor) && display.scaleFactor > 0) {
+        return display.scaleFactor
+      }
+    }
+    const primary = screen.getPrimaryDisplay()
+    return primary && Number.isFinite(primary.scaleFactor) && primary.scaleFactor > 0
+      ? primary.scaleFactor
+      : null
+  } catch {
+    return null
+  }
+}
+
+function buildFeedbackEnvironmentInput(
+  senderWindow?: BaseWindow | null,
+  senderRuntime?: ProfileRuntime | null,
+): FeedbackEnvironmentInput {
+  const targetRuntime = senderRuntime ?? getPrimaryRuntime()
+  const settings = appSettingsManager?.getSettings() ?? null
+  const engineInfo = engineManager?.getInfo() ?? null
+  const proxyState = managedProxyManager?.getState() ?? null
+  const runtimeSummary = targetRuntime?.getFeedbackRuntimeSummary() ?? null
+  return {
+    appVersion: readCachedAppVersion(app.getAppPath(), app.getVersion()),
+    distribution: resolveFeedbackDistribution({
+      isPackaged: app.isPackaged,
+      platform: process.platform,
+      arch: process.arch,
+      isWindowsPortable: isWindowsPortableBuild,
+    }),
+    platform: process.platform,
+    arch: process.arch,
+    osRelease: os.release(),
+    osVersion:
+      typeof process.getSystemVersion === 'function' ? process.getSystemVersion() : null,
+    displayScaleFactor: resolveDisplayScaleFactor(senderWindow, targetRuntime),
+    electronVersion: process.versions.electron || 'unknown',
+    chromiumVersion: process.versions.chrome || 'unknown',
+    gameEntry: runtimeSummary?.gameEntry ?? settings?.gameEntry ?? null,
+    engineMode: engineInfo?.mode ?? null,
+    managedProxyMode: proxyState?.appliedMode ?? null,
+    tarouLoaded: runtimeSummary?.tarouLoaded ?? false,
+    customExtensionsLoadedCount: runtimeSummary?.customExtensionsLoadedCount ?? 0,
+    userscriptsEnabledCount: runtimeSummary?.userscriptsEnabledCount ?? 0,
+    recentCrashCount: diagnostics.getPassiveCrashCount(),
+    debugModeEnabled: diagnostics.isEnabled(),
+  }
+}
+
 const diagnostics: DiagnosticsController = new DiagnosticsController({
   preloadDir: PRELOAD_DIR,
   rendererDir: RENDERER_DIR,
   getEnvironment: buildDiagnosticsEnvironment,
   openGameDevTools: () => Boolean(getPrimaryRuntime()?.windowManager.showDevTools()),
+  openBugReport: () =>
+    openAllowedFeedbackExternalUrl(
+      buildGitHubBugReportUrl(buildFeedbackEnvironmentInput(null)),
+    ),
   getProcessRoles: () => {
     try {
       const all =
@@ -1596,6 +1675,9 @@ async function bootstrap(): Promise<void> {
     updaterManager,
     coordinator,
     diagnosticsSink: diagnostics.getSink(),
+    getFeedbackEnvironment: (senderWindow, senderRuntime) =>
+      buildFeedbackEnvironmentInput(senderWindow, senderRuntime),
+    exportDiagnosticsReport: (senderWindow) => diagnostics.saveReportToDialog(senderWindow),
     getGpuStatus: (options) => gpuStatusCollector.getStatus(options),
     reconnectEngineAndRepin: (reason) => {
       if (!caPinningRecovery) {

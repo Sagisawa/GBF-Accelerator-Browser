@@ -29,6 +29,13 @@ import type {
   DiagnosticsSnapshot,
   DiagnosticsStallReport,
 } from './diagnostics'
+import type {
+  FeedbackContactKind,
+  FeedbackCopyResult,
+  FeedbackExportDiagnosticsResult,
+  FeedbackOpenResult,
+  FeedbackOpenTarget,
+} from './feedback'
 import type { ExtensionNotificationOverlaySnapshot } from './extensionNotification'
 import type {
   FloatingBallConfigPatch,
@@ -243,6 +250,25 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.QUICK_SITE_FAVICONS_GET]: {
     args: [payload?: { retryUrls?: unknown }]
     result: QuickSiteFaviconMap
+  }
+
+  // Feedback, Diagnostics Export & Community Contacts
+  [IPC_CHANNELS.FEEDBACK_OPEN_TARGET]: {
+    args: [target: FeedbackOpenTarget]
+    result: FeedbackOpenResult
+  }
+  [IPC_CHANNELS.FEEDBACK_COPY_ENV_SUMMARY]: { args: []; result: FeedbackCopyResult }
+  [IPC_CHANNELS.FEEDBACK_COPY_CONTACT]: {
+    args: [kind: FeedbackContactKind]
+    result: FeedbackCopyResult
+  }
+  [IPC_CHANNELS.FEEDBACK_EXPORT_DIAGNOSTICS]: {
+    args: []
+    result: FeedbackExportDiagnosticsResult
+  }
+  [IPC_CHANNELS.FEEDBACK_REVEAL_DIAGNOSTICS_FILE]: {
+    args: []
+    result: FeedbackOpenResult
   }
 
   // Auto-Updater
@@ -490,6 +516,7 @@ export interface IpcInvokeContract {
   [IPC_CHANNELS.DIAGNOSTICS_SAVE_REPORT]: { args: []; result: DiagnosticsSaveResult }
   [IPC_CHANNELS.DIAGNOSTICS_COPY_REPORT]: { args: []; result: boolean }
   [IPC_CHANNELS.DIAGNOSTICS_OPEN_GAME_DEVTOOLS]: { args: []; result: boolean }
+  [IPC_CHANNELS.DIAGNOSTICS_OPEN_BUG_REPORT]: { args: []; result: FeedbackOpenResult }
 
   // Downloads
   [IPC_CHANNELS.DOWNLOADS_GET_LIST]: { args: []; result: DownloadItemInfo[] }

@@ -1,7 +1,7 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, type BaseWindow, type WebContents } from 'electron'
 import { translate } from '@shared/i18n'
+import { readCachedAppVersion } from './appVersion'
 import type { ProfileRuntime } from './profileRuntime'
 import { BookmarkOverflowMenuWindow } from './bookmarkOverflowMenuWindow'
 import {
@@ -18,6 +18,7 @@ import {
   buildUserscriptMenuTemplate,
   registerExtensionIpc,
 } from './ipc/extensionIpc'
+import { registerFeedbackIpc } from './ipc/feedbackIpc'
 import { registerLayoutNavIpc } from './ipc/layoutNavIpc'
 import { buildProfileMenuTemplate, registerProfileIpc } from './ipc/profileIpc'
 import { registerSystemIpc } from './ipc/systemIpc'
@@ -72,6 +73,8 @@ export class IpcBridge {
       updaterManager: deps.updaterManager ?? null,
       coordinator: deps.coordinator,
       diagnosticsSink: deps.diagnosticsSink,
+      getFeedbackEnvironment: deps.getFeedbackEnvironment,
+      exportDiagnosticsReport: deps.exportDiagnosticsReport,
       reconnectEngineAndRepin: deps.reconnectEngineAndRepin,
       getGpuStatus: deps.getGpuStatus,
       assessCacheDirRisk: deps.assessCacheDirRisk,
@@ -166,17 +169,7 @@ export class IpcBridge {
     if (this.cachedAppVersion !== null) {
       return this.cachedAppVersion
     }
-    try {
-      const pkgPath = path.join(app.getAppPath(), 'package.json')
-      const raw = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: unknown }
-      if (typeof raw.version === 'string' && raw.version.trim()) {
-        this.cachedAppVersion = raw.version.trim()
-        return this.cachedAppVersion
-      }
-    } catch {
-      // Fallback to Electron app version
-    }
-    this.cachedAppVersion = app.getVersion()
+    this.cachedAppVersion = readCachedAppVersion(app.getAppPath(), app.getVersion())
     return this.cachedAppVersion
   }
 
@@ -184,6 +177,7 @@ export class IpcBridge {
     registerEngineIpc(this.ctx)
     registerLayoutNavIpc(this.ctx)
     registerSystemIpc(this.ctx)
+    registerFeedbackIpc(this.ctx)
     registerProfileIpc(this.ctx)
     registerExtensionIpc(this.ctx)
     registerToolsIpc(this.ctx)

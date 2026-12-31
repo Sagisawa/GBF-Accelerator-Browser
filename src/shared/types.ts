@@ -1177,6 +1177,9 @@ export const APP_SHORT_NAME = 'GBF Accel Browser'
 export const APP_FULL_NAME = 'GBF Accelerator Browser'
 export const APP_REPO_SLUG = 'Sagisawa/GBF-Accelerator-Browser'
 export const APP_REPO_URL = 'https://github.com/Sagisawa/GBF-Accelerator-Browser'
+export const APP_FEEDBACK_EMAIL = 'sagisawa_dev@foxmail.com'
+export const APP_QQ_GROUP_NUMBER = '1138312871'
+export const APP_NGA_THREAD_URL = 'https://ngabbs.com/read.php?tid=48001125'
 
 export interface AppMeta {
   name: string
@@ -1184,6 +1187,9 @@ export interface AppMeta {
   version: string
   repoSlug: string
   repoUrl: string
+  feedbackEmail?: string
+  qqGroupNumber?: string
+  ngaThreadUrl?: string
   platform?: NodeJS.Platform
 }
 

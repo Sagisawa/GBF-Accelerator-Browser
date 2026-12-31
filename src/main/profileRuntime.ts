@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { BrowserWindow, type BaseWindow, type WebContents } from 'electron'
+import type { FeedbackRuntimeSummary } from '@shared/feedback'
 import { translate } from '@shared/i18n'
 import { getImmersiveModeShortcutLabel } from '@shared/platform'
 import { extractCompanionToolbarPrefs } from '@shared/toolbar'
@@ -1141,6 +1142,22 @@ export class ProfileRuntime {
 
   getEffectiveGameEntry(): GameEntryId {
     return this.profile.gameEntry ?? this.appSettingsManager.getSettings().gameEntry
+  }
+
+  /**
+   * Read-only summary of this profile's effective entry and active add-on counts for
+   * feedback prefill, keeping internal host details encapsulated.
+   */
+  getFeedbackRuntimeSummary(): FeedbackRuntimeSummary {
+    const tarouStatus = this.tarouHost.getStatus()
+    const customExtStatus = this.customExtensionHost.getStatus()
+    const userscriptStatus = this.userscriptHost.getStatus()
+    return {
+      gameEntry: this.getEffectiveGameEntry(),
+      tarouLoaded: Boolean(tarouStatus.loaded),
+      customExtensionsLoadedCount: customExtStatus.extensions.filter((item) => item.loaded).length,
+      userscriptsEnabledCount: userscriptStatus.scripts.filter((item) => item.enabled).length,
+    }
   }
 
   openDefaultCompanionWindow(fallbackCurrentUrl?: string): void {

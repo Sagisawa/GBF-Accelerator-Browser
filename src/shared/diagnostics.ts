@@ -138,6 +138,7 @@ export interface DiagnosticsSnapshot {
 
 export interface DiagnosticsSaveResult {
   ok: boolean
+  canceled?: boolean
   path?: string
   error?: string
 }
@@ -148,6 +149,7 @@ export interface DiagnosticsApi {
   saveReport(): Promise<DiagnosticsSaveResult>
   copyReport(): Promise<boolean>
   openGameDevTools(): Promise<boolean>
+  openBugReport?(): Promise<{ ok: boolean; error?: string }>
   reportCompositorStall?(payload: DiagnosticsStallReport): void
 }
 

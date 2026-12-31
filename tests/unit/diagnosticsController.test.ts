@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,6 +87,7 @@ vi.mock('electron', () => ({
   },
 }))
 
+import { dialog } from 'electron'
 import {
   DiagnosticsController,
   selectFreezeSnapshotProcesses,
@@ -1085,5 +1087,78 @@ describe('diagnosticsSnapshotHelpers & nested environment sanitization', () => {
 
     c2.dispose()
     expect(c2.getSnapshot().recentCrashEvents).toEqual([])
+  })
+
+  it('allows saveReportToDialog while debug mode is off and guards DIAGNOSTICS_OPEN_BUG_REPORT sender', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-diag-export-'))
+    const targetFile = path.join(tmpDir, 'report.json')
+    const showSaveDialogMock = vi.mocked(dialog.showSaveDialog)
+    showSaveDialogMock.mockResolvedValueOnce({ canceled: false, filePath: targetFile })
+
+    const openBugReport = vi.fn(async () => ({ ok: true }))
+    const controller = makeController({ openBugReport })
+
+    try {
+      // Debug mode stays OFF, yet a passive crash event is recorded and exported via saveReportToDialog
+      expect(controller.isEnabled()).toBe(false)
+      expect(controller.getPassiveCrashCount()).toBe(0)
+      controller.record({
+        category: 'error',
+        event: 'render-process-gone',
+        message: 'oom token=topsecret999',
+      })
+      expect(controller.getPassiveCrashCount()).toBe(1)
+
+      const saveRes = await controller.saveReportToDialog(null)
+      expect(saveRes).toEqual({ ok: true, path: targetFile })
+      const written = JSON.parse(fs.readFileSync(targetFile, 'utf8')) as {
+        enabled: boolean
+        recentCrashEvents: Array<{ event: string; message?: string }>
+      }
+      expect(written.enabled).toBe(false)
+      expect(written.recentCrashEvents).toHaveLength(1)
+      expect(written.recentCrashEvents[0]?.event).toBe('render-process-gone')
+      expect(written.recentCrashEvents[0]?.message).not.toContain('topsecret999')
+
+      // Enable debug mode so the diagnostics window IPC handlers register
+      controller.setEnabled(true)
+      const diagWin = createdWindows[0]
+      expect(diagWin).toBeDefined()
+      const openBugHandler = ipcHandlers.get(IPC_CHANNELS.DIAGNOSTICS_OPEN_BUG_REPORT) as (
+        event: { sender: unknown },
+      ) => Promise<{ ok: boolean; error?: string }>
+      expect(openBugHandler).toBeTypeOf('function')
+
+      // Rejects unauthorized senders
+      await expect(openBugHandler({ sender: {} })).resolves.toMatchObject({
+        ok: false,
+        error: 'Unauthorized sender',
+      })
+      expect(openBugReport).not.toHaveBeenCalled()
+
+      // Accepts the diagnostics window's own webContents
+      await expect(openBugHandler({ sender: diagWin.webContents })).resolves.toEqual({ ok: true })
+      expect(openBugReport).toHaveBeenCalledTimes(1)
+
+      // Disposing while Save dialog is open aborts writing cleanly
+      const abortedTarget = path.join(tmpDir, 'aborted-report.json')
+      let resolveDialog!: (value: { canceled: boolean; filePath: string }) => void
+      showSaveDialogMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDialog = resolve
+          }),
+      )
+      const pendingSave = controller.saveReportToDialog(null)
+      controller.dispose()
+      resolveDialog({ canceled: false, filePath: abortedTarget })
+      await expect(pendingSave).resolves.toEqual({
+        ok: false,
+        error: 'Diagnostics unavailable',
+      })
+      expect(fs.existsSync(abortedTarget)).toBe(false)
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })

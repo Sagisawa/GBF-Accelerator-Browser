@@ -7,6 +7,13 @@ import type {
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import type { BookmarkPopupMenuPayload } from '@shared/ipcContract'
 import type {
+  FeedbackContactKind,
+  FeedbackCopyResult,
+  FeedbackExportDiagnosticsResult,
+  FeedbackOpenResult,
+  FeedbackOpenTarget,
+} from '@shared/feedback'
+import type {
   ActiveRightTab,
   AppMeta,
   AppSettings,
@@ -138,6 +145,11 @@ export interface GbfShellApi {
   getAppMeta(): Promise<AppMeta>
   getGpuStatus(options?: GpuStatusQueryOptions): Promise<GpuStatusSnapshot>
   openAppRepo(): Promise<{ ok: boolean; error?: string }>
+  openFeedbackTarget(target: FeedbackOpenTarget): Promise<FeedbackOpenResult>
+  copyFeedbackEnvSummary(): Promise<FeedbackCopyResult>
+  copyFeedbackContact(kind: FeedbackContactKind): Promise<FeedbackCopyResult>
+  exportFeedbackDiagnostics(): Promise<FeedbackExportDiagnosticsResult>
+  revealFeedbackDiagnosticsFile(): Promise<FeedbackOpenResult>
   getAppSettings(): Promise<AppSettings>
   patchAppSettings<G extends AppSettingsGroupName>(
     group: G,
@@ -400,6 +412,12 @@ const api: GbfShellApi = {
         : undefined,
     ),
   openAppRepo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_REPO),
+  openFeedbackTarget: (target) => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_OPEN_TARGET, target),
+  copyFeedbackEnvSummary: () => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_COPY_ENV_SUMMARY),
+  copyFeedbackContact: (kind) => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_COPY_CONTACT, kind),
+  exportFeedbackDiagnostics: () => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_EXPORT_DIAGNOSTICS),
+  revealFeedbackDiagnosticsFile: () =>
+    ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_REVEAL_DIAGNOSTICS_FILE),
   getAppSettings: () => ipcRenderer.invoke(IPC_CHANNELS.APP_GET_SETTINGS),
   patchAppSettings: (group, patch) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_PATCH_SETTINGS, { group, patch }),

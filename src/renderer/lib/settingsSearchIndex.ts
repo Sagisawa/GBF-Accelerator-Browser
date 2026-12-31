@@ -17,6 +17,7 @@ export type SettingsSectionAnchor =
   | 'extensions'
   | 'raid-anim'
   | 'update'
+  | 'feedback'
   | 'data-backup'
   | 'debug-mode'
   | 'onboarding'
@@ -311,6 +312,22 @@ function buildSettingsSectionItems(
       tab: 'experimental',
       subTab: 'maintenance',
       sectionAnchor: 'update',
+    },
+    {
+      id: 'sec-feedback',
+      kind: 'section',
+      label: t('settings.feedback.title'),
+      description: `${t('settings.feedback.reportBugBtn')} · ${t('settings.feedback.emailLabel')} · ${t('settings.feedback.qqGroupLabel')} · ${t('settings.feedback.ngaThreadLabel')}`,
+      badge: badgeMaintenance,
+      keywords: [
+        'feedback', 'bug', 'issue', 'report', 'feature', 'suggestion', 'email', 'mail',
+        'qq', 'group', 'nga', 'ngabbs', 'bbs', 'thread', 'forum', 'community', 'support', 'contact', 'github', 'diagnostics',
+        '反馈', '报错', '问题', '建议', '邮箱', '邮件', '联系', '交流群', '群号', '帖子', '讨论帖', '论坛', '诊断包', '环境摘要',
+        'フィードバック', '不具合', 'バグ', '要望', 'メール', '問い合わせ', 'コミュニティ', 'スレッド',
+      ],
+      tab: 'experimental',
+      subTab: 'maintenance',
+      sectionAnchor: 'feedback',
     },
     {
       id: 'sec-data-backup',

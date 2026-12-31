@@ -16,6 +16,7 @@ const envEl = document.getElementById('env') as HTMLDivElement | null
 const statusEl = document.getElementById('status') as HTMLDivElement | null
 const copyBtn = document.getElementById('copy') as HTMLButtonElement | null
 const saveBtn = document.getElementById('save') as HTMLButtonElement | null
+const reportBugBtn = document.getElementById('report-bug') as HTMLButtonElement | null
 const devtoolsBtn = document.getElementById('devtools') as HTMLButtonElement | null
 
 const MAX_VISIBLE_ROWS = 900
@@ -188,10 +189,24 @@ async function init(): Promise<void> {
     stallProbe?.stop()
     try {
       const result = await api.saveReport()
-      setStatus(result.ok ? `已保存：${result.path}` : `保存失败：${result.error ?? 'unknown'}`)
+      setStatus(
+        result.ok
+          ? `已保存：${result.path}`
+          : result.canceled
+            ? '已取消保存。'
+            : `保存失败：${result.error ?? 'unknown'}`,
+      )
     } finally {
       stallProbe?.start()
     }
+  })
+  reportBugBtn?.addEventListener('click', async () => {
+    if (typeof api.openBugReport !== 'function') {
+      setStatus('当前诊断桥接版本不支持一键跳转 Bug 反馈页。')
+      return
+    }
+    const res = await api.openBugReport()
+    setStatus(res.ok ? '已打开预填环境的 GitHub Bug 反馈页。' : `打开失败：${res.error ?? 'unknown'}`)
   })
   devtoolsBtn?.addEventListener('click', async () => {
     const opened = await api.openGameDevTools()

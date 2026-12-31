@@ -42,10 +42,11 @@ vi.mock('electron', () => ({
   },
   shell: {
     openExternal: vi.fn(async () => {}),
+    showItemInFolder: vi.fn(),
   },
 }))
 
-import { dialog } from 'electron'
+import { clipboard, dialog, shell } from 'electron'
 import { IpcBridge } from '@main/ipc'
 import {
   LOW_WINDOW_OPACITY_RESTORE_ACTION_ID,
@@ -58,6 +59,10 @@ import { IPC_CHANNELS } from '@shared/ipcChannels'
 import { IPC_CHANNEL_SENDER_POLICY } from '@shared/ipcChannelPolicy'
 import { getResetWindowOpacityShortcutLabel } from '@shared/platform'
 import {
+  APP_FEEDBACK_EMAIL,
+  APP_NGA_THREAD_URL,
+  APP_QQ_GROUP_NUMBER,
+  APP_REPO_URL,
   DEFAULT_DOCK_STATE,
   type DockState,
   type ProfileActionResult,
@@ -73,6 +78,8 @@ afterEach(() => {
 describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metrics)', () => {
   function setupBridge(overrides?: {
     getGpuStatus?: (options?: { force?: boolean }) => Promise<unknown>
+    getFeedbackEnvironment?: (senderWindow: unknown, senderRuntime: unknown) => unknown
+    exportDiagnosticsReport?: () => Promise<unknown>
   }) {
     const shellWc = { id: 10, isDestroyed: () => false }
     const inlineToolPanelWc = { id: 11, isDestroyed: () => false }
@@ -387,6 +394,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         openDownloadPage: vi.fn(async () => ({ ok: true })),
       } as never,
       getGpuStatus: overrides?.getGpuStatus as never,
+      getFeedbackEnvironment: overrides?.getFeedbackEnvironment as never,
+      exportDiagnosticsReport: overrides?.exportDiagnosticsReport as never,
       coordinator,
     })
 
@@ -2176,6 +2185,136 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     expect(getGpuStatus).toHaveBeenLastCalledWith(undefined)
 
     injected.bridge.dispose()
+  })
+
+  it('guards all FEEDBACK_* channels with isShellSender and restricts reveal to the last exported file', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbf-feedback-ipc-'))
+    const exportedFile = path.join(tmpDir, 'gbf-debug-test.json')
+    fs.writeFileSync(exportedFile, '{"ok":true}\n', 'utf8')
+
+    const exportDiagnosticsReport = vi.fn(async () => ({
+      ok: true,
+      canceled: false,
+      path: exportedFile,
+    }))
+    const getFeedbackEnvironment = vi.fn(
+      (_senderWindow: unknown, _senderRuntime: unknown) => ({
+        appVersion: '1.10.0',
+      distribution: 'win-portable',
+      platform: 'win32',
+      arch: 'x64',
+      osRelease: '10.0.26100',
+      osVersion: '10.0.26100',
+      displayScaleFactor: 1.5,
+      electronVersion: '45.8.3',
+      chromiumVersion: '156.0.0.0',
+      gameEntry: 'web',
+      engineMode: 'spawned',
+      managedProxyMode: 'system',
+      tarouLoaded: true,
+      recentCrashCount: 0,
+      debugModeEnabled: false,
+    }))
+    const setup = setupBridge({
+      exportDiagnosticsReport,
+      getFeedbackEnvironment,
+    })
+
+    try {
+      // APP_GET_META exposes feedback contact metadata
+      const meta = ipcHandlers.get(IPC_CHANNELS.APP_GET_META)!(setup.shellEvent) as {
+        feedbackEmail?: string
+        qqGroupNumber?: string
+        ngaThreadUrl?: string
+      }
+      expect(meta.feedbackEmail).toBe(APP_FEEDBACK_EMAIL)
+      expect(meta.qqGroupNumber).toBe(APP_QQ_GROUP_NUMBER)
+      expect(meta.ngaThreadUrl).toBe(APP_NGA_THREAD_URL)
+
+      // Every FEEDBACK_* channel rejects game, overlay, and unknown senders
+      const feedbackChannels = [
+        IPC_CHANNELS.FEEDBACK_OPEN_TARGET,
+        IPC_CHANNELS.FEEDBACK_COPY_ENV_SUMMARY,
+        IPC_CHANNELS.FEEDBACK_COPY_CONTACT,
+        IPC_CHANNELS.FEEDBACK_EXPORT_DIAGNOSTICS,
+        IPC_CHANNELS.FEEDBACK_REVEAL_DIAGNOSTICS_FILE,
+      ] as const
+      for (const channel of feedbackChannels) {
+        const handler = ipcHandlers.get(channel)!
+        expect(await handler(setup.gameEvent, 'email')).toMatchObject({ ok: false })
+        expect(await handler(setup.gameSurfaceOverlayEvent, 'email')).toMatchObject({ ok: false })
+        expect(await handler(setup.unknownEvent, 'email')).toMatchObject({ ok: false })
+      }
+      expect(shell.openExternal).not.toHaveBeenCalled()
+      expect(shell.showItemInFolder).not.toHaveBeenCalled()
+      expect(exportDiagnosticsReport).not.toHaveBeenCalled()
+
+      // Shell & inline tool panel can open allow-listed feedback targets and reject invalid targets
+      const openTarget = ipcHandlers.get(IPC_CHANNELS.FEEDBACK_OPEN_TARGET)!
+      expect(await openTarget(setup.shellEvent, 'arbitrary')).toMatchObject({ ok: false })
+      expect(shell.openExternal).not.toHaveBeenCalled()
+
+      expect(await openTarget(setup.shellEvent, 'github-bug')).toEqual({ ok: true })
+      expect(getFeedbackEnvironment).toHaveBeenCalledTimes(1)
+      expect(getFeedbackEnvironment.mock.calls[0]?.[1]).toBeTruthy()
+      const bugUrl = vi.mocked(shell.openExternal).mock.calls[0]?.[0] ?? ''
+      expect(bugUrl.startsWith(`${APP_REPO_URL}/issues/new?`)).toBe(true)
+      expect(new URL(bugUrl).searchParams.get('template')).toBe('bug_report.yml')
+
+      expect(await openTarget(setup.inlineToolPanelEvent, 'github-feature')).toEqual({ ok: true })
+      // Feature request only needs process.platform and must not invoke full feedback env sampling
+      expect(getFeedbackEnvironment).toHaveBeenCalledTimes(1)
+      const featureUrl = vi.mocked(shell.openExternal).mock.calls[1]?.[0] ?? ''
+      expect(new URL(featureUrl).searchParams.get('template')).toBe('feature_request.yml')
+
+      expect(await openTarget(setup.shellEvent, 'email')).toEqual({ ok: true })
+      expect(getFeedbackEnvironment).toHaveBeenCalledTimes(2)
+      const mailtoUrl = vi.mocked(shell.openExternal).mock.calls[2]?.[0] ?? ''
+      expect(mailtoUrl.startsWith(`mailto:${APP_FEEDBACK_EMAIL}?subject=`)).toBe(true)
+
+      expect(await openTarget(setup.shellEvent, 'nga-thread')).toEqual({ ok: true })
+      expect(getFeedbackEnvironment).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(shell.openExternal).mock.calls[3]?.[0]).toBe(APP_NGA_THREAD_URL)
+
+      // Copy summary and allow-listed contacts
+      const copySummary = ipcHandlers.get(IPC_CHANNELS.FEEDBACK_COPY_ENV_SUMMARY)!
+      const summaryRes = (await copySummary(setup.shellEvent)) as { ok: boolean; text?: string }
+      expect(summaryRes.ok).toBe(true)
+      expect(summaryRes.text).toContain('v1.10.0')
+      expect(clipboard.writeText).toHaveBeenCalledWith(summaryRes.text)
+
+      const copyContact = ipcHandlers.get(IPC_CHANNELS.FEEDBACK_COPY_CONTACT)!
+      expect(await copyContact(setup.shellEvent, 'email')).toEqual({
+        ok: true,
+        text: APP_FEEDBACK_EMAIL,
+      })
+      expect(await copyContact(setup.shellEvent, 'qq-group')).toEqual({
+        ok: true,
+        text: APP_QQ_GROUP_NUMBER,
+      })
+      expect(await copyContact(setup.shellEvent, 'nga-thread')).toEqual({
+        ok: true,
+        text: APP_NGA_THREAD_URL,
+      })
+      expect(await copyContact(setup.shellEvent, 'arbitrary')).toMatchObject({ ok: false })
+
+      // Reveal fails before any export, then reveals only the last exported file
+      const revealHandler = ipcHandlers.get(IPC_CHANNELS.FEEDBACK_REVEAL_DIAGNOSTICS_FILE)!
+      expect(await revealHandler(setup.shellEvent)).toMatchObject({ ok: false })
+      expect(shell.showItemInFolder).not.toHaveBeenCalled()
+
+      const exportHandler = ipcHandlers.get(IPC_CHANNELS.FEEDBACK_EXPORT_DIAGNOSTICS)!
+      expect(await exportHandler(setup.shellEvent)).toEqual({
+        ok: true,
+        canceled: false,
+        path: exportedFile,
+      })
+      expect(await revealHandler(setup.shellEvent)).toEqual({ ok: true })
+      expect(shell.showItemInFolder).toHaveBeenCalledWith(exportedFile)
+    } finally {
+      setup.bridge.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
   })
 })
 

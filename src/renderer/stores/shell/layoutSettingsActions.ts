@@ -11,6 +11,13 @@ import type {
   TopBarSettingsPatch,
   WindowSettingsPatch,
 } from '@shared/appSettingsSchema'
+import type {
+  FeedbackContactKind,
+  FeedbackCopyResult,
+  FeedbackExportDiagnosticsResult,
+  FeedbackOpenResult,
+  FeedbackOpenTarget,
+} from '@shared/feedback'
 import type { GestureConfig } from '@shared/gestures'
 import type {
   ClearAllDataInput,
@@ -462,6 +469,26 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     return window.gbfShell.openAppRepo()
   }
 
+  async function openFeedbackTarget(target: FeedbackOpenTarget): Promise<FeedbackOpenResult> {
+    return window.gbfShell.openFeedbackTarget(target)
+  }
+
+  async function copyFeedbackEnvSummary(): Promise<FeedbackCopyResult> {
+    return window.gbfShell.copyFeedbackEnvSummary()
+  }
+
+  async function copyFeedbackContact(kind: FeedbackContactKind): Promise<FeedbackCopyResult> {
+    return window.gbfShell.copyFeedbackContact(kind)
+  }
+
+  async function exportFeedbackDiagnostics(): Promise<FeedbackExportDiagnosticsResult> {
+    return window.gbfShell.exportFeedbackDiagnostics()
+  }
+
+  async function revealFeedbackDiagnosticsFile(): Promise<FeedbackOpenResult> {
+    return window.gbfShell.revealFeedbackDiagnosticsFile()
+  }
+
   async function popupQuickSitesMenu(anchorX?: number, anchorY?: number): Promise<void> {
     if (anchorY !== undefined) {
       await window.gbfShell.popupQuickSitesMenu?.(anchorX, anchorY)
@@ -746,6 +773,11 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     loadQuickSiteFavicons,
     openEngineConsole,
     openAppRepo,
+    openFeedbackTarget,
+    copyFeedbackEnvSummary,
+    copyFeedbackContact,
+    exportFeedbackDiagnostics,
+    revealFeedbackDiagnosticsFile,
     updateBossKey,
     popupQuickSitesMenu,
     checkForUpdates,

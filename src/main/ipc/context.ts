@@ -1,4 +1,8 @@
 import type { BaseWindow, MenuItemConstructorOptions, WebContents } from 'electron'
+import type {
+  FeedbackEnvironmentInput,
+  FeedbackExportDiagnosticsResult,
+} from '@shared/feedback'
 import type { UserscriptMenuCommand } from '@shared/userscripts'
 import type {
   CacheDirRiskInfo,
@@ -68,6 +72,13 @@ export interface IpcBridgeDeps {
   updaterManager?: UpdaterManager | null
   coordinator: RuntimeCoordinator
   diagnosticsSink?: DiagnosticsSink
+  getFeedbackEnvironment?: (
+    senderWindow: BaseWindow | null,
+    senderRuntime: ProfileRuntime | null,
+  ) => FeedbackEnvironmentInput
+  exportDiagnosticsReport?: (
+    senderWindow: BaseWindow | null,
+  ) => Promise<FeedbackExportDiagnosticsResult>
   reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   getGpuStatus?: (options?: GpuStatusQueryOptions) => Promise<GpuStatusSnapshot>
   onSseStatusObserved?: (payload: unknown) => void
@@ -91,6 +102,13 @@ export interface IpcContext {
   readonly updaterManager: UpdaterManager | null
   readonly coordinator: RuntimeCoordinator
   readonly diagnosticsSink?: DiagnosticsSink
+  readonly getFeedbackEnvironment?: (
+    senderWindow: BaseWindow | null,
+    senderRuntime: ProfileRuntime | null,
+  ) => FeedbackEnvironmentInput
+  readonly exportDiagnosticsReport?: (
+    senderWindow: BaseWindow | null,
+  ) => Promise<FeedbackExportDiagnosticsResult>
   readonly reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   readonly getGpuStatus?: (options?: GpuStatusQueryOptions) => Promise<GpuStatusSnapshot>
   readonly assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null

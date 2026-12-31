@@ -10,7 +10,10 @@ import {
 } from '@shared/appSettingsSchema'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
 import {
+  APP_FEEDBACK_EMAIL,
   APP_FULL_NAME,
+  APP_NGA_THREAD_URL,
+  APP_QQ_GROUP_NUMBER,
   APP_REPO_SLUG,
   APP_REPO_URL,
   APP_SHORT_NAME,
@@ -134,6 +137,9 @@ export function registerSystemIpc(ctx: IpcContext): void {
       version: ctx.readAppVersion(),
       repoSlug: APP_REPO_SLUG,
       repoUrl: APP_REPO_URL,
+      feedbackEmail: APP_FEEDBACK_EMAIL,
+      qqGroupNumber: APP_QQ_GROUP_NUMBER,
+      ngaThreadUrl: APP_NGA_THREAD_URL,
       platform: process.platform,
     }),
   )

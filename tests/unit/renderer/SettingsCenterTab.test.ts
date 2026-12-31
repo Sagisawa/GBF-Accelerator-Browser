@@ -15,6 +15,7 @@ vi.mock('@renderer/i18n', () => ({
 
 const cardStubs = {
   UpdateCard: true,
+  FeedbackCard: true,
   WindowBehaviorCard: true,
   ExtensionNotificationsCard: true,
   UserscriptsCard: true,
@@ -759,6 +760,43 @@ describe('SettingsCenterTab.vue', () => {
       expect(wrapper.find('[data-testid="stub-update"]').exists()).toBe(true)
       expect(scrollSpy).toHaveBeenCalledTimes(1)
       expect(scrollSpy).toHaveBeenLastCalledWith({ behavior: 'smooth', block: 'start' })
+
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('navigates from Brand Hero feedback button to maintenance FeedbackCard and supports debug-mode jump', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+
+    const scrollSpy = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+
+    try {
+      const wrapper = mount(SettingsCenterTab, {
+        global: {
+          plugins: [pinia],
+          stubs: {
+            ...cardStubs,
+            FeedbackCard: {
+              emits: ['focus-debug-mode'],
+              template:
+                '<div data-testid="stub-feedback"><button data-testid="stub-jump-debug" @click="$emit(\'focus-debug-mode\')">jump</button></div>',
+            },
+          },
+        },
+      })
+
+      expect(wrapper.find('[data-testid="stub-feedback"]').exists()).toBe(false)
+      await wrapper.get('[data-testid="hero-feedback-btn"]').trigger('click')
+      await nextTick()
+      await nextTick()
+
+      expect(wrapper.find('[data-testid="stub-feedback"]').exists()).toBe(true)
+      expect(scrollSpy).toHaveBeenCalledTimes(1)
 
       wrapper.unmount()
     } finally {
