@@ -267,13 +267,6 @@ function openFeedbackSection(): void {
   })
 }
 
-function focusDebugModeSection(): void {
-  void focusSettingsSection({
-    subTab: 'maintenance',
-    anchor: 'debug-mode',
-  })
-}
-
 function handleQuickSearchSelect(item: QuickSearchItem): void {
   if (item.kind === 'profile') {
     void store.switchProfile(item.profileId)
@@ -970,7 +963,7 @@ watch(
       </div>
 
       <div data-settings-section="feedback" class="scroll-mt-2">
-        <FeedbackCard @focus-debug-mode="focusDebugModeSection()" />
+        <FeedbackCard />
       </div>
 
       <!-- Onboarding Card -->

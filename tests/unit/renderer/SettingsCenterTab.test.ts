@@ -767,7 +767,7 @@ describe('SettingsCenterTab.vue', () => {
     }
   })
 
-  it('navigates from Brand Hero feedback button to maintenance FeedbackCard and supports debug-mode jump', async () => {
+  it('navigates from Brand Hero feedback button to maintenance FeedbackCard', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
 
@@ -782,9 +782,7 @@ describe('SettingsCenterTab.vue', () => {
           stubs: {
             ...cardStubs,
             FeedbackCard: {
-              emits: ['focus-debug-mode'],
-              template:
-                '<div data-testid="stub-feedback"><button data-testid="stub-jump-debug" @click="$emit(\'focus-debug-mode\')">jump</button></div>',
+              template: '<div data-testid="stub-feedback" />',
             },
           },
         },

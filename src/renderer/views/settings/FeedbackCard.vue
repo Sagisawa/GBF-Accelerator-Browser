@@ -23,6 +23,7 @@ import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
+import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 
 interface ContactRowItem {
   id: FeedbackContactKind
@@ -37,10 +38,6 @@ interface ContactRowItem {
   openTestId?: string
   openTip?: string
 }
-
-const emit = defineEmits<{
-  (e: 'focus-debug-mode'): void
-}>()
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -246,13 +243,37 @@ onBeforeUnmount(() => {
 
       <!-- Diagnostics & Environment Prep -->
       <div class="soft-tile rounded-xl p-3 flex flex-col gap-2">
-        <div class="text-fs-13 font-semibold text-label-primary">
-          {{ t('settings.feedback.prepTitle') }}
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="text-fs-13 font-semibold text-label-primary">
+            {{ t('settings.feedback.prepTitle') }}
+          </div>
+          <UiBadge
+            v-if="store.appSettings.debugMode"
+            variant="green"
+            data-testid="feedback-debug-active-badge"
+          >
+            {{ t('settings.feedback.debugActiveBadge') }}
+          </UiBadge>
         </div>
         <p class="text-fs-11 text-label-tertiary leading-relaxed">
           {{ t('settings.feedback.prepHint') }}
         </p>
-        <div class="flex flex-wrap items-center gap-2 pt-0.5">
+
+        <div
+          data-settings-section="debug-mode"
+          class="hairline-t pt-1.5 scroll-mt-2"
+        >
+          <UiSettingRow
+            class="py-0.5"
+            data-testid="feedback-debug-mode-row"
+            :label="t('settings.debugMode.label')"
+            :description="t('settings.debugMode.description')"
+            :model-value="store.appSettings.debugMode"
+            @update:model-value="store.patchGeneralSettings({ debugMode: $event })"
+          />
+        </div>
+
+        <div class="hairline-t pt-2.5 flex flex-wrap items-center gap-2">
           <UiButton
             size="xs"
             variant="desktop"
@@ -309,14 +330,6 @@ onBeforeUnmount(() => {
                   : t('settings.feedback.revealInFolderBtn')
               }}
             </UiButton>
-            <button
-              type="button"
-              data-testid="feedback-jump-debug-btn"
-              class="text-fs-11 underline underline-offset-2 opacity-85 hover:opacity-100 cursor-pointer"
-              @click="emit('focus-debug-mode')"
-            >
-              {{ t('settings.feedback.debugModeTipLink') }}
-            </button>
           </div>
         </UiInsetPanel>
       </div>

@@ -22,6 +22,9 @@ vi.mock('@renderer/i18n', () => ({
 describe('FeedbackCard.vue', () => {
   const mockShell = {
     setEngineLogStreamActive: vi.fn(),
+    patchAppSettings: vi.fn(async (_group: string, patch: Record<string, unknown>) => ({
+      ...patch,
+    })),
     openFeedbackTarget: vi.fn(async (): Promise<FeedbackOpenResult> => ({ ok: true })),
     copyFeedbackEnvSummary: vi.fn(
       async (): Promise<FeedbackCopyResult> => ({ ok: true, text: 'App: v1.10.0' }),
@@ -110,13 +113,28 @@ describe('FeedbackCard.vue', () => {
     wrapper.unmount()
   })
 
-  it('exports redacted diagnostics, reveals the folder, and emits focus-debug-mode', async () => {
+  it('exports redacted diagnostics, reveals the folder, and toggles integrated Debug Mode', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const store = useShellStore(pinia)
     store.appMeta = { ...store.appMeta, platform: 'darwin' }
+    const patchSpy = vi.spyOn(store, 'patchGeneralSettings').mockImplementation(async (patch) => {
+      if (patch.debugMode !== undefined) {
+        store.appSettings.debugMode = patch.debugMode
+      }
+      return store.appSettings
+    })
 
     const wrapper = mount(FeedbackCard, { global: { plugins: [pinia] } })
+
+    expect(wrapper.find('[data-settings-section="debug-mode"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="feedback-debug-active-badge"]').exists()).toBe(false)
+
+    // Toggle Debug Mode on inside FeedbackCard
+    await wrapper.get('[data-settings-section="debug-mode"] button[role="switch"]').trigger('click')
+    await flushPromises()
+    expect(patchSpy).toHaveBeenCalledWith({ debugMode: true })
+    expect(wrapper.find('[data-testid="feedback-debug-active-badge"]').exists()).toBe(true)
 
     await wrapper.get('[data-testid="feedback-export-diagnostics-btn"]').trigger('click')
     await flushPromises()
@@ -128,9 +146,6 @@ describe('FeedbackCard.vue', () => {
     await revealBtn.trigger('click')
     await flushPromises()
     expect(mockShell.revealFeedbackDiagnosticsFile).toHaveBeenCalledTimes(1)
-
-    await wrapper.get('[data-testid="feedback-jump-debug-btn"]').trigger('click')
-    expect(wrapper.emitted('focus-debug-mode')).toHaveLength(1)
 
     wrapper.unmount()
   })

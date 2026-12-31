@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { Bug, Database, Download, RotateCcw, Trash2, Upload } from 'lucide-vue-next'
+import { Database, Download, RotateCcw, Trash2, Upload } from 'lucide-vue-next'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
 import UiBadge from '../../components/ui/UiBadge.vue'
@@ -10,7 +10,6 @@ import UiCardHeader from '../../components/ui/UiCardHeader.vue'
 import UiCheckbox from '../../components/ui/UiCheckbox.vue'
 import UiConfirmAction from '../../components/ui/UiConfirmAction.vue'
 import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
-import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 
 const store = useShellStore()
 const { t } = useI18n()
@@ -225,26 +224,5 @@ async function handleConfirmClearAllData(): Promise<void> {
     >
       {{ dataFeedback.text }}
     </UiInsetPanel>
-
-    <div class="hairline-t pt-2.5">
-      <div
-        data-settings-section="debug-mode"
-        class="-mx-1.5 px-1.5 flex flex-col scroll-mt-2"
-      >
-        <div class="flex items-center gap-1.5 pt-0.5">
-          <Bug class="w-3.5 h-3.5 text-sys-blue shrink-0" />
-          <span class="text-fs-12 font-semibold text-label-secondary">
-            {{ t('settings.debugMode.title') }}
-          </span>
-        </div>
-        <UiSettingRow
-          class="pb-0.5"
-          :label="t('settings.debugMode.label')"
-          :description="t('settings.debugMode.description')"
-          :model-value="store.appSettings.debugMode"
-          @update:model-value="store.patchGeneralSettings({ debugMode: $event })"
-        />
-      </div>
-    </div>
   </UiCard>
 </template>
