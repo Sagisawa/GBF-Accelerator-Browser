@@ -590,11 +590,32 @@ async function disposeRuntimeForProfile(
   }
 }
 
+function getReadyLaunchManagers() {
+  if (
+    isQuitting ||
+    !engineManager ||
+    !appSettingsManager ||
+    !profileManager ||
+    !bookmarkManager ||
+    !gestureManager
+  ) {
+    return null
+  }
+  return {
+    engineManager,
+    appSettingsManager,
+    profileManager,
+    bookmarkManager,
+    gestureManager,
+  }
+}
+
 async function launchProfileRuntime(
   profileId: string,
   options?: { skipSecondaryDock?: boolean },
 ): Promise<ProfileRuntime | null> {
-  if (!engineManager || !appSettingsManager || !profileManager || !bookmarkManager || !gestureManager) {
+  let managers = getReadyLaunchManagers()
+  if (!managers) {
     return null
   }
   const existing = runtimes.get(profileId)
@@ -607,6 +628,10 @@ async function launchProfileRuntime(
   const pendingDispose = disposingRuntimes.get(profileId)
   if (pendingDispose) {
     await pendingDispose
+    managers = getReadyLaunchManagers()
+    if (!managers) {
+      return null
+    }
     const relaunched = runtimes.get(profileId)
     if (relaunched) {
       relaunched.focus()
@@ -614,11 +639,11 @@ async function launchProfileRuntime(
     }
   }
 
-  const profile = profileManager.getProfile(profileId)
+  const profile = managers.profileManager.getProfile(profileId)
   if (!profile) return null
   hibernatedProfiles.delete(profileId)
 
-  const profileDataDir = profileManager.ensureProfileDataDir(profile.id)
+  const profileDataDir = managers.profileManager.ensureProfileDataDir(profile.id)
   const preloadDir = path.join(__dirname, '../preload')
   const rendererDir = path.join(__dirname, '../renderer')
 
@@ -628,11 +653,11 @@ async function launchProfileRuntime(
     appRootDir: app.getAppPath(),
     preloadDir,
     rendererDir,
-    engineManager,
-    appSettingsManager,
-    bookmarkManager,
+    engineManager: managers.engineManager,
+    appSettingsManager: managers.appSettingsManager,
+    bookmarkManager: managers.bookmarkManager,
     bookmarkOverflowMenu: ipcBridge?.getBookmarkOverflowMenu(),
-    gestureManager,
+    gestureManager: managers.gestureManager,
     extensionNotificationOverlay: extensionNotificationOverlay ?? undefined,
     quickSiteFaviconService: quickSiteFaviconService ?? undefined,
     diagnosticsSink: diagnostics.getSink(),
@@ -727,15 +752,19 @@ async function launchProfileRuntime(
       promoteNextPrimaryAndRedock()
     }
     await runtime.dispose().catch(() => {})
-    profileManager.notifyProfilesChanged()
+    managers.profileManager.notifyProfilesChanged()
     throw err
+  }
+
+  if (isQuitting) {
+    return null
   }
 
   if (primaryProfileId !== runtime.profileId && !options?.skipSecondaryDock) {
     registerSecondaryWindowDock(runtime)
   }
 
-  profileManager.notifyProfilesChanged()
+  managers.profileManager.notifyProfilesChanged()
   return runtime
 }
 
@@ -1706,8 +1735,10 @@ async function bootstrap(): Promise<void> {
   ipcBridge.startSseBridge()
 
   await engineManager.waitForBootstrapDispatch(150)
+  if (isQuitting || !profileManager) return
   const startupProfile = profileManager.getStartupProfile()
   await launchProfileRuntime(startupProfile.id)
+  if (isQuitting) return
   benchProbe?.mark('bootstrapDone')
   diagnostics.record({
     category: 'app',
@@ -1735,7 +1766,7 @@ async function bootstrap(): Promise<void> {
       },
     })
   } else {
-    updaterManager.scheduleStartupCheck()
+    updaterManager?.scheduleStartupCheck()
   }
 
   app.on('browser-window-focus', () => {

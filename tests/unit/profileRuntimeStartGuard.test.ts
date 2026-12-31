@@ -48,3 +48,38 @@ describe('ProfileRuntime.start dispose guard (source invariant)', () => {
     expect(navIndex).toBeGreaterThan(gateIndex)
   })
 })
+
+describe('main/index.ts shutdown race guards (source invariant)', () => {
+  const indexSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/main/index.ts'), 'utf8')
+
+  it('re-checks isQuitting and non-null managers after awaiting pendingDispose in launchProfileRuntime', () => {
+    const helperIdx = indexSrc.indexOf('function getReadyLaunchManagers()')
+    expect(helperIdx).toBeGreaterThanOrEqual(0)
+    const startIdx = indexSrc.indexOf('async function launchProfileRuntime(')
+    expect(startIdx).toBeGreaterThan(helperIdx)
+
+    const helperBlock = indexSrc.slice(helperIdx, startIdx)
+    expect(helperBlock).toContain('isQuitting')
+    expect(helperBlock).toContain('!appSettingsManager')
+    expect(helperBlock).toContain('!engineManager')
+    expect(helperBlock).toContain('!profileManager')
+    expect(helperBlock).toContain('!bookmarkManager')
+    expect(helperBlock).toContain('!gestureManager')
+
+    const fnBlock = indexSrc.slice(startIdx, indexSrc.indexOf('function handleBossKeyTriggered'))
+    const awaitDisposeIdx = fnBlock.indexOf('await pendingDispose')
+    expect(awaitDisposeIdx).toBeGreaterThan(0)
+    const afterAwait = fnBlock.slice(awaitDisposeIdx + 'await pendingDispose'.length)
+    const constructIdx = afterAwait.indexOf('new ProfileRuntime(')
+    expect(constructIdx).toBeGreaterThan(0)
+    const guardSlice = afterAwait.slice(0, constructIdx)
+    expect(guardSlice).toContain('getReadyLaunchManagers()')
+  })
+
+  it('guards bootstrap() after awaiting launchProfileRuntime before scheduling updater check', () => {
+    const launchIdx = indexSrc.indexOf('await launchProfileRuntime(startupProfile.id)')
+    expect(launchIdx).toBeGreaterThan(0)
+    const afterLaunch = indexSrc.slice(launchIdx, indexSrc.indexOf('scheduleStartupCheck()'))
+    expect(afterLaunch).toContain('if (isQuitting) return')
+  })
+})

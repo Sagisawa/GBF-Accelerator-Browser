@@ -196,6 +196,7 @@ export class ProfileRuntime {
   private startupEngineWaitMs = 0
   private startupWindowsCreatedMs = 0
   private disposed = false
+  private disposePromise: Promise<void> | null = null
   private closeInitiatedByDispose = false
   private taskbarDownloadProgressActive = false
   private disposeModifierGesture: (() => void) | null = null
@@ -1683,12 +1684,30 @@ export class ProfileRuntime {
     }
   }
 
-  async dispose(options?: { fromWindowClose?: boolean }): Promise<void> {
-    if (this.disposed) return
+  dispose(options?: { fromWindowClose?: boolean }): Promise<void> {
+    if (this.disposePromise) {
+      return this.disposePromise
+    }
+    if (this.disposed) {
+      return Promise.resolve()
+    }
     this.disposed = true
     this.startupAbortController.abort()
     this.closeInitiatedByDispose = !options?.fromWindowClose
 
+    try {
+      this.disposeSyncResources()
+    } catch (err) {
+      const failed = Promise.reject(err)
+      this.disposePromise = failed
+      return failed
+    }
+    const run = this.disposeAsyncTail()
+    this.disposePromise = run
+    return run
+  }
+
+  private disposeSyncResources(): void {
     this.bookmarkManager.unregisterRuntime(this.profileId)
     this.floatingBallManager.unregisterRuntime(this.profileId)
     this.gestureManager.unregisterRuntime(this.profileId)
@@ -1709,7 +1728,9 @@ export class ProfileRuntime {
     this.customExtensionHost.dispose()
     this.extensionRegistry.unloadAll()
     this.userscriptHost.dispose()
+  }
 
+  private async disposeAsyncTail(): Promise<void> {
     await this.extensionBridge.stop().catch(() => {})
 
     const win = this.windowManager.getMainWindow()

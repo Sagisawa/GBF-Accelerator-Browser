@@ -27,11 +27,12 @@ function makeTempDir(prefix: string): string {
 
 class FakeChildProcess extends EventEmitter {
   exitCode: number | null = null
+  signalCode: NodeJS.Signals | null = null
   stderr = new EventEmitter()
   stdin = { end: () => {} }
   kill(): boolean {
     this.exitCode = 0
-    this.emit('exit', 0)
+    this.emit('exit', 0, null)
     return true
   }
 }
@@ -1066,6 +1067,347 @@ describe('EngineManager stop memoization', () => {
     // The shared teardown kills the child exactly once, not once per caller.
     expect(kills).toBe(1)
   }, 10_000)
+
+  it('returns immediately from stop() when child already died by signal (exitCode === null)', async () => {
+    const root = makeTempDir('gbf-em-stop-signal-')
+    const manager = new EngineManager({
+      userDataDir: path.join(root, 'userdata'),
+      appRootDir: path.join(root, 'app'),
+      deps: { probeFn: async () => null },
+    })
+    const child = new FakeChildProcess()
+    child.exitCode = null
+    child.signalCode = 'SIGTERM'
+    const killSpy = vi.spyOn(child, 'kill')
+    ;(manager as unknown as { child: FakeChildProcess }).child = child
+
+    const startedAt = Date.now()
+    await manager.stop()
+    expect(Date.now() - startedAt).toBeLessThan(500)
+    expect(killSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts startup probe immediately on signal exit without spinning or misclassifying tcpOpen', async () => {
+    const root = makeTempDir('gbf-em-signal-startup-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    const probeFn = vi.fn(async () => null)
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn,
+        // Even if another process binds controlPort, a signal-dead sidecar must not look spawned
+        isTcpPortOpenFn: async () => true,
+        readyTimeoutMs: 5_000,
+        spawnFn: (() => {
+          const child = new FakeChildProcess()
+          queueMicrotask(() => {
+            child.exitCode = null
+            child.signalCode = 'SIGKILL'
+            child.emit('exit', null, 'SIGKILL')
+          })
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const startedAt = Date.now()
+    await expect(manager.start()).rejects.toThrow(/signal SIGKILL/)
+    expect(Date.now() - startedAt).toBeLessThan(1_000)
+    expect(probeFn.mock.calls.length).toBeLessThanOrEqual(3)
+    expect(manager.getInfo().mode).toBe('unavailable')
+  })
+
+  it('serializes start() behind an in-flight stop() and prevents stale start() from clobbering or orphaning', async () => {
+    const root = makeTempDir('gbf-em-stop-restart-overlap-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let spawnCount = 0
+    let probeCallCount = 0
+    let child1!: FakeChildProcess
+    let child1Exited = false
+    let child2Ready = false
+    let stopInFlight = false
+    let probedDuringStop = false
+    const killSpy = vi.fn()
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        readyTimeoutMs: 60,
+        probeFn: async (port) => {
+          probeCallCount += 1
+          if (stopInFlight && !child1Exited) {
+            probedDuringStop = true
+          }
+          // First call is start1's initial attach probe: no engine is running yet.
+          if (probeCallCount === 1) return null
+          if (spawnCount === 1 && !child1Exited) {
+            // Simulate dying child1 briefly answering on 8125 during teardown
+            return stopInFlight && port === 8125
+              ? { engine: 'go', listen_port: 8124, control_port: 8125 }
+              : null
+          }
+          if (spawnCount === 2 && child2Ready && port === 8125) {
+            return { engine: 'go', listen_port: 8124, control_port: 8125 }
+          }
+          return null
+        },
+        isTcpPortOpenFn: async () => false,
+        spawnFn: (() => {
+          spawnCount += 1
+          const child = new FakeChildProcess()
+          if (spawnCount === 1) {
+            child1 = child
+            child.kill = (() => {
+              killSpy()
+              return true
+            }) as typeof child.kill
+            child.stdin = {
+              end: () => {
+                // Delay child1 exit so stop() is genuinely in flight when start() #2 arrives
+                setTimeout(() => {
+                  child1Exited = true
+                  child.exitCode = 0
+                  child.emit('exit', 0, null)
+                }, 40)
+              },
+            }
+          } else {
+            child2Ready = true
+          }
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const start1 = manager.start()
+    await vi.waitFor(() => {
+      expect(spawnCount).toBe(1)
+    })
+
+    // Trigger stop() while child1 is still alive; stop() awaits child1's delayed exit
+    stopInFlight = true
+    const stopPromise = manager.stop()
+    // Reconnect starts immediately while stop() is awaiting child1 exit
+    const start2 = manager.start()
+
+    await expect(start1).rejects.toThrow()
+    await stopPromise
+    stopInFlight = false
+    const info2 = await start2
+
+    expect(child1).toBeDefined()
+    expect(child1Exited).toBe(true)
+    expect(killSpy).not.toHaveBeenCalled()
+    expect(probedDuringStop).toBe(false)
+    expect(spawnCount).toBe(2)
+    expect(info2.mode).toBe('spawned')
+    expect(manager.getInfo().mode).toBe('spawned')
+    // Calling start() again must reuse the active start2 rather than spawning an orphan child3
+    const info3 = await manager.start()
+    expect(info3.mode).toBe('spawned')
+    expect(spawnCount).toBe(2)
+  })
+
+  it('prevents a superseded pre-spawn start() from spawning an orphan after stop() + restart()', async () => {
+    const root = makeTempDir('gbf-em-prespawn-restart-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let releaseFirstPort!: (port: number) => void
+    let allocCalls = 0
+    let spawnCount = 0
+    let childReady = false
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        probeFn: async (port) =>
+          port === 8125 && childReady ? { engine: 'go', listen_port: 8124, control_port: 8125 } : null,
+        allocateFreePortFn: (preferred) => {
+          allocCalls += 1
+          if (allocCalls === 1) {
+            return new Promise<number>((resolve) => {
+              releaseFirstPort = resolve
+            })
+          }
+          return Promise.resolve(preferred)
+        },
+        spawnFn: (() => {
+          spawnCount += 1
+          childReady = true
+          return new FakeChildProcess() as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const start1 = manager.start()
+    await vi.waitFor(() => {
+      expect(typeof releaseFirstPort).toBe('function')
+    })
+
+    await manager.stop()
+    const start2 = manager.start()
+    // Release superseded start1 AFTER start2 has already reset this.stopping = false
+    releaseFirstPort(18124)
+
+    await expect(start1).rejects.toThrow()
+    const info2 = await start2
+    expect(spawnCount).toBe(1)
+    expect(info2.mode).toBe('spawned')
+    expect(manager.getInfo().mode).toBe('spawned')
+  })
+
+  it('cancels a queued start() if a second stop() arrives while an earlier stop() is still in flight', async () => {
+    const root = makeTempDir('gbf-em-stop-during-stop-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let spawnCount = 0
+    let releaseChild1Exit!: () => void
+    let child1Ready = false
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        probeFn: async (port) =>
+          spawnCount === 1 && child1Ready && port === 8125
+            ? { engine: 'go', listen_port: 8124, control_port: 8125 }
+            : null,
+        spawnFn: (() => {
+          spawnCount += 1
+          const child = new FakeChildProcess()
+          if (spawnCount === 1) {
+            child1Ready = true
+            child.stdin = {
+              end: () => {
+                releaseChild1Exit = () => {
+                  child.exitCode = 0
+                  child.emit('exit', 0, null)
+                }
+              },
+            }
+          }
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    await manager.start()
+    expect(spawnCount).toBe(1)
+
+    // stop() #1 begins tearing down child1
+    const stop1 = manager.stop()
+    await vi.waitFor(() => {
+      expect(typeof releaseChild1Exit).toBe('function')
+    })
+
+    // start() #2 queues behind stop1
+    const queuedStart = manager.start()
+    // shutdown() calls stop() #2 while stop1 is still in flight -> must cancel queuedStart
+    const stop2 = manager.stop()
+
+    releaseChild1Exit()
+    await Promise.all([stop1, stop2])
+    await expect(queuedStart).rejects.toThrow(/Engine stopped during startup/)
+    expect(spawnCount).toBe(1)
+  })
+
+  it('does not let a superseded start() sabotage a queued start() right after stop() finishes', async () => {
+    const root = makeTempDir('gbf-em-stale-probe-no-sabotage-')
+    const userDataDir = path.join(root, 'userdata')
+    const appRootDir = path.join(root, 'app')
+    const binPath = path.join(appRootDir, 'resources', 'engine', TEST_ENGINE_BIN_NAME)
+    fs.mkdirSync(path.dirname(binPath), { recursive: true })
+    fs.writeFileSync(binPath, 'stub')
+
+    let spawnCount = 0
+    let releaseStaleProbe!: () => void
+    let releaseChild1Exit!: () => void
+    let child2Ready = false
+
+    const manager = new EngineManager({
+      userDataDir,
+      appRootDir,
+      deps: {
+        allocateFreePortFn: async (preferred) => preferred,
+        attachPortCheckFn: async () => false,
+        probeFn: async (port) => {
+          if (spawnCount === 1) {
+            return new Promise((resolve) => {
+              releaseStaleProbe = () => resolve(null)
+            })
+          }
+          if (spawnCount === 2 && child2Ready && port === 8125) {
+            return { engine: 'go', listen_port: 8124, control_port: 8125 }
+          }
+          return null
+        },
+        spawnFn: (() => {
+          spawnCount += 1
+          const child = new FakeChildProcess()
+          if (spawnCount === 1) {
+            child.stdin = {
+              end: () => {
+                releaseChild1Exit = () => {
+                  child.exitCode = 0
+                  child.emit('exit', 0, null)
+                }
+              },
+            }
+          } else {
+            child2Ready = true
+          }
+          return child as unknown as ChildProcess
+        }) as unknown as typeof import('node:child_process').spawn,
+      },
+    })
+
+    const start1 = manager.start()
+    await vi.waitFor(() => {
+      expect(typeof releaseStaleProbe).toBe('function')
+    })
+
+    const stop1 = manager.stop()
+    await vi.waitFor(() => {
+      expect(typeof releaseChild1Exit).toBe('function')
+    })
+
+    const start2 = manager.start()
+    // Release stale probe AND child1 exit in the same turn so start1 resumes while
+    // this.stopping is still true before start2 flips it to false.
+    releaseChild1Exit()
+    releaseStaleProbe()
+
+    await stop1
+    await expect(start1).rejects.toThrow()
+    const info2 = await start2
+    expect(spawnCount).toBe(2)
+    expect(info2.mode).toBe('spawned')
+    expect(manager.getInfo().mode).toBe('spawned')
+  })
 })
 
 describe('EngineManager cache directory safety guard & diagnostics', () => {

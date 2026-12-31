@@ -628,4 +628,35 @@ describe('ProfileRuntime lifecycle orchestration (behavioural)', () => {
     expect(h.mocks.extensionBridge.stop).toHaveBeenCalledTimes(1)
     expect(h.mocks.mainWindow.close).toHaveBeenCalledTimes(1)
   })
+
+  it('memoizes dispose() so concurrent callers await extensionBridge.stop() and window close', async () => {
+    const h = makeHarness()
+    await h.runtime.start()
+
+    const stopDeferred = createDeferred<void>()
+    h.mocks.extensionBridge.stop.mockImplementationOnce(() => stopDeferred.promise)
+
+    let firstResolved = false
+    let secondResolved = false
+    const first = h.runtime.dispose().then(() => {
+      firstResolved = true
+    })
+    const second = h.runtime.dispose().then(() => {
+      secondResolved = true
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(firstResolved).toBe(false)
+    expect(secondResolved).toBe(false)
+    expect(h.mocks.mainWindow.close).not.toHaveBeenCalled()
+
+    stopDeferred.resolve()
+    await Promise.all([first, second])
+
+    expect(firstResolved).toBe(true)
+    expect(secondResolved).toBe(true)
+    expect(h.mocks.extensionBridge.stop).toHaveBeenCalledTimes(1)
+    expect(h.mocks.mainWindow.close).toHaveBeenCalledTimes(1)
+  })
 })
