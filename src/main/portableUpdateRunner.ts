@@ -25,17 +25,26 @@ import {
 } from './portableUpdater'
 import { getRawFs } from './rawFs'
 
-export interface StagedPortableUpdate {
-  platform: 'win32' | 'darwin'
-  targetDir: string
-  unpackedDir: string
-  stagingDir: string
-  exeName: string
-  patchMode: WindowsPortablePatchMode
-  appVersion?: string
-  engineRelPath?: string
-  asarHeaderSha256?: string
-}
+export type StagedPortableUpdate =
+  | {
+      platform: 'win32'
+      targetDir: string
+      unpackedDir: string
+      stagingDir: string
+      exeName: string
+      patchMode: WindowsPortablePatchMode
+    }
+  | {
+      platform: 'darwin'
+      targetDir: string
+      stagedResourcesDir: string
+      stagingDir: string
+      exeName: string
+      patchMode: 'resources-only'
+      appVersion: string
+      engineRelPath: string
+      asarHeaderSha256: string
+    }
 
 export interface PortableDownloadStageCallbacks {
   isAborted: () => boolean
@@ -348,27 +357,44 @@ export async function runPortableLayeredUpdate(
   const exeName =
     path.basename(execPath) ||
     (targetPlatform === 'darwin' ? 'GBF Accelerator Browser' : 'GBF Accelerator Browser.exe')
-  const asarHeaderSha256 = crypto
-    .createHash('sha256')
-    .update(decodedAsar.headerJsonBytes)
-    .digest('hex')
-    .toLowerCase()
-  const engineEntry = manifest.extraResources.find(
-    (entry) =>
-      entry.layer === 'engine' &&
-      isEngineBinaryFileName(path.posix.basename(entry.path), targetPlatform),
-  )
+  if (targetPlatform === 'darwin') {
+    const engineEntry = manifest.extraResources.find(
+      (entry) =>
+        entry.layer === 'engine' &&
+        isEngineBinaryFileName(path.posix.basename(entry.path), 'darwin'),
+    )
+    if (!engineEntry) {
+      throw new Error('Staged macOS resources are missing a valid Go Accelerator engine binary')
+    }
+    const asarHeaderSha256 = crypto
+      .createHash('sha256')
+      .update(decodedAsar.headerJsonBytes)
+      .digest('hex')
+      .toLowerCase()
+    return {
+      staged: {
+        platform: 'darwin',
+        targetDir,
+        stagedResourcesDir: rebuiltResourcesDir,
+        stagingDir,
+        exeName,
+        patchMode: 'resources-only',
+        appVersion: manifest.appVersion,
+        engineRelPath: engineEntry.path,
+        asarHeaderSha256,
+      },
+      downloadedFilePath: outputAsarPath,
+      totalBytes: completedBytes,
+    }
+  }
   return {
     staged: {
-      platform: targetPlatform,
+      platform: 'win32',
       targetDir,
       unpackedDir: rebuiltDir,
       stagingDir,
       exeName,
       patchMode: 'resources-only',
-      appVersion: manifest.appVersion,
-      ...(engineEntry ? { engineRelPath: engineEntry.path } : {}),
-      asarHeaderSha256,
     },
     downloadedFilePath: outputAsarPath,
     totalBytes: completedBytes,

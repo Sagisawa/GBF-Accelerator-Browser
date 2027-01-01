@@ -2666,8 +2666,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-patch-'))
     const downloadsDir = path.join(tmpDir, 'downloads')
     const mockStagingDir = '/tmp/updater-mac-patch/_update_staging'
-    const mockUnpackedDir = `${mockStagingDir}/rebuilt`
-    const mockStagedResourcesDir = `${mockUnpackedDir}/resources`
+    const mockStagedResourcesDir = `${mockStagingDir}/rebuilt/resources`
     const asarHeaderSha = 'e'.repeat(64)
     const launchMacSpy = vi.fn(() => '/tmp/gbf-mac-update.sh')
     const beforeShutdownSpy = vi.fn(async () => {})
@@ -2676,7 +2675,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
       staged: {
         platform: 'darwin' as const,
         targetDir: macBundleDir,
-        unpackedDir: mockUnpackedDir,
+        stagedResourcesDir: mockStagedResourcesDir,
         stagingDir: mockStagingDir,
         exeName: macExeName,
         patchMode: 'resources-only' as const,
@@ -3007,7 +3006,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
         staged: {
           platform: 'darwin',
           targetDir: macBundleDir,
-          unpackedDir: '/tmp/updater-mac-reset/rebuilt',
+          stagedResourcesDir: '/tmp/updater-mac-reset/rebuilt/resources',
           stagingDir: `${macBundleDir}/Contents/Resources/_bad`,
           exeName: macExeName,
           patchMode: 'resources-only',
@@ -3065,9 +3064,11 @@ describe('UpdaterManager macOS universal layered updates', () => {
     }
   })
 
-  it('blocks macOS installUpdate before shutdown when staged metadata is incomplete', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-incomplete-'))
+  it('blocks macOS installUpdate before shutdown when required host tools disappear after check', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-tools-'))
     const shutdownSpy = vi.fn(async () => {})
+    let toolAvailable = true
+    const baseExists = makeMacExists()
     const mgr = new UpdaterManager({
       currentVersion: '1.8.0',
       isPackaged: true,
@@ -3076,7 +3077,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
       execPath: macExecPath,
       userDataPath: tmpDir,
       electronVersion: '45.8.3',
-      fsExistsSync: makeMacExists(),
+      fsExistsSync: (p) => (p === '/usr/bin/rsync' ? toolAvailable : baseExists(p)),
       isDirWritableFn: () => true,
       getAutoCheckUpdates: () => true,
       getIgnoredVersion: () => null,
@@ -3088,13 +3089,15 @@ describe('UpdaterManager macOS universal layered updates', () => {
         staged: {
           platform: 'darwin',
           targetDir: macBundleDir,
-          unpackedDir: path.join(tmpDir, 'rebuilt'),
-          stagingDir: tmpDir,
+          stagedResourcesDir: '/tmp/updater-mac-tools/rebuilt/resources',
+          stagingDir: '/tmp/updater-mac-tools',
           exeName: macExeName,
           patchMode: 'resources-only',
           appVersion: '1.9.0',
+          engineRelPath: 'engine/Chrome',
+          asarHeaderSha256: 'a'.repeat(64),
         },
-        downloadedFilePath: path.join(tmpDir, 'app.asar'),
+        downloadedFilePath: '/tmp/updater-mac-tools/rebuilt/resources/app.asar',
         totalBytes: 100,
       }),
       fetchFn: (async (url: string | URL | Request) => {
@@ -3125,9 +3128,10 @@ describe('UpdaterManager macOS universal layered updates', () => {
     try {
       await mgr.checkForUpdates({ manual: true })
       await mgr.downloadUpdate()
+      toolAvailable = false
       const res = await mgr.installUpdate()
       expect(res.ok).toBe(false)
-      expect(res.error).toMatch(/incomplete/i)
+      expect(res.error).toMatch(/system tools/i)
       expect(shutdownSpy).not.toHaveBeenCalled()
     } finally {
       mgr.dispose()

@@ -34,6 +34,12 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const NON_NEGATIVE_INT_RE = /^(0|[1-9]\d*)$/
 const FONT_EXT_RE = /\.(woff2?|ttf|otf)$/i
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+const PORTABLE_MANIFEST_WIN_RE =
+  /^portable-manifest-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
+const PORTABLE_MANIFEST_MAC_RE =
+  /^portable-manifest-darwin-universal-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
+const STALE_MANIFEST_WIN_RE = /^portable-manifest-electron.*\.json$/i
+const STALE_MANIFEST_MAC_RE = /^portable-manifest-darwin-universal-electron.*\.json$/i
 
 const EOCD_SIGNATURE = 0x06054b50
 const CENTRAL_DIRECTORY_SIGNATURE = 0x02014b50
@@ -92,6 +98,48 @@ export function getPortableLayerFileNames(platform, arch) {
     }
   }
   throw new Error(`Unsupported portable layer target: ${String(platform)}/${String(arch)}`)
+}
+
+/** Parses platform, architecture, and Electron version from a portable manifest filename. */
+export function parsePortableManifestFileName(name) {
+  const trimmed = String(name ?? '').trim()
+  const winMatch = PORTABLE_MANIFEST_WIN_RE.exec(trimmed)
+  if (winMatch) {
+    return {
+      platform: 'win32',
+      arch: 'x64',
+      electronVersion: winMatch[1],
+      kind: 'win-portable-manifest',
+    }
+  }
+  const macMatch = PORTABLE_MANIFEST_MAC_RE.exec(trimmed)
+  if (macMatch) {
+    return {
+      platform: 'darwin',
+      arch: 'universal',
+      electronVersion: macMatch[1],
+      kind: 'mac-portable-manifest',
+    }
+  }
+  return null
+}
+
+/** Returns the regex matching stale manifest filenames for a single platform only. */
+export function getStaleManifestRegex(platform) {
+  if (platform === 'darwin') return STALE_MANIFEST_MAC_RE
+  if (platform === 'win32') return STALE_MANIFEST_WIN_RE
+  throw new Error(`Unsupported portable manifest platform: ${String(platform)}`)
+}
+
+/**
+ * Returns true if a normalized POSIX relative path under macOS `Contents/Resources/`
+ * touches a `.app`, `.framework`, or `.lproj` bundle segment (forbidden in layer ZIPs).
+ */
+export function isForbiddenMacExtraResourcePath(posixRelPath) {
+  return String(posixRelPath ?? '')
+    .toLowerCase()
+    .split('/')
+    .some((seg) => seg.endsWith('.app') || seg.endsWith('.framework') || seg.endsWith('.lproj'))
 }
 
 /** Classifies one normalized POSIX path inside `app.asar` into its update layer. */

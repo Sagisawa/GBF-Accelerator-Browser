@@ -56,6 +56,17 @@ export function getPortableLayerFileNames(
   platform: PortableManifestPlatform,
   arch: PortableManifestArch,
 ): Record<PortableLayerKey, string>
+
+export interface ParsedPortableManifestFileName {
+  platform: PortableManifestPlatform
+  arch: PortableManifestArch
+  electronVersion: string
+  kind: 'win-portable-manifest' | 'mac-portable-manifest'
+}
+
+export function parsePortableManifestFileName(name: string): ParsedPortableManifestFileName | null
+export function getStaleManifestRegex(platform: PortableManifestPlatform): RegExp
+export function isForbiddenMacExtraResourcePath(posixRelPath: string): boolean
 export function classifyAsarEntryLayer(relPath: string): AsarEntryLayer
 export function decodeStrictBase64(raw: string, maxDecodedBytes: number): Buffer
 export function serializeAsarPickleHeader(headerJsonBytes: Buffer): Buffer

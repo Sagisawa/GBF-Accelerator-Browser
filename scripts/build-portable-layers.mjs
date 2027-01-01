@@ -14,8 +14,10 @@ import {
   classifyAsarEntryLayer,
   getPortableLayerFileNames,
   getPortableManifestFileName,
+  getStaleManifestRegex,
   inspectZipCentralDirectory,
   isEngineBinaryFileName,
+  isForbiddenMacExtraResourcePath,
   parseAsarArchiveWithFs,
   parseAsarHeaderJson,
   readExactSync,
@@ -275,12 +277,7 @@ function walkExtraResources(resourcesDir, platform = 'win32') {
       if (!stat.isFile()) {
         throw new Error(`Unsupported special file in resources/: ${relPosix}`)
       }
-      if (
-        platform === 'darwin' &&
-        (baseLower.endsWith('.app') ||
-          baseLower.endsWith('.framework') ||
-          baseLower.endsWith('.lproj'))
-      ) {
+      if (platform === 'darwin' && isForbiddenMacExtraResourcePath(relPosix)) {
         throw new Error(`macOS extraResource must not contain bundle/lproj path: ${relPosix}`)
       }
       const layer = lower.startsWith('engine/') ? 'engine' : 'static'
@@ -330,9 +327,7 @@ export function buildPortableLayers(options = {}) {
   }
   const arch = String(options.arch ?? (platform === 'darwin' ? 'universal' : 'x64'))
   const layerFileNames = getPortableLayerFileNames(platform, arch)
-  const manifestFileNameBase = platform === 'darwin'
-    ? /^portable-manifest-darwin-universal-electron.*\.json$/i
-    : /^portable-manifest-electron.*\.json$/i
+  const manifestFileNameBase = getStaleManifestRegex(platform)
   const defaultUnpackedDir =
     platform === 'darwin'
       ? path.join(ROOT_DIR, 'release', 'mac-universal')
@@ -480,15 +475,8 @@ export function buildPortableLayers(options = {}) {
       )
     }
     for (const resEntry of extraResources) {
-      if (platform === 'darwin') {
-        const lowerSegs = resEntry.path.toLowerCase().split('/')
-        if (
-          lowerSegs.some(
-            (seg) => seg.endsWith('.app') || seg.endsWith('.framework') || seg.endsWith('.lproj'),
-          )
-        ) {
-          throw new Error(`macOS extraResource must not contain bundle/lproj path: ${resEntry.path}`)
-        }
+      if (platform === 'darwin' && isForbiddenMacExtraResourcePath(resEntry.path)) {
+        throw new Error(`macOS extraResource must not contain bundle/lproj path: ${resEntry.path}`)
       }
       const extractedPath = path.join(verifyLayerDirs[resEntry.layer], ...resEntry.path.split('/'))
       if (!fs.existsSync(extractedPath)) {

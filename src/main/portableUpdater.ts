@@ -28,7 +28,10 @@ import {
 import {
   MAC_PORTABLE_ENGINE_BINARIES,
   inspectZipCentralDirectory,
+  isForbiddenMacExtraResourcePath,
   isPlainObject,
+  parsePortableManifestFileName,
+  type ParsedPortableManifestFileName,
 } from '../../scripts/lib/portable-archive-core.mjs'
 import { getRawFs } from './rawFs'
 
@@ -36,10 +39,6 @@ export { MAC_PORTABLE_ENGINE_BINARIES, WINDOWS_PORTABLE_ENGINE_BINARIES }
 
 export type WindowsPortablePatchMode = 'full' | 'resources-only'
 
-const PORTABLE_MANIFEST_WIN_RE =
-  /^portable-manifest-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
-const PORTABLE_MANIFEST_MAC_RE =
-  /^portable-manifest-darwin-universal-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const SINGLE_SEGMENT_ZIP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/i
 const VALID_LAYER_KEYS = new Set<PortableLayerKey>([
@@ -155,35 +154,11 @@ export function isPortableManifestAssetKind(
   return kind === 'win-portable-manifest' || kind === 'mac-portable-manifest'
 }
 
-export interface ParsedPortableManifestMeta {
-  platform: PortableManifestPlatform
-  arch: PortableManifestArch
-  electronVersion: string
-  kind: 'win-portable-manifest' | 'mac-portable-manifest'
-}
+export type ParsedPortableManifestMeta = ParsedPortableManifestFileName
 
 /** Parses platform, architecture, and Electron version from a portable manifest filename. */
 export function parsePortableManifestMeta(name: string): ParsedPortableManifestMeta | null {
-  const trimmed = name.trim()
-  const winMatch = PORTABLE_MANIFEST_WIN_RE.exec(trimmed)
-  if (winMatch) {
-    return {
-      platform: 'win32',
-      arch: 'x64',
-      electronVersion: winMatch[1],
-      kind: 'win-portable-manifest',
-    }
-  }
-  const macMatch = PORTABLE_MANIFEST_MAC_RE.exec(trimmed)
-  if (macMatch) {
-    return {
-      platform: 'darwin',
-      arch: 'universal',
-      electronVersion: macMatch[1],
-      kind: 'mac-portable-manifest',
-    }
-  }
-  return null
+  return parsePortableManifestFileName(name)
 }
 
 /** Extracts the Electron version encoded in a portable manifest filename, if valid. */
@@ -275,17 +250,7 @@ function isReservedExtraResourcePath(
     return true
   }
   if (platform === 'darwin') {
-    if (base === '.ds_store') return true
-    if (
-      lower
-        .split('/')
-        .some(
-          (seg) =>
-            seg.endsWith('.app') || seg.endsWith('.framework') || seg.endsWith('.lproj'),
-        )
-    ) {
-      return true
-    }
+    return base === '.ds_store' || isForbiddenMacExtraResourcePath(posixRelPath)
   }
   return false
 }

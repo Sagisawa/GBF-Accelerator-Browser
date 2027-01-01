@@ -122,6 +122,24 @@ export function resolveMacAppBundleDir(execPath: string): string | null {
   return isValidAppBundlePath(bundleDir)
 }
 
+/** Checks whether all required macOS system tools for in-place patching exist. */
+export function hasRequiredMacHostTools(
+  existsSyncFn: (p: string) => boolean = (p) => getRawFs().existsSync(p),
+): boolean {
+  return REQUIRED_MAC_HOST_TOOLS.every((toolPath) => existsSyncFn(toolPath))
+}
+
+/** Validates macOS swapper arguments and confirms required host tools exist before shutdown. */
+export function assertMacSwapperReady(
+  options: MacPortableSwapperOptions,
+  existsSyncFn?: (p: string) => boolean,
+): void {
+  validateMacSwapperOptions(options)
+  if (!hasRequiredMacHostTools(existsSyncFn)) {
+    throw new Error('Required macOS system tools for in-place update are missing')
+  }
+}
+
 /**
  * Fail-closed gate deciding whether a macOS `.app` bundle can be patched in place.
  * Never writes probe files inside `_CodeSignature/` or modifies bundle mtimes.
@@ -159,7 +177,7 @@ export function isMacAppBundlePatchable(
     return false
   }
 
-  if (!REQUIRED_MAC_HOST_TOOLS.every((toolPath) => existsSyncFn(toolPath))) {
+  if (!hasRequiredMacHostTools(existsSyncFn)) {
     return false
   }
 

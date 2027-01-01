@@ -18,6 +18,7 @@ vi.mock('node:child_process', async (importOriginal) => {
 
 import {
   REQUIRED_MAC_HOST_TOOLS,
+  assertMacSwapperReady,
   buildMacPortableSwapScript,
   isMacAppBundlePatchable,
   launchMacPortableSwapper,
@@ -187,6 +188,10 @@ describe('macPatchSwapper', () => {
     expect(() =>
       validateMacSwapperOptions({ ...valid, appBundleDir: '/Volumes/Disk/App.app' }),
     ).toThrow(/Volumes/)
+    expect(() =>
+      assertMacSwapperReady(valid, (p) => p !== '/usr/bin/codesign'),
+    ).toThrow(/system tools/)
+    expect(() => assertMacSwapperReady(valid, () => true)).not.toThrow()
   })
 
   it('generates a static POSIX swap script with positional args, 4-part backup/rollback, and strict codesign gates', () => {

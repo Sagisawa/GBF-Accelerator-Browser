@@ -17,11 +17,10 @@ import {
   type UpdateStatusState,
 } from '@shared/types'
 import {
+  assertMacSwapperReady,
   isMacAppBundlePatchable,
   launchMacPortableSwapper,
-  REQUIRED_MAC_HOST_TOOLS,
   resolveMacAppBundleDir,
-  validateMacSwapperOptions,
 } from './macPatchSwapper'
 import {
   allocateUniqueFilePath,
@@ -705,6 +704,7 @@ export class UpdaterManager {
   private readonly fetchFn: typeof fetch
   private readonly updaterAdapterFactory: () => AutoUpdaterLike
   private readonly fsExistsSyncFn: (p: string) => boolean
+  private readonly explicitFsExistsSync?: (p: string) => boolean
   private readonly isMacBundlePatchableFn: (appBundleDir: string, exeName: string) => boolean
   private readonly stagePortableZipFn: typeof stageWindowsPortableZip
   private readonly runPortableLayeredUpdateFn: typeof runPortableLayeredUpdate
@@ -769,6 +769,7 @@ export class UpdaterManager {
     this.extraAllowedDownloadOrigin = options.extraAllowedDownloadOrigin?.trim() || null
     this.releasePageUrl = `${this.repoUrl}/releases`
 
+    this.explicitFsExistsSync = options.fsExistsSync
     this.fsExistsSyncFn = options.fsExistsSync ?? fs.existsSync
     this.canAutoInstall = detectCanAutoInstall({
       isPackaged: this.isPackaged,
@@ -1955,39 +1956,17 @@ export class UpdaterManager {
           }
           const fallbackAsset = this.portableFallbackAsset
           this.portableFallbackAsset = null
-          if (this.platform === 'darwin') {
-            const fallbackDestPath = allocateUniqueFilePath(
-              this.downloadsPath || os.tmpdir(),
-              path.basename(fallbackAsset.name),
-              this.fsExistsSyncFn,
-            )
-            this.setState({
-              phase: 'downloading',
-              installMode: 'download-only',
-              selectedAsset: fallbackAsset,
-              dismissed: false,
-              downloadedFilePath: null,
-              canOpenDownloadedFile: false,
-              stageNote: null,
-              progress: {
-                percent: 0,
-                transferred: 0,
-                total: fallbackAsset.size,
-                bytesPerSecond: 0,
-              },
-              error: null,
-            })
-            await this.downloadAndStagePortableFullZip(
-              fallbackAsset,
-              controller,
-              stagingDir,
-              false,
-              fallbackDestPath,
-            )
-            return this.getState()
-          }
+          const isDarwin = this.platform === 'darwin'
+          const fallbackDestPath = isDarwin
+            ? allocateUniqueFilePath(
+                this.downloadsPath || os.tmpdir(),
+                path.basename(fallbackAsset.name),
+                this.fsExistsSyncFn,
+              )
+            : path.join(stagingDir, path.basename(fallbackAsset.name))
           this.setState({
             phase: 'downloading',
+            ...(isDarwin ? { installMode: 'download-only' as const } : {}),
             selectedAsset: fallbackAsset,
             dismissed: false,
             downloadedFilePath: null,
@@ -2005,8 +1984,8 @@ export class UpdaterManager {
             fallbackAsset,
             controller,
             stagingDir,
-            true,
-            path.join(stagingDir, path.basename(fallbackAsset.name)),
+            !isDarwin,
+            fallbackDestPath,
           )
           return this.getState()
         }
@@ -2125,23 +2104,17 @@ export class UpdaterManager {
       let tornDown = false
       try {
         if (staged.platform === 'darwin') {
-          if (!staged.appVersion || !staged.engineRelPath || !staged.asarHeaderSha256) {
-            throw new Error('macOS portable update metadata is incomplete')
-          }
-          if (!REQUIRED_MAC_HOST_TOOLS.every((toolPath) => this.fsExistsSyncFn(toolPath))) {
-            throw new Error('Required macOS system tools for in-place update are missing')
-          }
           const macSwapperOpts = {
             pid: process.pid,
             appBundleDir: staged.targetDir,
-            stagedResourcesDir: path.posix.join(staged.unpackedDir, 'resources'),
+            stagedResourcesDir: staged.stagedResourcesDir,
             stagingDir: staged.stagingDir,
             exeName: staged.exeName,
             engineRelPath: staged.engineRelPath,
             appVersion: staged.appVersion,
             asarHeaderSha256: staged.asarHeaderSha256,
           }
-          validateMacSwapperOptions(macSwapperOpts)
+          assertMacSwapperReady(macSwapperOpts, this.explicitFsExistsSync)
           await this.onBeforeInstallShutdown?.()
           tornDown = true
           this.launchMacPortableSwapperFn(macSwapperOpts)
