@@ -254,6 +254,34 @@ describe('TransparentOverlayWindow', () => {
     host.dispose()
   })
 
+  it.each([
+    { platform: 'win32', expected: true },
+    { platform: 'darwin', expected: false },
+  ] as const)(
+    'sets minimizable: $expected on $platform to avoid Chromium DComp software fallback',
+    ({ platform, expected }) => {
+      const originalPlatform = process.platform
+      let host: TransparentOverlayWindow | null = null
+      try {
+        Object.defineProperty(process, 'platform', { value: platform, configurable: true })
+        host = new TransparentOverlayWindow({
+          preloadDir: platform === 'win32' ? 'C:/app/preload' : '/app/preload',
+          rendererDir: platform === 'win32' ? 'C:/app/renderer' : '/app/renderer',
+          preloadFile: 'extensionNotificationPreload.js',
+          htmlFile: 'extensionNotification.html',
+          alwaysOnTop: true,
+          alwaysOnTopLevel: 'pop-up-menu',
+        })
+        host.init()
+        const overlayWin = createdWindows[createdWindows.length - 1]
+        expect(overlayWin.options.minimizable).toBe(expected)
+      } finally {
+        host?.dispose()
+        Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+      }
+    },
+  )
+
   it('forces setOpacity(1) on win32 init even at full opacity and skips it on darwin', () => {
     const originalPlatform = process.platform
     try {
