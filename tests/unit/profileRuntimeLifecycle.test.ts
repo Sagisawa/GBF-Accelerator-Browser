@@ -414,6 +414,7 @@ function makeHarness(overrides?: {
     isRunning: true,
   }
 
+  let capturedCompanionOpts: { getDefaultMuted?: () => boolean } | null = null
   const factories: Partial<ProfileRuntimeFactories> = {
     createSessionController: () => sessionCtrl as never,
     createDownloadManager: () => downloadManager as never,
@@ -421,7 +422,10 @@ function makeHarness(overrides?: {
     createWindowManager: () => windowManager as never,
     createToolPanelWindow: () => toolPanelWindow as never,
     createFloatingBallManager: () => floatingBallManager as never,
-    createCompanionWindows: () => companionWindows as never,
+    createCompanionWindows: (opts) => {
+      capturedCompanionOpts = opts as { getDefaultMuted?: () => boolean }
+      return companionWindows as never
+    },
     createExtensionBridge: () => extensionBridge as never,
     createExtensionRegistry: () => extensionRegistry as never,
     createTarouHost: () => tarouHost as never,
@@ -473,6 +477,8 @@ function makeHarness(overrides?: {
       engineManager,
       bookmarkManager,
       gestureManager,
+      appSettingsManager,
+      getCompanionOpts: () => capturedCompanionOpts,
       emitTarouStatus: (status: Record<string, unknown>) => onTarouStatusChangeCb?.(status),
     },
   }
@@ -658,5 +664,42 @@ describe('ProfileRuntime lifecycle orchestration (behavioural)', () => {
     expect(secondResolved).toBe(true)
     expect(h.mocks.extensionBridge.stop).toHaveBeenCalledTimes(1)
     expect(h.mocks.mainWindow.close).toHaveBeenCalledTimes(1)
+  })
+
+  it('resolves companion getDefaultMuted according to companionAudioMode (follow-main / muted / unmuted)', async () => {
+    const h = makeHarness()
+    let companionAudioMode: 'follow-main' | 'muted' | 'unmuted' = 'follow-main'
+    let mainPersistedMuted = false
+    Object.assign(h.mocks.windowManager, {
+      getPersistedMuteState: vi.fn(() => mainPersistedMuted),
+    })
+    h.mocks.appSettingsManager.getSettings.mockImplementation(() => ({
+      ...DEFAULT_APP_SETTINGS,
+      language: 'en' as const,
+      companionAudioMode,
+    }))
+
+    await h.runtime.start()
+    const getDefaultMuted = h.mocks.getCompanionOpts()?.getDefaultMuted
+    expect(typeof getDefaultMuted).toBe('function')
+
+    // follow-main tracks main persisted mute state
+    companionAudioMode = 'follow-main'
+    mainPersistedMuted = false
+    expect(getDefaultMuted!()).toBe(false)
+    mainPersistedMuted = true
+    expect(getDefaultMuted!()).toBe(true)
+
+    // muted always returns true regardless of main window state
+    companionAudioMode = 'muted'
+    mainPersistedMuted = false
+    expect(getDefaultMuted!()).toBe(true)
+
+    // unmuted always returns false regardless of main window state
+    companionAudioMode = 'unmuted'
+    mainPersistedMuted = true
+    expect(getDefaultMuted!()).toBe(false)
+
+    await h.runtime.dispose()
   })
 })

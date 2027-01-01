@@ -69,6 +69,8 @@ export interface CompanionWindowManagerOptions {
   onWindowFocusChanged?: (focused: boolean) => void
   getDefaultMobageBarVisible?: () => boolean
   getDefaultGbfSubmenuVisible?: () => boolean
+  /** Initial mute for new 'game' companions when options.isMuted is omitted. External windows always default to unmuted unless isMuted is passed. */
+  getDefaultMuted?: () => boolean
   getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
   getDefaultGreeFocusEmulation?: () => boolean
   getDefaultTopChromeTier?: () => TopChromeTier
@@ -126,6 +128,8 @@ export interface OpenCompanionWindowOptions {
   zoomFactor?: number
   mobageBarVisible?: boolean
   gbfSubmenuVisible?: boolean
+  /** Explicit initial mute override (e.g. duplicating or detaching a tab). Omitted = policy default for game, unmuted for external. */
+  isMuted?: boolean
   forceNewWindow?: boolean
 }
 

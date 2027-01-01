@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { Columns2, MapPin } from 'lucide-vue-next'
 import {
   sanitizeCompanionStartPageUrl,
+  type CompanionAudioMode,
   type CompanionStartPageMode,
 } from '@shared/types'
 import { useI18n } from '../../i18n'
@@ -42,6 +43,13 @@ watch(
   { immediate: true },
 )
 
+const companionAudioModeOptions = computed<
+  ReadonlyArray<{ value: CompanionAudioMode; label: string }>
+>(() => [
+  { value: 'follow-main', label: t('settings.window.companionAudioModeFollowMain') },
+  { value: 'muted', label: t('settings.window.companionAudioModeMuted') },
+  { value: 'unmuted', label: t('settings.window.companionAudioModeUnmuted') },
+])
 const companionStartSummary = computed(() => {
   const mode = store.appSettings.companionStartPage.mode
   if (mode === 'mypage') return t('settings.window.companionStartMypage')
@@ -160,6 +168,28 @@ function useCurrentUrlForCompanion(): void {
           >
             {{ t('settings.window.closeAllCompanions') }}
           </UiButton>
+        </div>
+
+        <div class="flex flex-col gap-1.5" data-testid="companion-audio-mode-row">
+          <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+            <span class="text-label-secondary font-medium shrink-0">{{
+              t('settings.window.companionAudioModeLabel')
+            }}</span>
+            <UiSegmentedControl
+              class="max-w-full ml-auto"
+              size="xs"
+              :model-value="store.appSettings.companionAudioMode"
+              :options="companionAudioModeOptions"
+              @update:model-value="
+                store.patchWindowSettings({
+                  companionAudioMode: $event as CompanionAudioMode,
+                })
+              "
+            />
+          </div>
+          <p class="text-fs-11 text-label-tertiary leading-snug">
+            {{ t('settings.window.companionAudioModeHint') }}
+          </p>
         </div>
 
         <UiCollapsibleSection

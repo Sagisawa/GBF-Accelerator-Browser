@@ -1133,6 +1133,37 @@ describe('DataManagementService Wave 2 safety', () => {
     expect(h2.appSettingsManager.getSettings().topChromeOrder).toBe('address-first')
   })
 
+  it('exports, imports, and preserves companionAudioMode against invalid backup values', async () => {
+    const dir = makeTempDir('data-mgmt-companion-audio-mode-')
+    const h = createTestHarness(dir)
+    h.appSettingsManager.patchSettingsGroup('window', { companionAudioMode: 'muted' })
+
+    const exported = await h.service.exportBrowserConfig({ includeAccounts: false })
+    expect(exported.appSettings.companionAudioMode).toBe('muted')
+
+    const importDir = makeTempDir('data-mgmt-companion-audio-mode-import-')
+    const h2 = createTestHarness(importDir)
+    const res = await h2.service.importBrowserConfigFromJsonText(JSON.stringify(exported), {
+      includeAccounts: false,
+    })
+    expect(res.ok).toBe(true)
+    expect(h2.appSettingsManager.getSettings().companionAudioMode).toBe('muted')
+
+    // Invalid backup value is rejected by importAccepts and must not clobber existing 'muted'
+    const badRes = await h2.service.importBrowserConfigFromJsonText(
+      JSON.stringify({
+        ...exported,
+        appSettings: {
+          ...exported.appSettings,
+          companionAudioMode: 'invalid-mode',
+        },
+      }),
+      { includeAccounts: false },
+    )
+    expect(badRes.ok).toBe(true)
+    expect(h2.appSettingsManager.getSettings().companionAudioMode).toBe('muted')
+  })
+
   it('migrates legacy appSettings.addressBarQuickSites into bookmarks without leaving stale entries in app-settings', async () => {
     const dir = makeTempDir()
     const h = createTestHarness(dir)

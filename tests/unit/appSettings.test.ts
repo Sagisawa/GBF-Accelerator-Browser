@@ -205,6 +205,7 @@ describe('AppSettingsManager', () => {
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
       companionStartPage: { mode: 'current', customUrl: '' },
+      companionAudioMode: 'follow-main',
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: false,
       customExtensionsToolbarButtonEnabled: false,
@@ -266,6 +267,7 @@ describe('AppSettingsManager', () => {
       debugMode: false,
       homePage: { mode: 'top', customUrl: '' },
       companionStartPage: { mode: 'current', customUrl: '' },
+      companionAudioMode: 'follow-main',
       tarouToolbarButtonEnabled: false,
       userscriptsToolbarButtonEnabled: false,
       customExtensionsToolbarButtonEnabled: false,
@@ -498,6 +500,30 @@ describe('AppSettingsManager', () => {
     expect(
       new AppSettingsManager({ userDataDir: dir }).getSettings().windowAutoSnapEnabled,
     ).toBe(true)
+  })
+
+  it('defaults companionAudioMode to follow-main, persists valid modes, and sanitizes invalid values', () => {
+    const dir = makeTempDir()
+    const mgr = new AppSettingsManager({ userDataDir: dir })
+    expect(mgr.getSettings().companionAudioMode).toBe('follow-main')
+
+    expect(
+      mgr.patchSettingsGroup('window', { companionAudioMode: 'muted' }).companionAudioMode,
+    ).toBe('muted')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().companionAudioMode).toBe(
+      'muted',
+    )
+
+    expect(
+      mgr.patchSettingsGroup('window', { companionAudioMode: 'unmuted' }).companionAudioMode,
+    ).toBe('unmuted')
+    expect(new AppSettingsManager({ userDataDir: dir }).getSettings().companionAudioMode).toBe(
+      'unmuted',
+    )
+
+    expect(
+      mgr.patchSettingsGroup('window', { companionAudioMode: 'bogus' as never }).companionAudioMode,
+    ).toBe('follow-main')
   })
 
   it('defaults trackpad swipe per platform, remembers direction and opt-out', () => {

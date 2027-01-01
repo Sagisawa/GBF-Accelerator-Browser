@@ -449,6 +449,20 @@ export class ProfileRuntime {
       },
       getDefaultMobageBarVisible: () => this.windowManager.getLayoutState().mobageBarVisible,
       getDefaultGbfSubmenuVisible: () => this.windowManager.getLayoutState().gbfSubmenuVisible,
+      getDefaultMuted: () => {
+        const mode =
+          this.appSettingsManager.getSetting?.('companionAudioMode') ??
+          this.appSettingsManager.getSettings().companionAudioMode
+        switch (mode) {
+          case 'muted':
+            return true
+          case 'unmuted':
+            return false
+          case 'follow-main':
+          default:
+            return this.windowManager.getPersistedMuteState()
+        }
+      },
       getDefaultGreeTouchEmulation: () => this.windowManager.getLayoutState().greeTouchEmulation,
       getDefaultGreeFocusEmulation: () => this.windowManager.getLayoutState().greeFocusEmulation,
       getDefaultTopChromeTier: () => this.appSettingsManager.getSettings().topChromeTier,

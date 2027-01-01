@@ -356,6 +356,7 @@ import {
   COMPANION_EXTERNAL_CHROME_HEIGHT,
   COMPANION_TITLE_BAR_HEIGHT,
   MAX_EXTERNAL_COMPANION_TABS,
+  type CompanionWindowManagerOptions,
 } from '../../src/main/companion/types'
 import { WindowDockManager } from '../../src/main/windowDockManager'
 import {
@@ -396,6 +397,7 @@ describe('CompanionWindowManager external multi-tab', () => {
     dir: string,
     dockManager: WindowDockManager,
     gameEntry: GameEntryId = 'web',
+    extraOptions: Partial<CompanionWindowManagerOptions> = {},
   ): CompanionWindowManager {
     return new CompanionWindowManager({
       profile: DEFAULT_PROFILE,
@@ -406,6 +408,7 @@ describe('CompanionWindowManager external multi-tab', () => {
       getLanguage: () => 'zh',
       getTheme: () => 'light',
       getDefaultGameEntry: () => gameEntry,
+      ...extraOptions,
     })
   }
 
@@ -1106,6 +1109,148 @@ describe('CompanionWindowManager external multi-tab', () => {
       expect(gameView.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
       expect(gamePopupWin.webContents.backgroundThrottlingCalls).toEqual([false, true, false])
       expect(throttledGamePopupWin.webContents.backgroundThrottlingCalls).toEqual([true, false])
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('follows getDefaultMuted for new game companions, isolates per-window toggles, and preserves initial mute across boss key', () => {
+    const dir = makeTempDir('companion-mute-game-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    let mainMuted = true
+    const mgr = createManager(dir, dockManager, 'web', {
+      getDefaultMuted: () => mainMuted,
+    })
+
+    try {
+      const gameSummary1 = mgr.open({ url: 'https://game.granbluefantasy.jp/#quest/assist' })!
+      const gameWin1 = createdCompanionWindows[0]!.win
+      const gameWc1 = createdWebContentsViews[0]!.webContents
+      const gameTitlebar1 = gameWin1.webContents as unknown as Electron.WebContents
+      expect(gameSummary1.isMuted).toBe(true)
+      expect(gameWc1.isAudioMuted()).toBe(true)
+      expect(mgr.getTitlebarStateBySender(gameTitlebar1)?.isMuted).toBe(true)
+
+      // Explicit options.isMuted overrides getDefaultMuted()
+      const gameSummaryOverride = mgr.open({
+        url: 'https://game.granbluefantasy.jp/#mypage',
+        isMuted: false,
+      })!
+      expect(gameSummaryOverride.isMuted).toBe(false)
+      expect(createdWebContentsViews[1]!.webContents.isAudioMuted()).toBe(false)
+
+      // Toggling mute on a game companion affects only that window
+      mgr.handleTitlebarAction(gameTitlebar1, { action: 'toggleMute' })
+      expect(gameWc1.isAudioMuted()).toBe(false)
+      const gameOpenedWhileMainMuted = mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })!
+      const gameWc2 = createdWebContentsViews.at(-1)!.webContents
+      expect(gameOpenedWhileMainMuted.isMuted).toBe(true)
+      expect(gameWc2.isAudioMuted()).toBe(true)
+
+      // Boss key hide/restore preserves each window's mute state, including windows opened while hidden
+      mgr.hideForBossKey(true)
+      const gameOpenedDuringBossKey = mgr.open({
+        url: 'https://game.granbluefantasy.jp/#raid_multi/1',
+      })!
+      const gameWcDuringBossKey = createdWebContentsViews.at(-1)!.webContents
+      expect(gameOpenedDuringBossKey.isMuted).toBe(true)
+      mgr.restoreFromBossKey()
+      expect(gameWc1.isAudioMuted()).toBe(false)
+      expect(gameWc2.isAudioMuted()).toBe(true)
+      expect(gameWcDuringBossKey.isAudioMuted()).toBe(true)
+
+      // Reopening after main window unmutes opens an unmuted game companion
+      mgr.closeAll()
+      mainMuted = false
+      const reopenedGame = mgr.open({ url: 'https://game.granbluefantasy.jp/#mypage' })!
+      expect(reopenedGame.isMuted).toBe(false)
+      expect(createdWebContentsViews.at(-1)!.webContents.isAudioMuted()).toBe(false)
+    } finally {
+      mgr.closeAll()
+      dockManager.dispose()
+    }
+  })
+
+  it('keeps external companion tabs unmuted by default and inherits tab mute on duplicate, new-window, and boss-key restore', () => {
+    const dir = makeTempDir('companion-mute-external-')
+    const dockManager = new WindowDockManager({ profileDataDir: dir })
+    const mgr = createManager(dir, dockManager, 'web', {
+      getDefaultMuted: () => true,
+    })
+
+    try {
+      // External companion ignores getDefaultMuted() = true and starts unmuted
+      const extSummary = mgr.open({ url: 'https://gbf.wiki/Dark_Opus_Weapons' })!
+      const extWin = createdCompanionWindows[0]!.win
+      const extTitlebar = extWin.webContents as unknown as Electron.WebContents
+      const extTab1Wc = createdWebContentsViews[0]!.webContents
+      expect(extSummary.isMuted).toBe(false)
+      expect(extTab1Wc.isAudioMuted()).toBe(false)
+
+      // Toggling mute on tab-1 only updates tab-1
+      mgr.handleTitlebarAction(extTitlebar, { action: 'toggleMute' })
+      expect(extTab1Wc.isAudioMuted()).toBe(true)
+
+      // Reusing existing external window without explicit isMuted opens an unmuted tab
+      const viewsBeforeReuse = createdWebContentsViews.length
+      mgr.open({ url: 'https://kamigame.jp/granbluefantasy/' })
+      expect(createdWebContentsViews.length).toBe(viewsBeforeReuse + 1)
+      const extTab2Wc = createdWebContentsViews.at(-1)!.webContents
+      expect(extTab2Wc.isAudioMuted()).toBe(false)
+      expect(mgr.getTitlebarStateBySender(extTitlebar)?.isMuted).toBe(false)
+
+      // Duplicating muted tab-1 inherits isMuted: true
+      const buildMock = vi.mocked(Menu.buildFromTemplate)
+      buildMock.mockClear()
+      mgr.handleTitlebarAction(extTitlebar, {
+        action: 'popupTabContextMenu',
+        tabId: 'tab-1',
+        anchorX: 40,
+      })
+      const tabMenu1 = buildMock.mock.calls.at(-1)![0] as MenuItemConstructorOptions[]
+      const duplicateItem = tabMenu1.find(
+        (item) => item.label === translate('zh', 'menus.companionWindow.duplicateTab'),
+      )
+      expect(duplicateItem).toBeDefined()
+      const viewsBeforeDup = createdWebContentsViews.length
+      duplicateItem!.click?.({} as never, undefined, {} as never)
+      expect(createdWebContentsViews.length).toBe(viewsBeforeDup + 1)
+      const dupTabWc = createdWebContentsViews.at(-1)!.webContents
+      expect(dupTabWc.isAudioMuted()).toBe(true)
+      expect(mgr.getTitlebarStateBySender(extTitlebar)?.isMuted).toBe(true)
+
+      // Tab created with isMuted: true during boss key keeps muted state after restoreFromBossKey
+      mgr.hideForBossKey(true)
+      mgr.open({ url: 'https://gbf.wiki/Main_Page', isMuted: true })
+      const bossKeyTabWc = createdWebContentsViews.at(-1)!.webContents
+      expect(bossKeyTabWc.isAudioMuted()).toBe(true)
+      mgr.restoreFromBossKey()
+      expect(bossKeyTabWc.isAudioMuted()).toBe(true)
+      expect(extTab2Wc.isAudioMuted()).toBe(false)
+
+      // Opening muted tab-1 in a new window inherits isMuted: true
+      buildMock.mockClear()
+      mgr.handleTitlebarAction(extTitlebar, {
+        action: 'popupTabContextMenu',
+        tabId: 'tab-1',
+        anchorX: 40,
+      })
+      const tabMenu2 = buildMock.mock.calls.at(-1)![0] as MenuItemConstructorOptions[]
+      const openInNewWinItem = tabMenu2.find(
+        (item) => item.label === translate('zh', 'menus.companionWindow.openTabInNewWindow'),
+      )
+      expect(openInNewWinItem).toBeDefined()
+      const winsBeforeNewWin = createdCompanionWindows.length
+      openInNewWinItem!.click?.({} as never, undefined, {} as never)
+      expect(createdCompanionWindows.length).toBe(winsBeforeNewWin + 1)
+      const newExtWin = createdCompanionWindows.at(-1)!.win
+      const newExtWc = createdWebContentsViews.at(-1)!.webContents
+      expect(newExtWc.isAudioMuted()).toBe(true)
+      expect(
+        mgr.getTitlebarStateBySender(newExtWin.webContents as unknown as Electron.WebContents)
+          ?.isMuted,
+      ).toBe(true)
     } finally {
       mgr.closeAll()
       dockManager.dispose()

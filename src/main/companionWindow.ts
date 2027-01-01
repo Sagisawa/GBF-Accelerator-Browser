@@ -233,6 +233,7 @@ export class CompanionWindowManager {
   private readonly getDefaultAlwaysOnTop?: () => boolean
   private readonly getDefaultMobageBarVisible?: () => boolean
   private readonly getDefaultGbfSubmenuVisible?: () => boolean
+  private readonly getDefaultMuted?: () => boolean
   private readonly getDefaultGreeTouchEmulation?: () => GreeTouchEmulationMode | boolean
   private readonly getDefaultGreeFocusEmulation?: () => boolean
   private readonly getDefaultTopChromeTier?: () => TopChromeTier
@@ -303,6 +304,7 @@ export class CompanionWindowManager {
     this.getDefaultAlwaysOnTop = options.getDefaultAlwaysOnTop
     this.getDefaultMobageBarVisible = options.getDefaultMobageBarVisible
     this.getDefaultGbfSubmenuVisible = options.getDefaultGbfSubmenuVisible
+    this.getDefaultMuted = options.getDefaultMuted
     this.getDefaultGreeTouchEmulation = options.getDefaultGreeTouchEmulation
     this.getDefaultGreeFocusEmulation = options.getDefaultGreeFocusEmulation
     this.getDefaultTopChromeTier = options.getDefaultTopChromeTier
@@ -853,7 +855,10 @@ export class CompanionWindowManager {
     if (windowKind === 'external' && !options?.forceNewWindow) {
       const existing = this.findReusableExternalWindow()
       if (existing) {
-        this.openExternalTab(existing, targetUrl, { activate: true })
+        this.openExternalTab(existing, targetUrl, {
+          activate: true,
+          ...(typeof options?.isMuted === 'boolean' ? { isMuted: options.isMuted } : {}),
+        })
         if (!existing.win.isDestroyed()) {
           if (existing.win.isMinimized()) existing.win.restore()
           existing.win.show()
@@ -936,6 +941,12 @@ export class CompanionWindowManager {
           ? DEFAULT_GAME_ZOOM_FACTOR
           : (this.getDefaultZoomFactor?.() ?? DEFAULT_GAME_ZOOM_FACTOR)),
     )
+    const initialMuted =
+      typeof options?.isMuted === 'boolean'
+        ? options.isMuted
+        : windowKind === 'game'
+          ? Boolean(this.getDefaultMuted?.())
+          : false
 
     // External URLs start with the host label as a placeholder (exactly what Chrome shows while
     // a page loads); the real `<title>` replaces it as soon as the document reports one.
@@ -1041,6 +1052,7 @@ export class CompanionWindowManager {
     const wcId = wc.id
     wc.setBackgroundThrottling(allowBackgroundThrottling)
     wc.setZoomFactor(initialZoom)
+    wc.setAudioMuted(initialMuted)
 
     const initialTab: ExternalCompanionTab | null =
       windowKind === 'external'
@@ -1051,8 +1063,8 @@ export class CompanionWindowManager {
             pageTitle: '',
             pageFaviconDataUrl: this.getFaviconDataUrl?.(targetUrl) ?? null,
             isLoading: true,
-            isMuted: false,
-            wasMutedBeforeBossKey: false,
+            isMuted: initialMuted,
+            wasMutedBeforeBossKey: initialMuted,
             zoomFactor: initialZoom,
             titleSync: new WindowTitleSync({
               isAlive: () => !entry.win.isDestroyed(),
@@ -1171,7 +1183,7 @@ export class CompanionWindowManager {
       clipChangedDuringMotion: false,
       dockSide: initial.dockSide,
       zoomFactor: initialZoom,
-      isMuted: false,
+      isMuted: initialMuted,
       mobageBarVisible: Boolean(
         options?.mobageBarVisible ?? this.getDefaultMobageBarVisible?.() ?? false,
       ),
@@ -1195,7 +1207,7 @@ export class CompanionWindowManager {
       disposeModifierGesture: null,
       wasVisibleBeforeBossKey: false,
       wasMinimizedBeforeBossKey: false,
-      wasMutedBeforeBossKey: false,
+      wasMutedBeforeBossKey: initialMuted,
       externalExpandRestoreSnapshot: null,
       programmaticResizeUntil: 0,
       macTilingTracker: new MacTilingResizeTracker(),
@@ -1948,7 +1960,7 @@ export class CompanionWindowManager {
   private openExternalTab(
     entry: CompanionWindowEntry,
     rawUrl: string,
-    options?: { activate?: boolean; focusAddressBar?: boolean },
+    options?: { activate?: boolean; focusAddressBar?: boolean; isMuted?: boolean },
   ): ExternalCompanionTab | null {
     if (entry.windowKind !== 'external' || entry.win.isDestroyed()) return null
     if (entry.tabs.length >= MAX_EXTERNAL_COMPANION_TABS) return null
@@ -1970,8 +1982,10 @@ export class CompanionWindowManager {
     entry.gameClipView.addChildView(view)
 
     const wc = view.webContents
+    const initialTabMuted = Boolean(options?.isMuted)
     wc.setBackgroundThrottling(true)
     wc.setZoomFactor(entry.zoomFactor)
+    wc.setAudioMuted(initialTabMuted)
     this.wcToKey.set(wc.id, entry.windowKey)
 
     const tab: ExternalCompanionTab = {
@@ -1982,8 +1996,8 @@ export class CompanionWindowManager {
       pageFaviconDataUrl:
         targetUrl === 'about:blank' ? null : (this.getFaviconDataUrl?.(targetUrl) ?? null),
       isLoading: targetUrl !== 'about:blank',
-      isMuted: false,
-      wasMutedBeforeBossKey: false,
+      isMuted: initialTabMuted,
+      wasMutedBeforeBossKey: initialTabMuted,
       zoomFactor: entry.zoomFactor,
       titleSync: new WindowTitleSync({
         isAlive: () => !entry.win.isDestroyed(),
@@ -2158,7 +2172,10 @@ export class CompanionWindowManager {
       !tab.view.webContents.isDestroyed() && tab.view.webContents.getURL()
         ? tab.view.webContents.getURL()
         : tab.currentUrl
-    this.openExternalTab(entry, url || 'about:blank', { activate: true })
+    this.openExternalTab(entry, url || 'about:blank', {
+      activate: true,
+      isMuted: tab.isMuted,
+    })
   }
 
   private openExternalTabInNewWindow(entry: CompanionWindowEntry, tabId: string): void {
@@ -2169,7 +2186,7 @@ export class CompanionWindowManager {
         ? tab.view.webContents.getURL()
         : tab.currentUrl
     if (!isExternalBrowsingUrl(url)) return
-    this.open({ url, forceNewWindow: true })
+    this.open({ url, forceNewWindow: true, isMuted: tab.isMuted })
   }
 
   private popupExternalTabContextMenu(

@@ -613,6 +613,18 @@ export function resolveHomePageUrl(
   return getGameEntryUrl(entry)
 }
 
+export type CompanionAudioMode = 'follow-main' | 'muted' | 'unmuted'
+
+export const DEFAULT_COMPANION_AUDIO_MODE: CompanionAudioMode = 'follow-main'
+
+export function isCompanionAudioMode(raw: unknown): raw is CompanionAudioMode {
+  return raw === 'follow-main' || raw === 'muted' || raw === 'unmuted'
+}
+
+export function sanitizeCompanionAudioMode(raw: unknown): CompanionAudioMode {
+  return isCompanionAudioMode(raw) ? raw : DEFAULT_COMPANION_AUDIO_MODE
+}
+
 export type CompanionStartPageMode = 'current' | 'mypage' | 'custom'
 
 export interface CompanionStartPageConfig {
@@ -988,6 +1000,8 @@ export interface AppSettings {
   homePage: HomePageConfig
   /** Default start page when opening a companion window without an explicit target URL. */
   companionStartPage: CompanionStartPageConfig
+  /** Default mute policy applied when opening a new `'game'` companion window. */
+  companionAudioMode: CompanionAudioMode
   /** Show the Tarou shortcut in the top toolbar (opt-in, default off). */
   tarouToolbarButtonEnabled: boolean
   /** Show the Userscripts quick-toggle button in the top toolbar when userscripts are enabled (opt-in, default off). */
@@ -1082,6 +1096,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   debugMode: false,
   homePage: { ...DEFAULT_HOME_PAGE },
   companionStartPage: { ...DEFAULT_COMPANION_START_PAGE },
+  companionAudioMode: DEFAULT_COMPANION_AUDIO_MODE,
   tarouToolbarButtonEnabled: false,
   userscriptsToolbarButtonEnabled: false,
   customExtensionsToolbarButtonEnabled: false,

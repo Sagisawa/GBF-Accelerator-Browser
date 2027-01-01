@@ -21,8 +21,10 @@ import {
   DEFAULT_HOME_PAGE,
   DEFAULT_TOP_CHROME_ORDER,
   DEFAULT_TOP_CHROME_TIER,
+  isCompanionAudioMode,
   sanitizeAddressBarQuickSites,
   sanitizeAddressBarSearchEngine,
+  sanitizeCompanionAudioMode,
   sanitizeCompanionStartPage,
   sanitizeGameEntry,
   sanitizeHomePage,
@@ -76,6 +78,7 @@ export type NavigationSettingsKey = 'homePage' | 'companionStartPage'
 export type WindowSettingsKey =
   | 'overlayPersistentWhenUnfocused'
   | 'windowAutoSnapEnabled'
+  | 'companionAudioMode'
   | 'windowOpacity'
   | 'windowOpacityOnlyWhenUnfocused'
   | 'disableDirectComposition'
@@ -457,6 +460,11 @@ export const APP_SETTINGS_FIELD_SPECS: {
   // window
   overlayPersistentWhenUnfocused: booleanFieldSpec('window'),
   windowAutoSnapEnabled: booleanFieldSpec('window'),
+  companionAudioMode: {
+    group: 'window',
+    sanitize: (raw) => sanitizeCompanionAudioMode(raw),
+    importAccepts: isCompanionAudioMode,
+  },
   windowOpacity: {
     group: 'window',
     sanitize: (raw) => sanitizeWindowOpacity(raw),
