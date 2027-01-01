@@ -235,6 +235,9 @@ export class BookmarkOverflowMenuWindow {
     }
 
     const win = this.ensureWindow()
+    if (typeof win.isMinimized === 'function' && win.isMinimized() && typeof win.restore === 'function') {
+      win.restore()
+    }
     this.applyWindowBounds(win, options.parent, visualHeight)
 
     const payloadWithSide: BookmarkOverflowRenderPayload = {
@@ -755,6 +758,11 @@ export class BookmarkOverflowMenuWindow {
     win.on('blur', () => {
       if (this.isOpen && !this.isContextMenuOpen) {
         this.close({ focusParent: false, fromBlur: true })
+      }
+    })
+    win.on('minimize', () => {
+      if (this.win === win && this.isOpen) {
+        this.close({ focusParent: false })
       }
     })
     if (typeof win.webContents.on === 'function') {

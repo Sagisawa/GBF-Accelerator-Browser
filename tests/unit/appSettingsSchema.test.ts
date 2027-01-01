@@ -340,6 +340,8 @@ describe('appSettingsSchema & grouped patch architecture', () => {
     expect(defaultDisableDirectComposition('win32', '10.0.19045')).toBe(true)
     expect(defaultDisableDirectComposition('win32', '10.0.22000')).toBe(false)
     expect(defaultDisableDirectComposition('win32', '10.0.26200')).toBe(false)
+    expect(defaultDisableDirectComposition('win32', '11.0.1000')).toBe(false)
+    expect(defaultDisableDirectComposition('win32', '6.1.7601')).toBe(false)
     expect(defaultDisableDirectComposition('win32', undefined)).toBe(false)
     expect(defaultDisableDirectComposition('darwin', '24.3.0')).toBe(false)
 

@@ -254,7 +254,9 @@ export function defaultDisableDirectComposition(
   platform?: NodeJS.Platform,
   osRelease?: string,
 ): boolean {
-  if (getRuntimePlatform(platform) !== 'win32') return false
+  if (getRuntimePlatform(platform) !== 'win32' || typeof osRelease !== 'string') return false
+  const majorMatch = /^(\d+)\./.exec(osRelease.trim())
+  if (!majorMatch || Number(majorMatch[1]) !== 10) return false
   const build = parseWindowsBuildNumber(osRelease)
   return build !== null && build < 22000
 }
@@ -465,7 +467,6 @@ export const APP_SETTINGS_FIELD_SPECS: {
     exportable: false,
     sanitize: (raw, _fallback, env) =>
       sanitizeDisableDirectComposition(raw, env?.platform, env?.osRelease),
-    importAccepts: (raw) => typeof raw === 'boolean',
   },
   toolPanelAttachment: {
     group: 'window',

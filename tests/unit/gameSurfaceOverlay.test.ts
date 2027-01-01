@@ -1851,6 +1851,31 @@ describe('GameSurfaceOverlay', () => {
         width: 180,
         height: narrowBounds.height - 34,
       })
+
+      // Reverse case: reopen floating ball, widen clipBounds back to 640 while expanded,
+      // then hide -> host window must expand back to full 222px strip width (not stale 180px).
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: narrowBounds,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      surface.floatingBall.hideImmediate()
+      expect(surface.bookmarks.getCurrentOverlayState()?.stripWidthPx).toBe(222)
+      expect(win.setBounds).toHaveBeenLastCalledWith({
+        x: CLIP_BOUNDS.x,
+        y: CLIP_BOUNDS.y + 34,
+        width: 222,
+        height: CLIP_BOUNDS.height - 34,
+      })
     } finally {
       surface.dispose()
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })

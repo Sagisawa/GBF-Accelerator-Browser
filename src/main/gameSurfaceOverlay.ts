@@ -553,8 +553,10 @@ export class GameSurfaceOverlay {
 
   private shrinkHostToBookmarkStripIfNeeded(): void {
     if (!this.lastClipBounds) return
-    this.updateHostBounds(this.computeTargetHostBounds(this.lastClipBounds))
+    // Recompute & publish bookmark state first so `this.bookmarkStripWidthPx` reflects the latest
+    // `lastClipBounds.width` before shrinking the host window bounds.
     this.sendCurrentBookmarkStateForTransition()
+    this.updateHostBounds(this.computeTargetHostBounds(this.lastClipBounds))
     this.host.resetIpcCursorForwardCache()
   }
 

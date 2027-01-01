@@ -154,6 +154,9 @@ export class TabOverflowMenuWindow {
     this.lastTheme = options.theme
 
     const win = this.ensureWindow()
+    if (typeof win.isMinimized === 'function' && win.isMinimized() && typeof win.restore === 'function') {
+      win.restore()
+    }
     win.setBounds({ x, y, width, height })
 
     if (this.isLoaded) {
@@ -362,6 +365,11 @@ export class TabOverflowMenuWindow {
     win.setAlwaysOnTop(true, 'pop-up-menu')
     win.on('blur', () => {
       if (this.isOpen) {
+        this.close({ focusParent: false })
+      }
+    })
+    win.on('minimize', () => {
+      if (this.win === win && this.isOpen) {
         this.close({ focusParent: false })
       }
     })

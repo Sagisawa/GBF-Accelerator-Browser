@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Layers } from 'lucide-vue-next'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
@@ -24,6 +24,17 @@ const directCompositionForcedByCli = computed(
     Boolean(store.appMeta.directCompositionDisabledByCli) &&
     !store.appSettings.disableDirectComposition,
 )
+const restarting = ref(false)
+
+async function onRestartClick(): Promise<void> {
+  if (restarting.value) return
+  restarting.value = true
+  try {
+    await store.restartApp()
+  } catch {
+    restarting.value = false
+  }
+}
 </script>
 
 <template>
@@ -67,7 +78,9 @@ const directCompositionForcedByCli = computed(
         data-testid="disable-direct-composition-restart-btn"
         size="xs"
         class="shrink-0"
-        @click="store.restartApp()"
+        :loading="restarting"
+        :disabled="restarting"
+        @click="onRestartClick"
       >
         {{ t('settings.overlayCompat.restartBtn') }}
       </UiButton>

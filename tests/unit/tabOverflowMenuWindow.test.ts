@@ -42,6 +42,9 @@ const { MockBrowserWindow } = vi.hoisted(() => {
     isDestroyed = () => this.destroyed
     isVisible = () => this.visible
     isMinimized = () => this.minimized
+    restore = vi.fn(() => {
+      this.minimized = false
+    })
     destroy = vi.fn(() => {
       this.destroyed = true
       this.webContents.destroyMock()
@@ -406,5 +409,34 @@ describe('TabOverflowMenuWindow', () => {
     } finally {
       Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
+  })
+
+  it('closes on minimize event and restores a minimized window before reopening', () => {
+    const parent = new MockBrowserWindow()
+    parent.visible = true
+    const menu = new TabOverflowMenuWindow({
+      preloadDir: 'C:/preload',
+      rendererDir: 'C:/renderer',
+    })
+    const openMenu = () =>
+      menu.open({
+        parent: parent as unknown as Electron.BaseWindow,
+        items: [{ id: 'tarou', label: 'Tarou' }],
+        anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+        theme: 'light',
+        onSelect: vi.fn(),
+      })
+
+    openMenu()
+    const popup = createdWindows[createdWindows.length - 1]!
+    popup.webContents.emit('did-finish-load')
+    popup.minimized = true
+    popup.emit('minimize')
+    expect(popup.hide).toHaveBeenCalledTimes(1)
+
+    openMenu()
+    expect(popup.restore).toHaveBeenCalledTimes(1)
+    expect(popup.minimized).toBe(false)
+    menu.dispose()
   })
 })
