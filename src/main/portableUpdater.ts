@@ -6,8 +6,10 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import type {
   PortableLayerKey,
+  PortableManifestArch,
   PortableManifestExtraResource,
   PortableManifestLayerInfo,
+  PortableManifestPlatform,
   PortableUpdateManifest,
   UpdateInstallMode,
   UpdateProgressInfo,
@@ -24,17 +26,19 @@ import {
   type DecodedManifestAsar,
 } from './asarArchive'
 import {
+  MAC_PORTABLE_ENGINE_BINARIES,
   inspectZipCentralDirectory,
+  isForbiddenMacExtraResourcePath,
   isPlainObject,
+  parsePortableManifestFileName,
+  type ParsedPortableManifestFileName,
 } from '../../scripts/lib/portable-archive-core.mjs'
 import { getRawFs } from './rawFs'
 
-export { WINDOWS_PORTABLE_ENGINE_BINARIES }
+export { MAC_PORTABLE_ENGINE_BINARIES, WINDOWS_PORTABLE_ENGINE_BINARIES }
 
 export type WindowsPortablePatchMode = 'full' | 'resources-only'
 
-const PORTABLE_MANIFEST_RE =
-  /^portable-manifest-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const SINGLE_SEGMENT_ZIP_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/i
 const VALID_LAYER_KEYS = new Set<PortableLayerKey>([
@@ -144,10 +148,22 @@ export function isTrustedGithubDownloadUrl(
   }
 }
 
+export function isPortableManifestAssetKind(
+  kind: UpdateReleaseAssetKind | null | undefined,
+): kind is 'win-portable-manifest' | 'mac-portable-manifest' {
+  return kind === 'win-portable-manifest' || kind === 'mac-portable-manifest'
+}
+
+export type ParsedPortableManifestMeta = ParsedPortableManifestFileName
+
+/** Parses platform, architecture, and Electron version from a portable manifest filename. */
+export function parsePortableManifestMeta(name: string): ParsedPortableManifestMeta | null {
+  return parsePortableManifestFileName(name)
+}
+
 /** Extracts the Electron version encoded in a portable manifest filename, if valid. */
 export function parsePortableManifestElectronVersion(name: string): string | null {
-  const match = PORTABLE_MANIFEST_RE.exec(name.trim())
-  return match ? match[1] : null
+  return parsePortableManifestMeta(name)?.electronVersion ?? null
 }
 
 /**
@@ -218,16 +234,25 @@ function isSafePosixRelativePath(relPath: string): boolean {
   return segments.every((seg) => seg.length > 0 && seg !== '.' && seg !== '..')
 }
 
-function isReservedExtraResourcePath(posixRelPath: string): boolean {
+function isReservedExtraResourcePath(
+  posixRelPath: string,
+  platform: PortableManifestPlatform = 'win32',
+): boolean {
   const lower = posixRelPath.toLowerCase()
   const base = path.posix.basename(lower)
-  return (
+  if (
     lower === 'app.asar' ||
     lower === 'app-update.yml' ||
     lower.startsWith('app.asar.unpacked/') ||
     base === 'elevate.exe' ||
     base === '.engine-meta.json'
-  )
+  ) {
+    return true
+  }
+  if (platform === 'darwin') {
+    return base === '.ds_store' || isForbiddenMacExtraResourcePath(posixRelPath)
+  }
+  return false
 }
 
 /**
@@ -237,15 +262,23 @@ function isReservedExtraResourcePath(posixRelPath: string): boolean {
  */
 export function parseAndValidatePortableManifest(
   raw: unknown,
-  expected: { appVersion: string; electronVersion: string },
+  expected: {
+    appVersion: string
+    electronVersion: string
+    platform?: PortableManifestPlatform
+    arch?: PortableManifestArch
+  },
 ): { manifest: PortableUpdateManifest; decodedAsar: DecodedManifestAsar } {
+  const expectedPlatform: PortableManifestPlatform = expected.platform ?? 'win32'
+  const expectedArch: PortableManifestArch =
+    expected.arch ?? (expectedPlatform === 'darwin' ? 'universal' : 'x64')
   if (!isPlainObject(raw)) {
     throw new Error('Portable manifest must be a JSON object')
   }
   if (raw.schemaVersion !== 1) {
     throw new Error(`Unsupported portable manifest schemaVersion: ${String(raw.schemaVersion)}`)
   }
-  if (raw.platform !== 'win32' || raw.arch !== 'x64') {
+  if (raw.platform !== expectedPlatform || raw.arch !== expectedArch) {
     throw new Error('Portable manifest target platform/arch mismatch')
   }
   if (typeof raw.appVersion !== 'string' || raw.appVersion !== expected.appVersion) {
@@ -297,7 +330,10 @@ export function parseAndValidatePortableManifest(
       throw new Error('Portable manifest extraResource entry must be an object')
     }
     const relPath = typeof item.path === 'string' ? item.path : ''
-    if (!isSafePosixRelativePath(relPath) || isReservedExtraResourcePath(relPath)) {
+    if (
+      !isSafePosixRelativePath(relPath) ||
+      isReservedExtraResourcePath(relPath, expectedPlatform)
+    ) {
       throw new Error(`Portable manifest contains invalid extraResource path: ${relPath}`)
     }
     const lower = relPath.toLowerCase()
@@ -328,7 +364,10 @@ export function parseAndValidatePortableManifest(
     if ((layer === 'engine') !== isUnderEngine) {
       throw new Error(`Portable manifest extraResource layer mismatch: ${relPath}`)
     }
-    if (layer === 'engine' && isEngineBinaryFileName(path.posix.basename(relPath))) {
+    if (
+      layer === 'engine' &&
+      isEngineBinaryFileName(path.posix.basename(relPath), expectedPlatform)
+    ) {
       hasEngineBinary = true
     }
     requiredLayers.add(layer)
@@ -377,8 +416,8 @@ export function parseAndValidatePortableManifest(
     manifest: {
       schemaVersion: 1,
       appVersion: raw.appVersion,
-      platform: 'win32',
-      arch: 'x64',
+      platform: expectedPlatform,
+      arch: expectedArch,
       electronVersion: raw.electronVersion,
       asar: {
         sha256: asarSha,
@@ -401,7 +440,12 @@ export function parseAndValidatePortableManifest(
  */
 export function validatePortableManifest(
   raw: unknown,
-  expected: { appVersion: string; electronVersion: string },
+  expected: {
+    appVersion: string
+    electronVersion: string
+    platform?: PortableManifestPlatform
+    arch?: PortableManifestArch
+  },
 ): PortableUpdateManifest {
   return parseAndValidatePortableManifest(raw, expected).manifest
 }
@@ -411,8 +455,9 @@ function classifyAssetKind(name: string): UpdateReleaseAssetKind | null {
   if (IGNORED_ASSET_SUFFIXES.some((suffix) => lower.endsWith(suffix))) {
     return null
   }
-  if (parsePortableManifestElectronVersion(name)) {
-    return 'win-portable-manifest'
+  const manifestMeta = parsePortableManifestMeta(name)
+  if (manifestMeta) {
+    return manifestMeta.kind
   }
   if (/setup.*\.exe$/i.test(lower)) {
     return 'nsis'
@@ -470,8 +515,9 @@ export function classifyReleaseAssets(
     const size = typeof record.size === 'number' && Number.isFinite(record.size) && record.size >= 0
       ? record.size
       : 0
-    const electronVersion =
-      kind === 'win-portable-manifest' ? parsePortableManifestElectronVersion(name) : undefined
+    const electronVersion = isPortableManifestAssetKind(kind)
+      ? parsePortableManifestElectronVersion(name)
+      : undefined
     result.push({
       name,
       url,
@@ -839,22 +885,49 @@ export async function downloadAssetToFile(
   }
 }
 
+function assertSafePosixScriptPath(p: string, label: string): string {
+  const trimmed = p.trim()
+  if (!trimmed || !path.posix.isAbsolute(trimmed)) {
+    throw new Error(`${label} must be a non-empty absolute POSIX path`)
+  }
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new Error(`${label} contains unsafe characters`)
+  }
+  return trimmed
+}
+
 async function extractZipWithFallback(options: {
   zipPath: string
   destDir: string
+  platform?: NodeJS.Platform
+  skipEmptyZip?: boolean
   execFileFn?: ExecFileFn
   signal?: AbortSignal
 }): Promise<void> {
   const execFn = options.execFileFn ?? defaultExecFile
+  const targetPlatform = options.platform ?? process.platform
   const rawFs = getRawFs()
+  if (options.signal?.aborted) {
+    throw new DOMException('Update staging aborted', 'AbortError')
+  }
   // Never hand an unparsed archive to an extraction tool: reject traversal, symlinks,
   // oversized expansions and malformed directories first.
-  validatePortableZipArchive(options.zipPath)
+  const { entryNames } = inspectZipCentralDirectory(options.zipPath, { fsImpl: rawFs })
   await rawFs.promises.rm(options.destDir, { recursive: true, force: true })
   await rawFs.promises.mkdir(options.destDir, { recursive: true })
 
-  if (options.signal?.aborted) {
-    throw new DOMException('Update staging aborted', 'AbortError')
+  if (options.skipEmptyZip && entryNames.length === 0) {
+    return
+  }
+
+  if (targetPlatform === 'darwin') {
+    const safeZipPath = assertSafePosixScriptPath(options.zipPath, 'zipPath')
+    const safeDestination = assertSafePosixScriptPath(options.destDir, 'destDir')
+    await execFn('/usr/bin/unzip', ['-q', '-o', safeZipPath, '-d', safeDestination], {
+      timeout: 180_000,
+      ...(options.signal ? { signal: options.signal } : {}),
+    })
+    return
   }
 
   try {
@@ -893,10 +966,11 @@ async function extractZipWithFallback(options: {
 export async function extractValidatedLayerZip(options: {
   zipPath: string
   destDir: string
+  platform?: NodeJS.Platform
   execFileFn?: ExecFileFn
   signal?: AbortSignal
 }): Promise<void> {
-  await extractZipWithFallback(options)
+  await extractZipWithFallback({ ...options, skipEmptyZip: true })
 }
 
 export async function stageWindowsPortableZip(options: {
@@ -911,6 +985,8 @@ export async function stageWindowsPortableZip(options: {
   await extractZipWithFallback({
     zipPath: options.zipPath,
     destDir: unpackedDir,
+    platform: 'win32',
+    skipEmptyZip: false,
     execFileFn: options.execFileFn,
     signal: options.signal,
   })

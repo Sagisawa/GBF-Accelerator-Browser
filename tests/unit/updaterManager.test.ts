@@ -2632,3 +2632,510 @@ describe('UpdaterManager layered portable patch orchestration', () => {
     mgr.dispose()
   })
 })
+
+describe('UpdaterManager macOS universal layered updates', () => {
+  const macBundleDir = '/Applications/GBF Accelerator Browser.app'
+  const macExeName = 'GBF Accelerator Browser'
+  const macExecPath = `${macBundleDir}/Contents/MacOS/${macExeName}`
+  const macManifestName = 'portable-manifest-darwin-universal-electron45.8.3.json'
+  const macDmgUrl =
+    'https://github.com/Sagisawa/GBF-Accelerator-Browser/releases/download/v1.9.0/GBF-Accelerator-Browser-1.9.0-universal.dmg'
+  const macHostTools = [
+    '/bin/sh',
+    '/usr/bin/rsync',
+    '/usr/bin/codesign',
+    '/usr/libexec/PlistBuddy',
+    '/usr/bin/plutil',
+    '/usr/bin/open',
+    '/usr/bin/unzip',
+  ]
+
+  function makeMacExists(): (p: string) => boolean {
+    const existing = new Set([
+      `${macBundleDir}/Contents/Info.plist`,
+      macExecPath,
+      `${macBundleDir}/Contents/Frameworks/Electron Framework.framework/Electron Framework`,
+      `${macBundleDir}/Contents/Resources/app.asar`,
+      `${macBundleDir}/Contents/_CodeSignature/CodeResources`,
+      ...macHostTools,
+    ])
+    return (p) => existing.has(p)
+  }
+
+  it('probes darwin manifest on writable .app, hides manifest from direct links, returns .dmg URL, and launches mac swapper', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-patch-'))
+    const downloadsDir = path.join(tmpDir, 'downloads')
+    const mockStagingDir = '/tmp/updater-mac-patch/_update_staging'
+    const mockStagedResourcesDir = `${mockStagingDir}/rebuilt/resources`
+    const asarHeaderSha = 'e'.repeat(64)
+    const launchMacSpy = vi.fn(() => '/tmp/gbf-mac-update.sh')
+    const beforeShutdownSpy = vi.fn(async () => {})
+    const afterLaunchSpy = vi.fn()
+    const runLayeredSpy = vi.fn(async () => ({
+      staged: {
+        platform: 'darwin' as const,
+        targetDir: macBundleDir,
+        stagedResourcesDir: mockStagedResourcesDir,
+        stagingDir: mockStagingDir,
+        exeName: macExeName,
+        patchMode: 'resources-only' as const,
+        appVersion: '1.9.0',
+        engineRelPath: 'engine/Chrome',
+        asarHeaderSha256: asarHeaderSha,
+      },
+      downloadedFilePath: `${mockStagedResourcesDir}/app.asar`,
+      totalBytes: 1_234_567,
+    }))
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      execPath: macExecPath,
+      downloadsPath: downloadsDir,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: makeMacExists(),
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      runPortableLayeredUpdateFn: runLayeredSpy,
+      launchMacPortableSwapperFn: launchMacSpy,
+      onBeforeInstallShutdown: beforeShutdownSpy,
+      onAfterDetachedLaunch: afterLaunchSpy,
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                  browser_download_url: macDmgUrl,
+                  size: 160_000_000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (
+          u ===
+          'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.9.0/SHA256SUMS.txt'
+        ) {
+          return new Response(`${'b'.repeat(64)} *${macManifestName}\n`, { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    try {
+      const checked = await mgr.checkForUpdates({ manual: true })
+      expect(checked.installMode).toBe('portable')
+      expect(checked.selectedAsset).toMatchObject({
+        kind: 'mac-portable-manifest',
+        name: macManifestName,
+        sha256: 'b'.repeat(64),
+        electronVersion: '45.8.3',
+      })
+      expect(checked.availableAssets.some((a) => a.name.endsWith('.json'))).toBe(false)
+      expect(mgr.getAssetDownloadUrl()).toEqual({ ok: true, url: macDmgUrl })
+
+      const downloaded = await mgr.downloadUpdate()
+      expect(downloaded.phase).toBe('downloaded')
+      expect(downloaded.canOpenDownloadedFile).toBe(false)
+      expect(runLayeredSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ targetPlatform: 'darwin' }),
+      )
+
+      expect(await mgr.installUpdate()).toEqual({ ok: true })
+      expect(beforeShutdownSpy).toHaveBeenCalledTimes(1)
+      expect(launchMacSpy).toHaveBeenCalledWith({
+        pid: process.pid,
+        appBundleDir: macBundleDir,
+        stagedResourcesDir: mockStagedResourcesDir,
+        stagingDir: mockStagingDir,
+        exeName: macExeName,
+        engineRelPath: 'engine/Chrome',
+        appVersion: '1.9.0',
+        asarHeaderSha256: asarHeaderSha,
+      })
+      expect(afterLaunchSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('makes zero assets-repo requests on /Volumes, AppTranslocation, or read-only .app bundles', async () => {
+    const scenarios = [
+      { execPath: '/Volumes/GBF/GBF.app/Contents/MacOS/GBF', writable: true },
+      {
+        execPath: '/private/var/folders/a/b/T/AppTranslocation/123/d/GBF.app/Contents/MacOS/GBF',
+        writable: true,
+      },
+      { execPath: macExecPath, writable: false },
+    ]
+
+    for (const s of scenarios) {
+      const requested: string[] = []
+      const mgr = new UpdaterManager({
+        currentVersion: '1.8.0',
+        isPackaged: true,
+        platform: 'darwin',
+        arch: 'arm64',
+        execPath: s.execPath,
+        userDataPath: os.tmpdir(),
+        electronVersion: '45.8.3',
+        fsExistsSync: makeMacExists(),
+        isDirWritableFn: () => s.writable,
+        getAutoCheckUpdates: () => true,
+        getIgnoredVersion: () => null,
+        setIgnoredVersion: () => {},
+        getLanguage: () => 'zh',
+        showPromptDialogFn: async () => 'not-now',
+        fetchFn: (async (url: string | URL | Request) => {
+          const u = String(url)
+          requested.push(u)
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                  browser_download_url: macDmgUrl,
+                  size: 1000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }) as typeof fetch,
+      })
+
+      const state = await mgr.checkForUpdates({ manual: true })
+      expect(state.installMode).toBe('download-only')
+      expect(state.selectedAsset?.kind).toBe('mac-dmg')
+      expect(requested.some((u) => u.includes('GBF-Accelerator-Assets'))).toBe(false)
+      mgr.dispose()
+    }
+  })
+
+  it('falls back once to .dmg in downloadsPath with installMode=download-only when mac patch fails, and skips fallback on cancel', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-fallback-'))
+    const downloadsDir = path.join(tmpDir, 'Downloads')
+    const dmgBytes = Buffer.from('universal-dmg-bytes')
+    const dmgSha = crypto.createHash('sha256').update(dmgBytes).digest('hex')
+    const dmgDownloads: string[] = []
+
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      execPath: macExecPath,
+      downloadsPath: downloadsDir,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: makeMacExists(),
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                  browser_download_url: macDmgUrl,
+                  size: dmgBytes.length,
+                  digest: `sha256:${dmgSha}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${macManifestName}\n`, { status: 200 })
+        }
+        if (u.endsWith(`/${macManifestName}`)) {
+          return new Response('{"corrupt":true}', { status: 200 })
+        }
+        if (u.endsWith('.dmg')) {
+          dmgDownloads.push(u)
+          return new Response(dmgBytes, {
+            status: 200,
+            headers: { 'Content-Length': String(dmgBytes.length) },
+          })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    try {
+      const checked = await mgr.checkForUpdates({ manual: true })
+      expect(checked.installMode).toBe('portable')
+      const dl = await mgr.downloadUpdate()
+      expect(dl.phase).toBe('downloaded')
+      expect(dl.installMode).toBe('download-only')
+      expect(dl.selectedAsset?.kind).toBe('mac-dmg')
+      expect(dl.canOpenDownloadedFile).toBe(true)
+      expect(dl.downloadedFilePath).toBe(
+        path.join(downloadsDir, 'GBF-Accelerator-Browser-1.9.0-universal.dmg'),
+      )
+      expect(dmgDownloads).toHaveLength(1)
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+
+    // Cancel path must never fall back to .dmg.
+    const cancelTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-cancel-'))
+    const cancelRequests: string[] = []
+    let releaseManifest!: () => void
+    let manifestStarted!: () => void
+    const startedPromise = new Promise<void>((r) => {
+      manifestStarted = r
+    })
+    const holdPromise = new Promise<void>((r) => {
+      releaseManifest = r
+    })
+    const cancelMgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      execPath: macExecPath,
+      downloadsPath: path.join(cancelTmp, 'Downloads'),
+      userDataPath: cancelTmp,
+      electronVersion: '45.8.3',
+      fsExistsSync: makeMacExists(),
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      fetchFn: (async (url: string | URL | Request, init?: RequestInit) => {
+        const u = String(url)
+        cancelRequests.push(u)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                  browser_download_url: macDmgUrl,
+                  size: dmgBytes.length,
+                  digest: `sha256:${dmgSha}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${macManifestName}\n`, { status: 200 })
+        }
+        if (u.endsWith(`/${macManifestName}`)) {
+          manifestStarted()
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
+            if (init?.signal?.aborted) return onAbort()
+            init?.signal?.addEventListener('abort', onAbort, { once: true })
+            void holdPromise.then(resolve)
+          })
+          return new Response('{}', { status: 200 })
+        }
+        return new Response('unexpected', { status: 500 })
+      }) as typeof fetch,
+    })
+
+    try {
+      await cancelMgr.checkForUpdates({ manual: true })
+      const dlPromise = cancelMgr.downloadUpdate()
+      await startedPromise
+      cancelMgr.cancelDownload()
+      releaseManifest()
+      const finalState = await dlPromise
+      expect(finalState.phase).toBe('available')
+      expect(finalState.installMode).toBe('portable')
+      expect(cancelRequests.some((u) => u.endsWith('.dmg'))).toBe(false)
+    } finally {
+      cancelMgr.dispose()
+      fs.rmSync(cancelTmp, { recursive: true, force: true })
+    }
+  })
+
+  it('resets state.installMode back to download-only on subsequent not-available checks and blocks bad swapper args before shutdown', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-reset-'))
+    let latestTag = 'v1.9.0'
+    const shutdownSpy = vi.fn(async () => {})
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      execPath: macExecPath,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: makeMacExists(),
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      onBeforeInstallShutdown: shutdownSpy,
+      runPortableLayeredUpdateFn: async () => ({
+        staged: {
+          platform: 'darwin',
+          targetDir: macBundleDir,
+          stagedResourcesDir: '/tmp/updater-mac-reset/rebuilt/resources',
+          stagingDir: `${macBundleDir}/Contents/Resources/_bad`,
+          exeName: macExeName,
+          patchMode: 'resources-only',
+          appVersion: '1.9.0',
+          engineRelPath: 'engine/Chrome',
+          asarHeaderSha256: 'a'.repeat(64),
+        },
+        downloadedFilePath: '/tmp/updater-mac-reset/app.asar',
+        totalBytes: 100,
+      }),
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: latestTag,
+              assets:
+                latestTag === 'v1.9.0'
+                  ? [
+                      {
+                        name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                        browser_download_url: macDmgUrl,
+                        size: 1000,
+                        digest: `sha256:${'a'.repeat(64)}`,
+                      },
+                    ]
+                  : [],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${macManifestName}\n`, { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    try {
+      const available = await mgr.checkForUpdates({ manual: true })
+      expect(available.installMode).toBe('portable')
+      await mgr.downloadUpdate()
+      const badInstall = await mgr.installUpdate()
+      expect(badInstall.ok).toBe(false)
+      expect(badInstall.error).toMatch(/outside appBundleDir/)
+      expect(shutdownSpy).not.toHaveBeenCalled()
+
+      latestTag = 'v1.8.0'
+      const upToDate = await mgr.checkForUpdates({ manual: true })
+      expect(upToDate.phase).toBe('not-available')
+      expect(upToDate.installMode).toBe('download-only')
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('blocks macOS installUpdate before shutdown when required host tools disappear after check', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-tools-'))
+    const shutdownSpy = vi.fn(async () => {})
+    let toolAvailable = true
+    const baseExists = makeMacExists()
+    const mgr = new UpdaterManager({
+      currentVersion: '1.8.0',
+      isPackaged: true,
+      platform: 'darwin',
+      arch: 'arm64',
+      execPath: macExecPath,
+      userDataPath: tmpDir,
+      electronVersion: '45.8.3',
+      fsExistsSync: (p) => (p === '/usr/bin/rsync' ? toolAvailable : baseExists(p)),
+      isDirWritableFn: () => true,
+      getAutoCheckUpdates: () => true,
+      getIgnoredVersion: () => null,
+      setIgnoredVersion: () => {},
+      getLanguage: () => 'zh',
+      showPromptDialogFn: async () => 'not-now',
+      onBeforeInstallShutdown: shutdownSpy,
+      runPortableLayeredUpdateFn: async () => ({
+        staged: {
+          platform: 'darwin',
+          targetDir: macBundleDir,
+          stagedResourcesDir: '/tmp/updater-mac-tools/rebuilt/resources',
+          stagingDir: '/tmp/updater-mac-tools',
+          exeName: macExeName,
+          patchMode: 'resources-only',
+          appVersion: '1.9.0',
+          engineRelPath: 'engine/Chrome',
+          asarHeaderSha256: 'a'.repeat(64),
+        },
+        downloadedFilePath: '/tmp/updater-mac-tools/rebuilt/resources/app.asar',
+        totalBytes: 100,
+      }),
+      fetchFn: (async (url: string | URL | Request) => {
+        const u = String(url)
+        if (u.includes('/releases/latest')) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.9.0',
+              assets: [
+                {
+                  name: 'GBF-Accelerator-Browser-1.9.0-universal.dmg',
+                  browser_download_url: macDmgUrl,
+                  size: 1000,
+                  digest: `sha256:${'a'.repeat(64)}`,
+                },
+              ],
+            }),
+            { status: 200 },
+          )
+        }
+        if (u.endsWith('/SHA256SUMS.txt')) {
+          return new Response(`${'b'.repeat(64)} *${macManifestName}\n`, { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }) as typeof fetch,
+    })
+
+    try {
+      await mgr.checkForUpdates({ manual: true })
+      await mgr.downloadUpdate()
+      toolAvailable = false
+      const res = await mgr.installUpdate()
+      expect(res.ok).toBe(false)
+      expect(res.error).toMatch(/system tools/i)
+      expect(shutdownSpy).not.toHaveBeenCalled()
+    } finally {
+      mgr.dispose()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})

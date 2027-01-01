@@ -14,6 +14,7 @@ import {
   type WebContents,
 } from 'electron'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import { readCachedAppVersion } from './appVersion'
 import {
   redactDiagnosticsText,
   type DiagnosticsEntry,
@@ -253,7 +254,10 @@ function shouldTriggerFreezeProcessSnapshot(
 
 function emptyEnvironment(): DiagnosticsEnvironment {
   return {
-    appVersion: app.getVersion(),
+    appVersion:
+      typeof app.getAppPath === 'function'
+        ? readCachedAppVersion(app.getAppPath(), app.getVersion())
+        : app.getVersion(),
     platform: process.platform,
     arch: process.arch,
     osRelease: os.release(),

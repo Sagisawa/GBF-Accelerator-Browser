@@ -12,7 +12,9 @@ import {
   hasCompleteElectronRuntime,
   isAllowedPatchAssetUrl,
   isTrustedGithubDownloadUrl,
+  parseAndValidatePortableManifest,
   parsePortableManifestElectronVersion,
+  parsePortableManifestMeta,
   parseSha256SumsFile,
   pickPreferredAsset,
   stageWindowsPortableZip,
@@ -648,5 +650,115 @@ describe('layered portable manifest helpers', () => {
         { appVersion: '1.10.1', electronVersion: '45.8.3' },
       ),
     ).toThrow(/filename/)
+  })
+
+  it('parses and validates darwin universal manifests and rejects nested bundles or .lproj entries', () => {
+    expect(
+      parsePortableManifestMeta('portable-manifest-darwin-universal-electron45.8.3.json'),
+    ).toEqual({
+      platform: 'darwin',
+      arch: 'universal',
+      electronVersion: '45.8.3',
+      kind: 'mac-portable-manifest',
+    })
+    expect(
+      parsePortableManifestElectronVersion(
+        'portable-manifest-darwin-universal-electron45.8.3-beta.1.json',
+      ),
+    ).toBe('45.8.3-beta.1')
+
+    const codeBytes = Buffer.from('{"version":"1.10.1"}')
+    const headerJsonBytes = Buffer.from(
+      JSON.stringify({
+        files: {
+          'package.json': {
+            size: codeBytes.length,
+            offset: '0',
+            integrity: {
+              algorithm: 'SHA256',
+              hash: crypto.createHash('sha256').update(codeBytes).digest('hex'),
+            },
+          },
+        },
+      }),
+    )
+    const fullAsar = Buffer.concat([serializeAsarPickleHeader(headerJsonBytes), codeBytes])
+    const macValid = {
+      schemaVersion: 1,
+      appVersion: '1.10.1',
+      platform: 'darwin',
+      arch: 'universal',
+      electronVersion: '45.8.3',
+      asar: {
+        sha256: crypto.createHash('sha256').update(fullAsar).digest('hex'),
+        size: fullAsar.length,
+        headerJsonBase64: headerJsonBytes.toString('base64'),
+      },
+      extraResources: [
+        {
+          path: 'engine/Chrome',
+          size: 4,
+          sha256: crypto.createHash('sha256').update('test').digest('hex'),
+          layer: 'engine',
+        },
+      ],
+      layers: {
+        code: { file: 'darwin-universal-app-code.zip', size: 10, sha256: '1'.repeat(64) },
+        engine: { file: 'darwin-universal-engine.zip', size: 20, sha256: '2'.repeat(64) },
+      },
+    }
+
+    const parsed = parseAndValidatePortableManifest(macValid, {
+      appVersion: '1.10.1',
+      electronVersion: '45.8.3',
+      platform: 'darwin',
+      arch: 'universal',
+    })
+    expect(parsed.manifest.platform).toBe('darwin')
+    expect(parsed.manifest.arch).toBe('universal')
+
+    for (const forbidden of [
+      'nested/Foo.app/info.plist',
+      'nested/Bar.framework/Bar',
+      'en.lproj/InfoPlist.strings',
+      'static/.DS_Store',
+    ]) {
+      expect(() =>
+        validatePortableManifest(
+          {
+            ...macValid,
+            extraResources: [
+              ...macValid.extraResources,
+              { path: forbidden, size: 4, sha256: 'c'.repeat(64), layer: 'static' },
+            ],
+            layers: {
+              ...macValid.layers,
+              static: { file: 'darwin-universal-static.zip', size: 22, sha256: '3'.repeat(64) },
+            },
+          },
+          {
+            appVersion: '1.10.1',
+            electronVersion: '45.8.3',
+            platform: 'darwin',
+            arch: 'universal',
+          },
+        ),
+      ).toThrow(/invalid extraResource path/)
+    }
+
+    const classified = classifyReleaseAssets([
+      {
+        name: 'portable-manifest-darwin-universal-electron45.8.3.json',
+        browser_download_url:
+          'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.10.1/portable-manifest-darwin-universal-electron45.8.3.json',
+        size: 1024,
+        digest: `sha256:${'d'.repeat(64)}`,
+      },
+    ])
+    expect(classified[0]).toMatchObject({
+      kind: 'mac-portable-manifest',
+      electronVersion: '45.8.3',
+      sha256: 'd'.repeat(64),
+    })
   })
 })

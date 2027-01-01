@@ -2,6 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+export const EMPTY_ZIP_BUFFER = Buffer.from(
+  '504b0506000000000000000000000000000000000000',
+  'hex',
+)
 export const MAX_ASAR_HEADER_BYTES = 16 * 1024 * 1024
 
 export const WINDOWS_PORTABLE_ENGINE_BINARIES = [
@@ -11,15 +15,31 @@ export const WINDOWS_PORTABLE_ENGINE_BINARIES = [
   'GBF_Accelerator.exe',
 ]
 
+export const MAC_PORTABLE_ENGINE_BINARIES = [
+  'Chrome',
+  'chrome',
+  'Google Chrome',
+  'GBF_Accelerator',
+]
+
 export const PORTABLE_LAYER_ORDER = ['code', 'fonts', 'deps', 'engine', 'static']
 
-const ENGINE_BINARY_NAMES_LOWER = new Set(
+const WINDOWS_ENGINE_BINARY_NAMES_LOWER = new Set(
   WINDOWS_PORTABLE_ENGINE_BINARIES.map((name) => name.toLowerCase()),
+)
+const MAC_ENGINE_BINARY_NAMES_LOWER = new Set(
+  MAC_PORTABLE_ENGINE_BINARIES.map((name) => name.toLowerCase()),
 )
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const NON_NEGATIVE_INT_RE = /^(0|[1-9]\d*)$/
 const FONT_EXT_RE = /\.(woff2?|ttf|otf)$/i
 const STRICT_BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/
+const PORTABLE_MANIFEST_WIN_RE =
+  /^portable-manifest-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
+const PORTABLE_MANIFEST_MAC_RE =
+  /^portable-manifest-darwin-universal-electron(\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?)\.json$/i
+const STALE_MANIFEST_WIN_RE = /^portable-manifest-electron.*\.json$/i
+const STALE_MANIFEST_MAC_RE = /^portable-manifest-darwin-universal-electron.*\.json$/i
 
 const EOCD_SIGNATURE = 0x06054b50
 const CENTRAL_DIRECTORY_SIGNATURE = 0x02014b50
@@ -33,8 +53,93 @@ export function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function isEngineBinaryFileName(fileName) {
-  return ENGINE_BINARY_NAMES_LOWER.has(String(fileName).toLowerCase())
+export function isEngineBinaryFileName(fileName, platform = 'win32') {
+  const lower = String(fileName).toLowerCase()
+  if (platform === 'darwin') {
+    return MAC_ENGINE_BINARY_NAMES_LOWER.has(lower)
+  }
+  if (platform === 'win32') {
+    return WINDOWS_ENGINE_BINARY_NAMES_LOWER.has(lower)
+  }
+  return false
+}
+
+export function getPortableManifestFileName(platform, arch, electronVersion) {
+  const ver = String(electronVersion ?? '').trim()
+  if (!ver) {
+    throw new Error('electronVersion must be non-empty')
+  }
+  if (platform === 'win32' && arch === 'x64') {
+    return `portable-manifest-electron${ver}.json`
+  }
+  if (platform === 'darwin' && arch === 'universal') {
+    return `portable-manifest-darwin-universal-electron${ver}.json`
+  }
+  throw new Error(`Unsupported portable manifest target: ${String(platform)}/${String(arch)}`)
+}
+
+export function getPortableLayerFileNames(platform, arch) {
+  if (platform === 'win32' && arch === 'x64') {
+    return {
+      code: 'app-code.zip',
+      fonts: 'app-fonts.zip',
+      deps: 'app-deps.zip',
+      engine: 'engine-win-x64.zip',
+      static: 'extra-static.zip',
+    }
+  }
+  if (platform === 'darwin' && arch === 'universal') {
+    return {
+      code: 'darwin-universal-app-code.zip',
+      fonts: 'darwin-universal-app-fonts.zip',
+      deps: 'darwin-universal-app-deps.zip',
+      engine: 'darwin-universal-engine.zip',
+      static: 'darwin-universal-static.zip',
+    }
+  }
+  throw new Error(`Unsupported portable layer target: ${String(platform)}/${String(arch)}`)
+}
+
+/** Parses platform, architecture, and Electron version from a portable manifest filename. */
+export function parsePortableManifestFileName(name) {
+  const trimmed = String(name ?? '').trim()
+  const winMatch = PORTABLE_MANIFEST_WIN_RE.exec(trimmed)
+  if (winMatch) {
+    return {
+      platform: 'win32',
+      arch: 'x64',
+      electronVersion: winMatch[1],
+      kind: 'win-portable-manifest',
+    }
+  }
+  const macMatch = PORTABLE_MANIFEST_MAC_RE.exec(trimmed)
+  if (macMatch) {
+    return {
+      platform: 'darwin',
+      arch: 'universal',
+      electronVersion: macMatch[1],
+      kind: 'mac-portable-manifest',
+    }
+  }
+  return null
+}
+
+/** Returns the regex matching stale manifest filenames for a single platform only. */
+export function getStaleManifestRegex(platform) {
+  if (platform === 'darwin') return STALE_MANIFEST_MAC_RE
+  if (platform === 'win32') return STALE_MANIFEST_WIN_RE
+  throw new Error(`Unsupported portable manifest platform: ${String(platform)}`)
+}
+
+/**
+ * Returns true if a normalized POSIX relative path under macOS `Contents/Resources/`
+ * touches a `.app`, `.framework`, or `.lproj` bundle segment (forbidden in layer ZIPs).
+ */
+export function isForbiddenMacExtraResourcePath(posixRelPath) {
+  return String(posixRelPath ?? '')
+    .toLowerCase()
+    .split('/')
+    .some((seg) => seg.endsWith('.app') || seg.endsWith('.framework') || seg.endsWith('.lproj'))
 }
 
 /** Classifies one normalized POSIX path inside `app.asar` into its update layer. */

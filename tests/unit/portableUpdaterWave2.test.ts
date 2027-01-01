@@ -7,6 +7,7 @@ import { readBoundedResponseBytes } from '../../src/main/portableUpdateRunner'
 import {
   buildWindowsPortableSwapScript,
   downloadAssetToFile,
+  extractValidatedLayerZip,
   isTrustedGithubDownloadUrl,
   stageWindowsPortableZip,
   validatePortableZipArchive,
@@ -209,6 +210,80 @@ describe('ZIP validation entry points', () => {
     const zipPath = path.join(dir, 'app.zip')
     writeEmptyZip(zipPath)
     expect(() => validatePortableZipArchive(zipPath)).not.toThrow()
+  })
+
+  it('skips invoking extraction tools for zero-entry empty layer ZIPs on both platforms', async () => {
+    const dir = makeTempDir()
+    const zipPath = path.join(dir, 'empty.zip')
+    const destDir = path.join(dir, 'extracted')
+    writeEmptyZip(zipPath)
+    let called = false
+    await extractValidatedLayerZip({
+      zipPath,
+      destDir,
+      platform: 'darwin',
+      execFileFn: async () => {
+        called = true
+        return { stdout: '', stderr: '' }
+      },
+    })
+    await extractValidatedLayerZip({
+      zipPath,
+      destDir,
+      platform: 'win32',
+      execFileFn: async () => {
+        called = true
+        return { stdout: '', stderr: '' }
+      },
+    })
+    expect(called).toBe(false)
+    expect(fs.existsSync(destDir)).toBe(true)
+  })
+
+  it.runIf(process.platform === 'darwin')(
+    'invokes /usr/bin/unzip on darwin for non-empty archives',
+    async () => {
+      const dir = makeTempDir()
+      const srcDir = path.join(dir, 'src')
+      const zipPath = path.join(dir, 'layer.zip')
+      const destDir = path.join(dir, 'dest')
+      fs.mkdirSync(srcDir, { recursive: true })
+      fs.writeFileSync(path.join(srcDir, 'a.txt'), 'hello')
+      const { writeZipWithPosixPaths } = await import('../../scripts/build-portable-layers.mjs')
+      writeZipWithPosixPaths(srcDir, zipPath, 'darwin')
+      const calls: Array<{ file: string; args: readonly string[] }> = []
+      await extractValidatedLayerZip({
+        zipPath,
+        destDir,
+        platform: 'darwin',
+        execFileFn: async (file, args) => {
+          calls.push({ file, args })
+          return { stdout: '', stderr: '' }
+        },
+      })
+      expect(calls).toEqual([{ file: '/usr/bin/unzip', args: ['-q', '-o', zipPath, '-d', destDir] }])
+    },
+  )
+
+  it('aborts before wiping destDir when AbortSignal is already aborted', async () => {
+    const dir = makeTempDir()
+    const zipPath = path.join(dir, 'empty.zip')
+    const destDir = path.join(dir, 'dest')
+    writeEmptyZip(zipPath)
+    fs.mkdirSync(destDir, { recursive: true })
+    const sentinel = path.join(destDir, 'keep.txt')
+    fs.writeFileSync(sentinel, 'preserve')
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      extractValidatedLayerZip({
+        zipPath,
+        destDir,
+        platform: 'darwin',
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(fs.existsSync(sentinel)).toBe(true)
   })
 
   it('aborts readBoundedResponseBytes immediately when signal fires mid-stream', async () => {

@@ -8,9 +8,11 @@ import type {
 import {
   assembleStagedResources,
   indexLocalAsarBySha256,
+  isEngineBinaryFileName,
   planNeededPortableLayersAsync,
   rebuildAsarFromManifest,
 } from './asarArchive'
+import { resolveMacAppBundleDir } from './macPatchSwapper'
 import {
   downloadAssetToFile,
   extractValidatedLayerZip,
@@ -23,13 +25,26 @@ import {
 } from './portableUpdater'
 import { getRawFs } from './rawFs'
 
-export interface StagedPortableUpdate {
-  targetDir: string
-  unpackedDir: string
-  stagingDir: string
-  exeName: string
-  patchMode: WindowsPortablePatchMode
-}
+export type StagedPortableUpdate =
+  | {
+      platform: 'win32'
+      targetDir: string
+      unpackedDir: string
+      stagingDir: string
+      exeName: string
+      patchMode: WindowsPortablePatchMode
+    }
+  | {
+      platform: 'darwin'
+      targetDir: string
+      stagedResourcesDir: string
+      stagingDir: string
+      exeName: string
+      patchMode: 'resources-only'
+      appVersion: string
+      engineRelPath: string
+      asarHeaderSha256: string
+    }
 
 export interface PortableDownloadStageCallbacks {
   isAborted: () => boolean
@@ -41,6 +56,7 @@ export interface RunPortableLayeredUpdateOptions extends PortableDownloadStageCa
   manifestAsset: UpdateReleaseAssetInfo
   availableVersion: string
   electronVersion: string
+  targetPlatform?: 'win32' | 'darwin'
   patchRepoUrl: string
   patchTagPrefix: string
   extraAllowedOrigin: string | null
@@ -154,6 +170,7 @@ export async function runPortableLayeredUpdate(
     manifestAsset,
     availableVersion,
     electronVersion,
+    targetPlatform = 'win32',
     patchRepoUrl,
     patchTagPrefix,
     extraAllowedOrigin,
@@ -168,6 +185,7 @@ export async function runPortableLayeredUpdate(
     onProgress,
   } = options
 
+  const targetArch = targetPlatform === 'darwin' ? 'universal' : 'x64'
   const patchTagName = `${patchTagPrefix}${availableVersion}`
   const rawFs = getRawFs()
 
@@ -218,10 +236,23 @@ export async function runPortableLayeredUpdate(
   const { manifest, decodedAsar } = parseAndValidatePortableManifest(rawManifest, {
     appVersion: availableVersion,
     electronVersion,
+    platform: targetPlatform,
+    arch: targetArch,
   })
 
-  const targetDir = path.dirname(execPath)
-  const targetResourcesDir = path.join(targetDir, 'resources')
+  let targetDir: string
+  let targetResourcesDir: string
+  if (targetPlatform === 'darwin') {
+    const bundleDir = resolveMacAppBundleDir(execPath)
+    if (!bundleDir) {
+      throw new Error('Unable to resolve macOS .app bundle directory')
+    }
+    targetDir = bundleDir
+    targetResourcesDir = path.join(targetDir, 'Contents', 'Resources')
+  } else {
+    targetDir = path.dirname(execPath)
+    targetResourcesDir = path.join(targetDir, 'resources')
+  }
   const oldAsarPath = path.join(targetResourcesDir, 'app.asar')
   const oldIndex = indexLocalAsarBySha256(oldAsarPath)
   const plan = await planNeededPortableLayersAsync({
@@ -295,6 +326,7 @@ export async function runPortableLayeredUpdate(
     await extractValidatedLayerZip({
       zipPath,
       destDir: extractDir,
+      platform: targetPlatform,
       signal,
     })
     layerDirs[layerKey] = extractDir
@@ -317,13 +349,47 @@ export async function runPortableLayeredUpdate(
     targetResourcesDir,
     layerDirs,
     stagedResourcesDir: rebuiltResourcesDir,
+    targetPlatform,
     signal,
   })
 
   assertNotAborted(isAborted, signal)
-  const exeName = path.basename(execPath) || 'GBF Accelerator Browser.exe'
+  const exeName =
+    path.basename(execPath) ||
+    (targetPlatform === 'darwin' ? 'GBF Accelerator Browser' : 'GBF Accelerator Browser.exe')
+  if (targetPlatform === 'darwin') {
+    const engineEntry = manifest.extraResources.find(
+      (entry) =>
+        entry.layer === 'engine' &&
+        isEngineBinaryFileName(path.posix.basename(entry.path), 'darwin'),
+    )
+    if (!engineEntry) {
+      throw new Error('Staged macOS resources are missing a valid Go Accelerator engine binary')
+    }
+    const asarHeaderSha256 = crypto
+      .createHash('sha256')
+      .update(decodedAsar.headerJsonBytes)
+      .digest('hex')
+      .toLowerCase()
+    return {
+      staged: {
+        platform: 'darwin',
+        targetDir,
+        stagedResourcesDir: rebuiltResourcesDir,
+        stagingDir,
+        exeName,
+        patchMode: 'resources-only',
+        appVersion: manifest.appVersion,
+        engineRelPath: engineEntry.path,
+        asarHeaderSha256,
+      },
+      downloadedFilePath: outputAsarPath,
+      totalBytes: completedBytes,
+    }
+  }
   return {
     staged: {
+      platform: 'win32',
       targetDir,
       unpackedDir: rebuiltDir,
       stagingDir,
@@ -403,6 +469,7 @@ export async function runPortableFullZipUpdate(
     })
     assertNotAborted(isAborted, signal)
     staged = {
+      platform: 'win32',
       targetDir: path.dirname(execPath),
       unpackedDir: stagedZip.unpackedRootDir,
       stagingDir,
