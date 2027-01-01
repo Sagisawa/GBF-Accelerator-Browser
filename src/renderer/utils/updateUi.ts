@@ -15,6 +15,7 @@ export function formatAssetKindBadge(kind: UpdateReleaseAssetKind): string {
     case 'mac-dmg':
       return 'DMG'
     case 'win-portable-manifest':
+    case 'mac-portable-manifest':
       return 'PATCH'
   }
 }
@@ -35,7 +36,9 @@ export function resolveAvailableHintKey(state: UpdateStatusState): string {
     return state.isPackaged ? 'settings.update.promptDetailPortable' : 'settings.update.devModeHint'
   }
   if (state.installMode === 'portable') {
-    return 'settings.update.portableHint'
+    return state.platform === 'darwin'
+      ? 'settings.update.macPatchHint'
+      : 'settings.update.portableHint'
   }
   if (state.installMode === 'download-only') {
     if (state.platform === 'darwin') {
@@ -81,7 +84,10 @@ export function getUpdateProgressBarWidth(state: UpdateStatusState): string {
 export function isPortablePatchManifestAsset(
   asset: UpdateReleaseAssetInfo | null | undefined,
 ): boolean {
-  return asset?.kind === 'win-portable-manifest'
+  return (
+    asset?.kind === 'win-portable-manifest' ||
+    asset?.kind === 'mac-portable-manifest'
+  )
 }
 
 export function shouldShowSelectedAssetSize(
@@ -139,7 +145,9 @@ export function resolveUpdateStatusMessage(
       })
     case 'downloaded':
       if (state.installMode === 'portable') {
-        return t('settings.update.statusDownloadedPortable', { version })
+        return state.platform === 'darwin'
+          ? t('settings.update.statusDownloadedMacPatch', { version })
+          : t('settings.update.statusDownloadedPortable', { version })
       }
       if (state.installMode === 'download-only') {
         return t('settings.update.statusDownloadedPackage', { version })

@@ -135,15 +135,13 @@ jobs:
       - name: Package application
         run: pnpm exec electron-builder ${{ matrix.builder_args }}
 
-      - name: Build Windows portable update layers
-        if: matrix.platform == 'win32'
-        run: node scripts/build-portable-layers.mjs
+      - name: Build portable update layers
+        run: node scripts/build-portable-layers.mjs --platform ${{ matrix.platform }}
 
-      - name: Upload Windows portable update layers
-        if: matrix.platform == 'win32'
+      - name: Upload portable update layers
         uses: actions/upload-artifact@v4
         with:
-          name: dist-win32-portable-layers
+          name: dist-${{ matrix.platform }}-portable-layers
           path: release-patch/*
           if-no-files-found: error
 
@@ -256,7 +254,44 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: dist-win32-portable-layers
-          path: patch-artifacts
+          path: patch-win32
+
+      - name: Download macOS portable update layers
+        if: steps.token-check.outputs.has_token == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-darwin-portable-layers
+          path: patch-darwin
+
+      - name: Merge portable update layers and reject filename collisions
+        if: steps.token-check.outputs.has_token == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf patch-artifacts
+          mkdir -p patch-artifacts
+          for f in patch-win32/*; do
+            [ -f "$f" ] || continue
+            cp "$f" patch-artifacts/
+          done
+          for f in patch-darwin/*; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            if [ -e "patch-artifacts/$base" ]; then
+              echo "::error::Portable layer filename collision across platforms: $base" >&2
+              exit 1
+            fi
+            cp "$f" patch-artifacts/
+          done
+          if ! find patch-artifacts -maxdepth 1 -type f -name 'portable-manifest-electron*.json' | grep -q .; then
+            echo "::error::Missing Windows portable manifest" >&2
+            exit 1
+          fi
+          if ! find patch-artifacts -maxdepth 1 -type f -name 'portable-manifest-darwin-universal-electron*.json' | grep -q .; then
+            echo "::error::Missing macOS portable manifest" >&2
+            exit 1
+          fi
+          ls -la patch-artifacts
 
       - name: Generate SHA256SUMS.txt for portable layers
         if: steps.token-check.outputs.has_token == 'true'

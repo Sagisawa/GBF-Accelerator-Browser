@@ -160,19 +160,13 @@ const heroRingClass = computed(() => {
   }
 })
 
-const downloadedTitleText = computed(() => {
-  if (state.value.installMode === 'portable') {
-    return t('settings.update.statusDownloadedPortable', { version: nextVersion.value })
-  }
-  if (state.value.installMode === 'download-only') {
-    return t('settings.update.statusDownloadedPackage', { version: nextVersion.value })
-  }
-  return t('settings.update.statusDownloaded', { version: nextVersion.value })
-})
+const downloadedTitleText = computed(() => resolveUpdateStatusMessage(state.value, t))
 
 const downloadedHintText = computed(() => {
   if (state.value.installMode === 'portable') {
-    return t('settings.update.dialogReadyPortableHint')
+    return isMac.value
+      ? t('settings.update.dialogReadyMacPatchHint')
+      : t('settings.update.dialogReadyPortableHint')
   }
   if (state.value.installMode === 'download-only') {
     return t('settings.update.dialogReadyPackageHint')

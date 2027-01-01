@@ -927,6 +927,7 @@ export type UpdateReleaseAssetKind =
   | 'mac-dmg'
   | 'mac-zip'
   | 'win-portable-manifest'
+  | 'mac-portable-manifest'
 
 export interface UpdateReleaseAssetInfo {
   name: string
@@ -938,6 +939,9 @@ export interface UpdateReleaseAssetInfo {
 }
 
 export type PortableLayerKey = 'code' | 'fonts' | 'deps' | 'engine' | 'static'
+
+export type PortableManifestPlatform = 'win32' | 'darwin'
+export type PortableManifestArch = 'x64' | 'universal'
 
 export interface PortableManifestLayerInfo {
   file: string
@@ -955,8 +959,8 @@ export interface PortableManifestExtraResource {
 export interface PortableUpdateManifest {
   schemaVersion: 1
   appVersion: string
-  platform: 'win32'
-  arch: 'x64'
+  platform: PortableManifestPlatform
+  arch: PortableManifestArch
   electronVersion: string
   asar: {
     sha256: string

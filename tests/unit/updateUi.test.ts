@@ -92,4 +92,33 @@ describe('updateUi incremental patch helpers', () => {
     expect(getSelectedAssetDisplayLabel(patchAsset, t)).toBe('settings.update.portablePatchLabel:')
     expect(getSelectedAssetDisplayLabel(zipAsset, t)).toBe(zipAsset.name)
   })
+
+  it('supports mac-portable-manifest PATCH badge, label, and darwin-specific hints/status', () => {
+    const t = (key: string, params?: Record<string, string | number>) =>
+      `${key}:${params?.version ?? ''}`
+    expect(formatAssetKindBadge('mac-portable-manifest')).toBe('PATCH')
+
+    const macManifest: UpdateReleaseAssetInfo = {
+      name: 'portable-manifest-darwin-universal-electron45.8.3.json',
+      url: 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.10.1/portable-manifest-darwin-universal-electron45.8.3.json',
+      size: 184533,
+      sha256: 'c'.repeat(64),
+      kind: 'mac-portable-manifest',
+    }
+    expect(isPortablePatchManifestAsset(macManifest)).toBe(true)
+    expect(shouldShowSelectedAssetSize(macManifest)).toBe(false)
+    expect(getSelectedAssetDisplayLabel(macManifest, t)).toBe('settings.update.portablePatchLabel:')
+
+    expect(
+      resolveUpdateStatusMessage(
+        makeState({
+          phase: 'downloaded',
+          platform: 'darwin',
+          installMode: 'portable',
+          selectedAsset: macManifest,
+        }),
+        t,
+      ),
+    ).toBe('settings.update.statusDownloadedMacPatch:1.10.1')
+  })
 })

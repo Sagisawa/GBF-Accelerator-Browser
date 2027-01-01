@@ -180,4 +180,37 @@ describe('UpdateDialogApp.vue cache directory risk warning', () => {
     expect(progressFill.classes()).toContain('animate-pulse')
     expect(progressFill.attributes('style')).toContain('width: 100%')
   })
+
+  it('shows macOS-specific incremental patch title and hint without mentioning Windows data dir', async () => {
+    const macSnapshot = buildSnapshot({
+      state: {
+        ...buildSnapshot().state,
+        phase: 'downloaded',
+        platform: 'darwin',
+        canAutoInstall: false,
+        installMode: 'portable',
+        selectedAsset: {
+          name: 'portable-manifest-darwin-universal-electron45.8.3.json',
+          url: 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.9.0/portable-manifest-darwin-universal-electron45.8.3.json',
+          size: 184533,
+          sha256: 'b'.repeat(64),
+          kind: 'mac-portable-manifest',
+          electronVersion: '45.8.3',
+        },
+      },
+    })
+    window.updateDialog = {
+      getSnapshot: vi.fn(async () => macSnapshot),
+      onSnapshot: vi.fn(() => () => {}),
+      performAction: vi.fn(async () => ({ ok: true })),
+    }
+
+    wrapper = mount(UpdateDialogApp)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('原地更新应用并保留账号与设置')
+    expect(wrapper.text()).toContain('原地更新应用资源并完成本地签名校验')
+    expect(wrapper.text()).not.toContain('data 目录')
+    expect(wrapper.text()).not.toContain('data 数据目录')
+  })
 })

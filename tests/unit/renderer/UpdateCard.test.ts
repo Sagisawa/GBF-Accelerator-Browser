@@ -264,6 +264,35 @@ describe('updateUi helpers', () => {
         }),
       ),
     ).toBe('settings.update.portableHint')
+
+    expect(
+      resolveAvailableHintKey(
+        makeUpdateState({
+          phase: 'available',
+          platform: 'darwin',
+          installMode: 'portable',
+          selectedAsset: {
+            name: 'portable-manifest-darwin-universal-electron45.8.3.json',
+            url: 'https://github.com/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v1.5.0/portable-manifest-darwin-universal-electron45.8.3.json',
+            size: 1024,
+            sha256: 'a'.repeat(64),
+            kind: 'mac-portable-manifest',
+          },
+        }),
+      ),
+    ).toBe('settings.update.macPatchHint')
+
+    const macDownloadedText = resolveUpdateStatusMessage(
+      makeUpdateState({
+        phase: 'downloaded',
+        platform: 'darwin',
+        availableVersion: '1.5.0',
+        installMode: 'portable',
+      }),
+      t,
+    )
+    expect(macDownloadedText).toBe(translate('zh', 'settings.update.statusDownloadedMacPatch', { version: '1.5.0' }))
+    expect(macDownloadedText).not.toContain('data')
   })
 })
 

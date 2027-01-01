@@ -602,9 +602,17 @@ export async function assembleStagedResources(options: {
   targetResourcesDir: string
   layerDirs: Partial<Record<'engine' | 'static', string>>
   stagedResourcesDir: string
+  targetPlatform?: 'win32' | 'darwin'
   signal?: AbortSignal
 }): Promise<void> {
-  const { manifest, targetResourcesDir, layerDirs, stagedResourcesDir, signal } = options
+  const {
+    manifest,
+    targetResourcesDir,
+    layerDirs,
+    stagedResourcesDir,
+    targetPlatform = 'win32',
+    signal,
+  } = options
   if (signal?.aborted) {
     throw createAbortError('Resource assembly aborted')
   }
@@ -630,9 +638,17 @@ export async function assembleStagedResources(options: {
       signal,
       relPath: entry.path,
     })
+    const lowerPath = entry.path.toLowerCase()
+    if (
+      targetPlatform === 'darwin' &&
+      (entry.layer === 'engine' ||
+        (lowerPath.startsWith('native/') && lowerPath.endsWith('.node')))
+    ) {
+      await rawFs.promises.chmod(dstPath, 0o755)
+    }
     if (
       entry.layer === 'engine' &&
-      isEngineBinaryFileName(path.posix.basename(entry.path))
+      isEngineBinaryFileName(path.posix.basename(entry.path), targetPlatform)
     ) {
       hasEngineBinary = true
     }

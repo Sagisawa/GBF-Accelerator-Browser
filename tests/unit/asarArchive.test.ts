@@ -367,4 +367,56 @@ describe('planNeededPortableLayers & rebuildAsarFromManifest', () => {
     expect(fs.existsSync(outAsar)).toBe(false)
     expect(fs.existsSync(`${outAsar}.tmp`)).toBe(false)
   })
+
+  it('recognizes macOS engine/Chrome and chmods engine + native/*.node to 0o755 on darwin', async () => {
+    const dir = makeTempDir()
+    const resDir = path.join(dir, 'Contents', 'Resources')
+    const stagedDir = path.join(dir, 'staged')
+    const engineBytes = Buffer.from('mac-engine-bin')
+    const nativeBytes = Buffer.from('mac-native-addon')
+    writeLayerFiles(resDir, {
+      'engine/Chrome': engineBytes,
+      'native/mac_clip.node': nativeBytes,
+    })
+    // Ensure source files start non-executable so chmod 0o755 is proven.
+    fs.chmodSync(path.join(resDir, 'engine', 'Chrome'), 0o644)
+    fs.chmodSync(path.join(resDir, 'native', 'mac_clip.node'), 0o644)
+
+    const v1 = buildSyntheticAsar({ 'package.json': Buffer.from('{"version":"1.0.0"}') })
+    const manifest: PortableUpdateManifest = {
+      schemaVersion: 1,
+      appVersion: '1.0.0',
+      platform: 'darwin',
+      arch: 'universal',
+      electronVersion: '45.8.3',
+      asar: {
+        sha256: v1.asarSha256,
+        size: v1.asarSize,
+        headerJsonBase64: v1.headerJsonBytes.toString('base64'),
+      },
+      extraResources: [
+        { path: 'engine/Chrome', size: engineBytes.length, sha256: sha256(engineBytes), layer: 'engine' },
+        { path: 'native/mac_clip.node', size: nativeBytes.length, sha256: sha256(nativeBytes), layer: 'static' },
+      ],
+      layers: {
+        code: { file: 'darwin-universal-app-code.zip', size: 1, sha256: '1'.repeat(64) },
+        engine: { file: 'darwin-universal-engine.zip', size: 1, sha256: '2'.repeat(64) },
+        static: { file: 'darwin-universal-static.zip', size: 1, sha256: '3'.repeat(64) },
+      },
+    }
+
+    await assembleStagedResources({
+      manifest,
+      targetResourcesDir: resDir,
+      layerDirs: {},
+      stagedResourcesDir: stagedDir,
+      targetPlatform: 'darwin',
+    })
+
+    expect(fs.readFileSync(path.join(stagedDir, 'engine', 'Chrome')).equals(engineBytes)).toBe(true)
+    if (process.platform === 'darwin') {
+      expect(fs.statSync(path.join(stagedDir, 'engine', 'Chrome')).mode & 0o777).toBe(0o755)
+      expect(fs.statSync(path.join(stagedDir, 'native', 'mac_clip.node')).mode & 0o777).toBe(0o755)
+    }
+  })
 })

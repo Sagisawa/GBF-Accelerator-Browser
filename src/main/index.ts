@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -137,7 +136,7 @@ app.commandLine.appendSwitch(
 const crashDumpController = new LocalCrashDumpController({
   isPackaged: app.isPackaged,
   getUserDataDir: () => app.getPath('userData'),
-  appVersion: app.getVersion(),
+  appVersion: readCachedAppVersion(app.getAppPath(), app.getVersion()),
   productName: APP_DISPLAY_NAME,
   platform: process.platform,
   arch: process.arch,
@@ -261,7 +260,7 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
   const crashDumpSummary = crashDumpController.getDiagnosticsSummary()
   const safeCrashDumpsPath = redactHomePrefix(crashDumpSummary.dirPath, homePath)
   return {
-    appVersion: app.getVersion(),
+    appVersion: readCachedAppVersion(app.getAppPath(), app.getVersion()),
     platform: process.platform,
     arch: process.arch,
     osRelease: os.release(),
@@ -1040,17 +1039,7 @@ async function hibernateProfile(
 }
 
 function resolveAppVersion(appRootDir: string): string {
-  try {
-    const raw = JSON.parse(fs.readFileSync(path.join(appRootDir, 'package.json'), 'utf8')) as {
-      version?: unknown
-    }
-    if (typeof raw.version === 'string' && raw.version.trim()) {
-      return raw.version.trim()
-    }
-  } catch {
-    // Fallback to Electron app version
-  }
-  return app.getVersion()
+  return readCachedAppVersion(appRootDir, app.getVersion())
 }
 
 function resolveFocusedOrPrimaryRuntime(): ProfileRuntime | null {

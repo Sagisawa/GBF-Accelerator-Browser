@@ -381,3 +381,374 @@ describe.runIf(process.platform === 'win32')(
     )
   },
 )
+
+function createMiniMacAppBundle(
+  parentDir: string,
+  opts: {
+    version: string
+    code: string
+    engine: string
+    includeFonts?: boolean
+    dep?: string
+    icon?: string
+  },
+): { bundleDir: string; execPath: string; asarBuffer: Buffer } {
+  const bundleDir = path.join(parentDir, 'GBF Accelerator Browser.app')
+  const contentsDir = path.join(bundleDir, 'Contents')
+  const macOsDir = path.join(contentsDir, 'MacOS')
+  const fwDir = path.join(contentsDir, 'Frameworks', 'Electron Framework.framework')
+  const resDir = path.join(contentsDir, 'Resources')
+  const sigDir = path.join(contentsDir, '_CodeSignature')
+  fs.mkdirSync(macOsDir, { recursive: true })
+  fs.mkdirSync(fwDir, { recursive: true })
+  fs.mkdirSync(path.join(resDir, 'engine'), { recursive: true })
+  fs.mkdirSync(path.join(resDir, 'native'), { recursive: true })
+  fs.mkdirSync(path.join(resDir, 'en.lproj'), { recursive: true })
+  fs.mkdirSync(sigDir, { recursive: true })
+
+  const execPath = path.join(macOsDir, 'GBF Accelerator Browser')
+  fs.writeFileSync(execPath, 'mac-exe-runtime')
+  fs.chmodSync(execPath, 0o755)
+  fs.writeFileSync(path.join(contentsDir, 'Info.plist'), '<plist/>')
+  fs.writeFileSync(path.join(fwDir, 'Electron Framework'), 'electron-fw')
+  fs.writeFileSync(path.join(sigDir, 'CodeResources'), '<codesig/>')
+  fs.writeFileSync(path.join(resDir, 'app-update.yml'), 'provider: github')
+  fs.writeFileSync(path.join(resDir, '.DS_Store'), 'ds-store')
+  fs.writeFileSync(path.join(resDir, 'en.lproj', 'InfoPlist.strings'), 'localized')
+  fs.writeFileSync(path.join(resDir, 'engine', '.engine-meta.json'), '{}')
+  const enginePath = path.join(resDir, 'engine', 'Chrome')
+  fs.writeFileSync(enginePath, opts.engine)
+  fs.chmodSync(enginePath, 0o755)
+  const nativePath = path.join(resDir, 'native', 'mac_clip.node')
+  fs.writeFileSync(nativePath, 'mac-clip-universal')
+  fs.chmodSync(nativePath, 0o755)
+  fs.writeFileSync(path.join(resDir, 'icon.png'), opts.icon ?? 'icon-v1')
+
+  const asarEntries: Record<string, Buffer> = {
+    'package.json': Buffer.from(JSON.stringify({ name: 'gbf-demo', version: opts.version })),
+    'out/main/index.js': Buffer.from(opts.code),
+    'node_modules/dep/index.js': Buffer.from(opts.dep ?? 'dep-payload-shared'),
+  }
+  if (opts.includeFonts !== false) {
+    asarEntries['out/renderer/assets/UI.woff2'] = Buffer.from('mac-font-shared')
+  }
+  const asarBuffer = writeSyntheticAsar(path.join(resDir, 'app.asar'), asarEntries)
+  return { bundleDir, execPath, asarBuffer }
+}
+
+describe.runIf(process.platform === 'darwin')(
+  'build-portable-layers (darwin universal) + UpdaterManager loopback E2E',
+  () => {
+    it(
+      'builds darwin-universal layer zips, handles empty layers, excludes .lproj/.DS_Store, runs v1->v2->v3 reuse, engine upgrade, and dmg fallback',
+      async () => {
+        const root = makeTempDir('build-layers-mac-e2e-')
+        const v1Parent = path.join(root, 'v1')
+        const v2Parent = path.join(root, 'v2')
+        const v3Parent = path.join(root, 'v3')
+        const v4EngineParent = path.join(root, 'v4-engine')
+        const patchV2 = path.join(root, 'patch-v2')
+        const patchV3 = path.join(root, 'patch-v3')
+        const patchV4 = path.join(root, 'patch-v4')
+
+        const v1 = createMiniMacAppBundle(v1Parent, {
+          version: '1.10.0',
+          code: 'console.log("mac-v1")',
+          engine: 'mac-go-engine-v1',
+          includeFonts: false,
+        })
+        const v2 = createMiniMacAppBundle(v2Parent, {
+          version: '1.10.1',
+          code: 'console.log("mac-v2")',
+          engine: 'mac-go-engine-v1',
+          includeFonts: false,
+        })
+        const v3 = createMiniMacAppBundle(v3Parent, {
+          version: '1.10.2',
+          code: 'console.log("mac-v3")',
+          engine: 'mac-go-engine-v1',
+          includeFonts: false,
+        })
+        const v4 = createMiniMacAppBundle(v4EngineParent, {
+          version: '1.10.3',
+          code: 'console.log("mac-v4-engine")',
+          engine: 'mac-go-engine-v2',
+          includeFonts: false,
+        })
+
+        // Plant both a stale macOS manifest and a sibling Windows manifest to prove isolated cleanup.
+        fs.mkdirSync(patchV2, { recursive: true })
+        fs.writeFileSync(
+          path.join(patchV2, 'portable-manifest-darwin-universal-electron44.0.0.json'),
+          '{}',
+        )
+        fs.writeFileSync(path.join(patchV2, 'portable-manifest-electron45.8.3.json'), '{}')
+
+        const layersV2 = buildPortableLayers({
+          platform: 'darwin',
+          arch: 'universal',
+          unpackedDir: v2Parent,
+          outDir: patchV2,
+          appVersion: '1.10.1',
+          electronVersion: '45.8.3',
+        })
+        expect(layersV2.roundtripVerified).toBe(true)
+        expect(
+          fs.existsSync(
+            path.join(patchV2, 'portable-manifest-darwin-universal-electron44.0.0.json'),
+          ),
+        ).toBe(false)
+        expect(fs.existsSync(path.join(patchV2, 'portable-manifest-electron45.8.3.json'))).toBe(
+          true,
+        )
+        // Empty fonts layer writes the 22-byte EMPTY_ZIP_BUFFER with zero entries.
+        expect(verifyLayerZipEntries(path.join(patchV2, 'darwin-universal-app-fonts.zip'))).toEqual(
+          [],
+        )
+        expect(fs.statSync(path.join(patchV2, 'darwin-universal-app-fonts.zip')).size).toBe(22)
+        expect(verifyLayerZipEntries(path.join(patchV2, 'darwin-universal-static.zip'))).toEqual([
+          'icon.png',
+          'native/mac_clip.node',
+        ])
+        expect(verifyLayerZipEntries(path.join(patchV2, 'darwin-universal-engine.zip'))).toEqual([
+          'engine/Chrome',
+        ])
+
+        const layersV3 = buildPortableLayers({
+          platform: 'darwin',
+          arch: 'universal',
+          unpackedDir: v3.bundleDir,
+          outDir: patchV3,
+          appVersion: '1.10.2',
+          electronVersion: '45.8.3',
+        })
+        expect(layersV3.roundtripVerified).toBe(true)
+        const layersV4 = buildPortableLayers({
+          platform: 'darwin',
+          arch: 'universal',
+          unpackedDir: v4.bundleDir,
+          outDir: patchV4,
+          appVersion: '1.10.3',
+          electronVersion: '45.8.3',
+        })
+        expect(layersV4.roundtripVerified).toBe(true)
+
+        const dmgBytes = Buffer.from('universal-dmg-fallback-bytes')
+        const dmgSha = sha256(dmgBytes)
+        const makeSums = (dir: string) =>
+          fs
+            .readdirSync(dir)
+            .sort()
+            .map((name) => `${sha256(fs.readFileSync(path.join(dir, name)))} *${name}`)
+            .join('\n')
+
+        let currentReleaseVersion = '1.10.1'
+        let currentPatchDir = patchV2
+        let corruptCodeZip = false
+        const requestLog: string[] = []
+
+        const { baseUrl } = await startLoopbackServer((req, res) => {
+          const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+          requestLog.push(reqUrl.pathname)
+
+          if (reqUrl.pathname === '/api/repos/Sagisawa/GBF-Accelerator-Browser/releases/latest') {
+            res.writeHead(200, { 'Content-Type': 'application/json' })
+            res.end(
+              JSON.stringify({
+                tag_name: `v${currentReleaseVersion}`,
+                published_at: '2027-01-01T00:00:00Z',
+                body: 'macOS release notes',
+                html_url: `${baseUrl}/Sagisawa/GBF-Accelerator-Browser/releases/tag/v${currentReleaseVersion}`,
+                assets: [
+                  {
+                    name: `GBF-Accelerator-Browser-${currentReleaseVersion}-universal.dmg`,
+                    browser_download_url: `${baseUrl}/Sagisawa/GBF-Accelerator-Browser/releases/download/v${currentReleaseVersion}/GBF-Accelerator-Browser-${currentReleaseVersion}-universal.dmg`,
+                    size: dmgBytes.length,
+                    digest: `sha256:${dmgSha}`,
+                  },
+                ],
+              }),
+            )
+            return
+          }
+
+          if (reqUrl.pathname.endsWith('-universal.dmg')) {
+            res.writeHead(200, {
+              'Content-Type': 'application/octet-stream',
+              'Content-Length': String(dmgBytes.length),
+            })
+            res.end(dmgBytes)
+            return
+          }
+
+          const patchPrefix = `/Sagisawa/GBF-Accelerator-Assets/releases/download/browser-v${currentReleaseVersion}/`
+          if (reqUrl.pathname === `${patchPrefix}SHA256SUMS.txt`) {
+            res.writeHead(200, { 'Content-Type': 'text/plain' })
+            res.end(makeSums(currentPatchDir))
+            return
+          }
+
+          if (reqUrl.pathname.startsWith(patchPrefix)) {
+            const fileName = decodeURIComponent(reqUrl.pathname.slice(patchPrefix.length))
+            const filePath = path.join(currentPatchDir, fileName)
+            if (!fs.existsSync(filePath)) {
+              res.writeHead(404)
+              res.end('not found')
+              return
+            }
+            const buf = Buffer.from(fs.readFileSync(filePath))
+            if (corruptCodeZip && fileName === 'darwin-universal-app-code.zip') {
+              buf[buf.length - 1] ^= 0xff
+            }
+            res.writeHead(200, { 'Content-Length': String(buf.length) })
+            res.end(buf)
+            return
+          }
+
+          res.writeHead(404)
+          res.end('unknown')
+        })
+
+        const makeManager = (execPath: string, userDataDir: string, downloadsDir: string, currentVer: string) => {
+          const launchCalls: Array<Record<string, unknown>> = []
+          const mgr = new UpdaterManager({
+            currentVersion: currentVer,
+            isPackaged: true,
+            platform: 'darwin',
+            arch: 'arm64',
+            execPath,
+            userDataPath: userDataDir,
+            downloadsPath: downloadsDir,
+            electronVersion: '45.8.3',
+            repoUrl: `${baseUrl}/Sagisawa/GBF-Accelerator-Browser`,
+            patchRepoUrl: `${baseUrl}/Sagisawa/GBF-Accelerator-Assets`,
+            githubApiBaseUrl: `${baseUrl}/api`,
+            extraAllowedDownloadOrigin: baseUrl,
+            isDirWritableFn: () => true,
+            getAutoCheckUpdates: () => true,
+            getIgnoredVersion: () => null,
+            setIgnoredVersion: () => {},
+            getLanguage: () => 'zh',
+            showPromptDialogFn: async () => 'not-now',
+            launchMacPortableSwapperFn: (opts) => {
+              launchCalls.push(opts as unknown as Record<string, unknown>)
+              return '/tmp/swap.sh'
+            },
+          })
+          return { mgr, launchCalls }
+        }
+
+        // v1 -> v2 (code-only)
+        requestLog.length = 0
+        const s1 = makeManager(v1.execPath, path.join(root, 'ud1'), path.join(root, 'dl1'), '1.10.0')
+        const c1 = await s1.mgr.checkForUpdates({ manual: true })
+        expect(c1.installMode).toBe('portable')
+        expect(c1.selectedAsset?.kind).toBe('mac-portable-manifest')
+        const d1 = await s1.mgr.downloadUpdate()
+        expect(d1.phase).toBe('downloaded')
+        expect(requestLog.some((p) => p.endsWith('/darwin-universal-app-code.zip'))).toBe(true)
+        expect(
+          requestLog.some((p) =>
+            /app-fonts|app-deps|universal-engine|universal-static/.test(p),
+          ),
+        ).toBe(false)
+        const stagedRes1 = path.join(root, 'ud1', '_update_staging', 'rebuilt', 'resources')
+        expect(sha256(fs.readFileSync(path.join(stagedRes1, 'app.asar')))).toBe(sha256(v2.asarBuffer))
+        expect(fs.statSync(path.join(stagedRes1, 'engine', 'Chrome')).mode & 0o777).toBe(0o755)
+        expect(await s1.mgr.installUpdate()).toEqual({ ok: true })
+        expect(s1.launchCalls[0]).toMatchObject({
+          appBundleDir: v1.bundleDir,
+          engineRelPath: 'engine/Chrome',
+          appVersion: '1.10.1',
+        })
+        s1.mgr.dispose()
+
+        // v2 -> v3 consecutive update (still code-only, 0 bytes engine/static/deps/fonts)
+        currentReleaseVersion = '1.10.2'
+        currentPatchDir = patchV3
+        requestLog.length = 0
+        const s2 = makeManager(v2.execPath, path.join(root, 'ud2'), path.join(root, 'dl2'), '1.10.1')
+        await s2.mgr.checkForUpdates({ manual: true })
+        const d2 = await s2.mgr.downloadUpdate()
+        expect(d2.phase).toBe('downloaded')
+        expect(requestLog.some((p) => p.endsWith('/darwin-universal-app-code.zip'))).toBe(true)
+        expect(
+          requestLog.some((p) =>
+            /app-fonts|app-deps|universal-engine|universal-static/.test(p),
+          ),
+        ).toBe(false)
+        expect(
+          sha256(
+            fs.readFileSync(
+              path.join(root, 'ud2', '_update_staging', 'rebuilt', 'resources', 'app.asar'),
+            ),
+          ),
+        ).toBe(sha256(v3.asarBuffer))
+        s2.mgr.dispose()
+
+        // v3 -> v4 engine upgrade downloads code + engine only
+        currentReleaseVersion = '1.10.3'
+        currentPatchDir = patchV4
+        requestLog.length = 0
+        const s3 = makeManager(v3.execPath, path.join(root, 'ud3'), path.join(root, 'dl3'), '1.10.2')
+        await s3.mgr.checkForUpdates({ manual: true })
+        const d3 = await s3.mgr.downloadUpdate()
+        expect(d3.phase).toBe('downloaded')
+        expect(requestLog.some((p) => p.endsWith('/darwin-universal-app-code.zip'))).toBe(true)
+        expect(requestLog.some((p) => p.endsWith('/darwin-universal-engine.zip'))).toBe(true)
+        expect(
+          requestLog.some((p) => /app-fonts|app-deps|universal-static/.test(p)),
+        ).toBe(false)
+        expect(
+          fs.readFileSync(
+            path.join(root, 'ud3', '_update_staging', 'rebuilt', 'resources', 'engine', 'Chrome'),
+            'utf8',
+          ),
+        ).toBe('mac-go-engine-v2')
+        s3.mgr.dispose()
+
+        // Corrupt code zip triggers single automatic fallback to universal.dmg in downloadsPath
+        currentReleaseVersion = '1.10.1'
+        currentPatchDir = patchV2
+        corruptCodeZip = true
+        requestLog.length = 0
+        const dl4Dir = path.join(root, 'dl4')
+        const s4 = makeManager(v1.execPath, path.join(root, 'ud4'), dl4Dir, '1.10.0')
+        await s4.mgr.checkForUpdates({ manual: true })
+        const d4 = await s4.mgr.downloadUpdate()
+        expect(d4.phase).toBe('downloaded')
+        expect(d4.installMode).toBe('download-only')
+        expect(d4.selectedAsset?.kind).toBe('mac-dmg')
+        expect(d4.canOpenDownloadedFile).toBe(true)
+        expect(d4.downloadedFilePath).toBe(
+          path.join(dl4Dir, 'GBF-Accelerator-Browser-1.10.1-universal.dmg'),
+        )
+        expect(requestLog.filter((p) => p.endsWith('-universal.dmg'))).toHaveLength(1)
+        s4.mgr.dispose()
+
+        // Regular files ending in .lproj / .framework / .app fail fast during resource walk.
+        const badParent = path.join(root, 'bad-file-ext')
+        const badBundle = createMiniMacAppBundle(badParent, {
+          version: '1.10.4',
+          code: 'console.log("bad")',
+          engine: 'mac-go-engine-v1',
+        })
+        fs.writeFileSync(
+          path.join(badBundle.bundleDir, 'Contents', 'Resources', 'stray.lproj'),
+          'not-a-dir',
+        )
+        expect(() =>
+          buildPortableLayers({
+            platform: 'darwin',
+            arch: 'universal',
+            unpackedDir: badBundle.bundleDir,
+            outDir: path.join(root, 'patch-bad'),
+            appVersion: '1.10.4',
+            electronVersion: '45.8.3',
+          }),
+        ).toThrow(/bundle\/lproj path/)
+      },
+      60_000,
+    )
+  },
+)

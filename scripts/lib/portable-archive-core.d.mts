@@ -1,13 +1,24 @@
 import type fs from 'node:fs'
-import type { PortableLayerKey } from '../../src/shared/types'
+import type {
+  PortableLayerKey,
+  PortableManifestArch,
+  PortableManifestPlatform,
+} from '../../src/shared/types'
 
 export const EMPTY_SHA256: string
+export const EMPTY_ZIP_BUFFER: Buffer
 export const MAX_ASAR_HEADER_BYTES: number
 export const WINDOWS_PORTABLE_ENGINE_BINARIES: readonly [
   'Chrome.exe',
   'chrome.exe',
   'Google Chrome.exe',
   'GBF_Accelerator.exe',
+]
+export const MAC_PORTABLE_ENGINE_BINARIES: readonly [
+  'Chrome',
+  'chrome',
+  'Google Chrome',
+  'GBF_Accelerator',
 ]
 export const PORTABLE_LAYER_ORDER: readonly PortableLayerKey[]
 
@@ -32,7 +43,19 @@ export interface ParsedAsarArchive extends ParsedAsarHeader {
 }
 
 export function isPlainObject(value: unknown): value is Record<string, unknown>
-export function isEngineBinaryFileName(fileName: string): boolean
+export function isEngineBinaryFileName(
+  fileName: string,
+  platform?: PortableManifestPlatform,
+): boolean
+export function getPortableManifestFileName(
+  platform: PortableManifestPlatform,
+  arch: PortableManifestArch,
+  electronVersion: string,
+): string
+export function getPortableLayerFileNames(
+  platform: PortableManifestPlatform,
+  arch: PortableManifestArch,
+): Record<PortableLayerKey, string>
 export function classifyAsarEntryLayer(relPath: string): AsarEntryLayer
 export function decodeStrictBase64(raw: string, maxDecodedBytes: number): Buffer
 export function serializeAsarPickleHeader(headerJsonBytes: Buffer): Buffer

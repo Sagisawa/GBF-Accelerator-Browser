@@ -2,6 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 export const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+export const EMPTY_ZIP_BUFFER = Buffer.from(
+  '504b0506000000000000000000000000000000000000',
+  'hex',
+)
 export const MAX_ASAR_HEADER_BYTES = 16 * 1024 * 1024
 
 export const WINDOWS_PORTABLE_ENGINE_BINARIES = [
@@ -11,10 +15,20 @@ export const WINDOWS_PORTABLE_ENGINE_BINARIES = [
   'GBF_Accelerator.exe',
 ]
 
+export const MAC_PORTABLE_ENGINE_BINARIES = [
+  'Chrome',
+  'chrome',
+  'Google Chrome',
+  'GBF_Accelerator',
+]
+
 export const PORTABLE_LAYER_ORDER = ['code', 'fonts', 'deps', 'engine', 'static']
 
-const ENGINE_BINARY_NAMES_LOWER = new Set(
+const WINDOWS_ENGINE_BINARY_NAMES_LOWER = new Set(
   WINDOWS_PORTABLE_ENGINE_BINARIES.map((name) => name.toLowerCase()),
+)
+const MAC_ENGINE_BINARY_NAMES_LOWER = new Set(
+  MAC_PORTABLE_ENGINE_BINARIES.map((name) => name.toLowerCase()),
 )
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/i
 const NON_NEGATIVE_INT_RE = /^(0|[1-9]\d*)$/
@@ -33,8 +47,51 @@ export function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-export function isEngineBinaryFileName(fileName) {
-  return ENGINE_BINARY_NAMES_LOWER.has(String(fileName).toLowerCase())
+export function isEngineBinaryFileName(fileName, platform = 'win32') {
+  const lower = String(fileName).toLowerCase()
+  if (platform === 'darwin') {
+    return MAC_ENGINE_BINARY_NAMES_LOWER.has(lower)
+  }
+  if (platform === 'win32') {
+    return WINDOWS_ENGINE_BINARY_NAMES_LOWER.has(lower)
+  }
+  return false
+}
+
+export function getPortableManifestFileName(platform, arch, electronVersion) {
+  const ver = String(electronVersion ?? '').trim()
+  if (!ver) {
+    throw new Error('electronVersion must be non-empty')
+  }
+  if (platform === 'win32' && arch === 'x64') {
+    return `portable-manifest-electron${ver}.json`
+  }
+  if (platform === 'darwin' && arch === 'universal') {
+    return `portable-manifest-darwin-universal-electron${ver}.json`
+  }
+  throw new Error(`Unsupported portable manifest target: ${String(platform)}/${String(arch)}`)
+}
+
+export function getPortableLayerFileNames(platform, arch) {
+  if (platform === 'win32' && arch === 'x64') {
+    return {
+      code: 'app-code.zip',
+      fonts: 'app-fonts.zip',
+      deps: 'app-deps.zip',
+      engine: 'engine-win-x64.zip',
+      static: 'extra-static.zip',
+    }
+  }
+  if (platform === 'darwin' && arch === 'universal') {
+    return {
+      code: 'darwin-universal-app-code.zip',
+      fonts: 'darwin-universal-app-fonts.zip',
+      deps: 'darwin-universal-app-deps.zip',
+      engine: 'darwin-universal-engine.zip',
+      static: 'darwin-universal-static.zip',
+    }
+  }
+  throw new Error(`Unsupported portable layer target: ${String(platform)}/${String(arch)}`)
 }
 
 /** Classifies one normalized POSIX path inside `app.asar` into its update layer. */

@@ -17,12 +17,20 @@ import {
   type UpdateStatusState,
 } from '@shared/types'
 import {
+  isMacAppBundlePatchable,
+  launchMacPortableSwapper,
+  REQUIRED_MAC_HOST_TOOLS,
+  resolveMacAppBundleDir,
+  validateMacSwapperOptions,
+} from './macPatchSwapper'
+import {
   allocateUniqueFilePath,
   buildWindowsPortableSwapScript,
   classifyReleaseAssets,
   fetchTrustedWithManualRedirects,
   hasCompleteElectronRuntime,
   isAllowedPatchAssetUrl,
+  isPortableManifestAssetKind,
   isTrustedGithubDownloadUrl,
   launchWindowsPortableSwapper,
   parseSha256SumsFile,
@@ -40,6 +48,7 @@ import {
   isDirectoryWritable,
 } from './portableUserData'
 import { getRawFs } from './rawFs'
+import { getPortableManifestFileName } from '../../scripts/lib/portable-archive-core.mjs'
 
 export interface AutoUpdaterLike {
   autoDownload: boolean
@@ -101,9 +110,11 @@ export interface UpdaterManagerOptions {
   fsExistsSync?: (p: string) => boolean
   fsReaddirSync?: (p: string) => string[]
   isDirWritableFn?: (dirPath: string) => boolean
+  isMacBundlePatchableFn?: (appBundleDir: string, exeName: string) => boolean
   stagePortableZipFn?: typeof stageWindowsPortableZip
   runPortableLayeredUpdateFn?: typeof runPortableLayeredUpdate
   launchPortableSwapperFn?: typeof launchWindowsPortableSwapper
+  launchMacPortableSwapperFn?: typeof launchMacPortableSwapper
   getCacheDirRisk?: () => CacheDirRiskInfo | null
   confirmInstallWithCacheRiskFn?: (options: {
     parentWindow: BaseWindow | null
@@ -677,7 +688,7 @@ export class UpdaterManager {
   private readonly githubApiBaseUrl: string
   private readonly extraAllowedDownloadOrigin: string | null
   private readonly canAutoInstall: boolean
-  private readonly installMode: UpdateInstallMode
+  private readonly baseInstallMode: UpdateInstallMode
   private readonly getAutoCheckUpdates: () => boolean
   private readonly getIgnoredVersion: () => string | null
   private readonly setIgnoredVersion: (version: string | null) => void
@@ -694,9 +705,11 @@ export class UpdaterManager {
   private readonly fetchFn: typeof fetch
   private readonly updaterAdapterFactory: () => AutoUpdaterLike
   private readonly fsExistsSyncFn: (p: string) => boolean
+  private readonly isMacBundlePatchableFn: (appBundleDir: string, exeName: string) => boolean
   private readonly stagePortableZipFn: typeof stageWindowsPortableZip
   private readonly runPortableLayeredUpdateFn: typeof runPortableLayeredUpdate
   private readonly launchPortableSwapperFn: typeof launchWindowsPortableSwapper
+  private readonly launchMacPortableSwapperFn: typeof launchMacPortableSwapper
   private readonly getCacheDirRisk?: () => CacheDirRiskInfo | null
   private readonly confirmInstallWithCacheRiskFn: NonNullable<
     UpdaterManagerOptions['confirmInstallWithCacheRiskFn']
@@ -766,7 +779,7 @@ export class UpdaterManager {
       fsExistsSync: this.fsExistsSyncFn,
       fsReaddirSync: options.fsReaddirSync,
     })
-    this.installMode = detectUpdateInstallMode({
+    this.baseInstallMode = detectUpdateInstallMode({
       isPackaged: this.isPackaged,
       platform: this.platform,
       resourcesPath: options.resourcesPath ?? process.resourcesPath,
@@ -776,6 +789,13 @@ export class UpdaterManager {
       fsReaddirSync: options.fsReaddirSync,
       isDirWritableFn: options.isDirWritableFn,
     })
+    this.isMacBundlePatchableFn =
+      options.isMacBundlePatchableFn ??
+      ((appBundleDir, exeName) =>
+        isMacAppBundlePatchable(appBundleDir, exeName, {
+          existsSyncFn: this.fsExistsSyncFn,
+          ...(options.isDirWritableFn ? { accessWritableFn: options.isDirWritableFn } : {}),
+        }))
 
     this.getAutoCheckUpdates = options.getAutoCheckUpdates
     this.getIgnoredVersion = options.getIgnoredVersion
@@ -799,6 +819,7 @@ export class UpdaterManager {
     this.runPortableLayeredUpdateFn =
       options.runPortableLayeredUpdateFn ?? runPortableLayeredUpdate
     this.launchPortableSwapperFn = options.launchPortableSwapperFn ?? launchWindowsPortableSwapper
+    this.launchMacPortableSwapperFn = options.launchMacPortableSwapperFn ?? launchMacPortableSwapper
     this.getCacheDirRisk = options.getCacheDirRisk
     this.confirmInstallWithCacheRiskFn =
       options.confirmInstallWithCacheRiskFn ?? defaultConfirmInstallWithCacheRiskDialog
@@ -811,7 +832,7 @@ export class UpdaterManager {
       releaseNotes: null,
       progress: null,
       canAutoInstall: this.canAutoInstall,
-      installMode: this.installMode,
+      installMode: this.baseInstallMode,
       selectedAsset: null,
       availableAssets: [],
       platform: this.platform,
@@ -872,11 +893,26 @@ export class UpdaterManager {
     return hasCompleteElectronRuntime(targetDir, exeName, this.fsExistsSyncFn)
   }
 
+  private canPatchMacBundle(): boolean {
+    if (
+      !this.isPackaged ||
+      this.platform !== 'darwin' ||
+      (this.arch !== 'arm64' && this.arch !== 'x64' && this.arch !== 'universal') ||
+      !this.execPath
+    ) {
+      return false
+    }
+    const bundleDir = resolveMacAppBundleDir(this.execPath)
+    if (!bundleDir) return false
+    const exeName = path.basename(this.execPath)
+    return this.isMacBundlePatchableFn(bundleDir, exeName)
+  }
+
   private pickSelectedAsset(assets: readonly UpdateReleaseAssetInfo[]): UpdateReleaseAssetInfo | null {
     return pickPreferredAsset(assets, {
       platform: this.platform,
       arch: this.arch,
-      installMode: this.installMode,
+      installMode: this.baseInstallMode,
       currentElectronVersion: this.electronVersion,
       hasCompleteRuntime: this.hasLocalCompleteRuntime(),
     })
@@ -995,6 +1031,7 @@ export class UpdaterManager {
       this.portableFallbackAsset = null
       this.setState({
         phase: 'not-available',
+        installMode: this.baseInstallMode,
         availableVersion: null,
         releaseDate: null,
         releaseNotes: null,
@@ -1134,7 +1171,7 @@ export class UpdaterManager {
       }
       if (this.disposed) return
       const assets = classifyReleaseAssets(rawAssets, this.effectiveExtraAllowedOrigin()).filter(
-        (a) => a.kind !== 'win-portable-manifest',
+        (a) => !isPortableManifestAssetKind(a.kind),
       )
       if (assets.length === 0) return
       if (this.state.availableVersion !== version) return
@@ -1157,9 +1194,6 @@ export class UpdaterManager {
   ): Promise<UpdateReleaseAssetInfo | null> {
     if (
       this.disposed ||
-      this.platform !== 'win32' ||
-      this.installMode !== 'portable' ||
-      this.arch !== 'x64' ||
       this.customFeedUrl ||
       !this.electronVersion ||
       !this.patchRepoSlug ||
@@ -1167,12 +1201,35 @@ export class UpdaterManager {
     ) {
       return null
     }
-    if (!this.hasLocalCompleteRuntime()) {
+
+    let targetPlatform: 'win32' | 'darwin'
+    let targetArch: 'x64' | 'universal'
+    let manifestKind: 'win-portable-manifest' | 'mac-portable-manifest'
+    if (
+      this.platform === 'win32' &&
+      this.baseInstallMode === 'portable' &&
+      this.arch === 'x64'
+    ) {
+      if (!this.hasLocalCompleteRuntime()) {
+        return null
+      }
+      targetPlatform = 'win32'
+      targetArch = 'x64'
+      manifestKind = 'win-portable-manifest'
+    } else if (this.platform === 'darwin' && this.canPatchMacBundle()) {
+      targetPlatform = 'darwin'
+      targetArch = 'universal'
+      manifestKind = 'mac-portable-manifest'
+    } else {
       return null
     }
 
     const patchTagName = `${this.patchTagPrefix}${latestVersion}`
-    const manifestFileName = `portable-manifest-electron${this.electronVersion}.json`
+    const manifestFileName = getPortableManifestFileName(
+      targetPlatform,
+      targetArch,
+      this.electronVersion,
+    )
     const sumsUrl = `${this.patchRepoUrl}/releases/download/${encodeURIComponent(patchTagName)}/SHA256SUMS.txt`
     const manifestUrl = `${this.patchRepoUrl}/releases/download/${encodeURIComponent(patchTagName)}/${encodeURIComponent(manifestFileName)}`
     const extraOrigin = this.effectiveExtraAllowedOrigin()
@@ -1205,7 +1262,7 @@ export class UpdaterManager {
         url: manifestUrl,
         size: 0,
         sha256,
-        kind: 'win-portable-manifest',
+        kind: manifestKind,
         electronVersion: this.electronVersion,
       }
     } catch {
@@ -1225,11 +1282,15 @@ export class UpdaterManager {
     const ignored = normalizeVersionString(this.getIgnoredVersion())
     const shouldSuppressPrompt = !params.manual && Boolean(ignored && ignored === params.version)
     const selectedAsset = params.preferredAssetOverride ?? this.pickSelectedAsset(params.assets)
+    const effectiveInstallMode: UpdateInstallMode = isPortableManifestAssetKind(selectedAsset?.kind)
+      ? 'portable'
+      : this.baseInstallMode
     this.resetReleaseAssetsState()
     this.portableFallbackAsset = params.fallbackAsset ?? null
 
     this.setState({
       phase: 'available',
+      installMode: effectiveInstallMode,
       availableVersion: params.version,
       releaseDate: params.releaseDate,
       releaseNotes: params.releaseNotes,
@@ -1263,7 +1324,7 @@ export class UpdaterManager {
         currentVersion: this.currentVersion,
         releaseNotes: this.state.releaseNotes,
         canAutoInstall: this.canAutoInstall,
-        installMode: this.installMode,
+        installMode: this.state.installMode,
         language: this.getLanguage(),
       })
       if (this.disposed) return
@@ -1614,10 +1675,18 @@ export class UpdaterManager {
         const fullAssets = classifyReleaseAssets(
           data.assets,
           this.effectiveExtraAllowedOrigin(),
-        ).filter((a) => a.kind !== 'win-portable-manifest')
+        ).filter((a) => !isPortableManifestAssetKind(a.kind))
         const manifestAsset = await this.fetchPortableManifestAssetBestEffort(latestVersion)
         if (this.disposed) return this.getState()
-        const mainWinZipAsset = fullAssets.find((a) => a.kind === 'win-zip') ?? null
+        const fallbackAsset = manifestAsset
+          ? this.platform === 'darwin'
+            ? pickPreferredAsset(fullAssets, {
+                platform: 'darwin',
+                arch: this.arch,
+                installMode: 'download-only',
+              })
+            : (fullAssets.find((a) => a.kind === 'win-zip') ?? null)
+          : null
         await this.handleAvailableVersion({
           version: latestVersion,
           releaseDate: typeof data.published_at === 'string' ? data.published_at : null,
@@ -1625,13 +1694,14 @@ export class UpdaterManager {
           assets: fullAssets,
           manual,
           preferredAssetOverride: manifestAsset,
-          fallbackAsset: manifestAsset ? mainWinZipAsset : null,
+          fallbackAsset,
         })
       } else {
         this.resetReleaseAssetsState()
         this.portableFallbackAsset = null
         this.setState({
           phase: 'not-available',
+          installMode: this.baseInstallMode,
           availableVersion: null,
           releaseDate: null,
           releaseNotes: null,
@@ -1674,6 +1744,7 @@ export class UpdaterManager {
       manifestAsset,
       availableVersion: version,
       electronVersion: this.electronVersion,
+      targetPlatform: this.platform === 'darwin' ? 'darwin' : 'win32',
       patchRepoUrl: this.patchRepoUrl,
       patchTagPrefix: this.patchTagPrefix,
       extraAllowedOrigin: this.effectiveExtraAllowedOrigin(),
@@ -1752,7 +1823,7 @@ export class UpdaterManager {
         bytesPerSecond: 0,
       },
       downloadedFilePath: res.downloadedFilePath,
-      canOpenDownloadedFile: this.installMode === 'download-only',
+      canOpenDownloadedFile: this.state.installMode === 'download-only',
       stageNote: null,
       dismissed: false,
       error: null,
@@ -1819,8 +1890,8 @@ export class UpdaterManager {
       return this.getState()
     }
 
-    const isPortableSelfUpdate = this.installMode === 'portable'
-    const isManifestAsset = asset.kind === 'win-portable-manifest'
+    const isPortableSelfUpdate = this.state.installMode === 'portable'
+    const isManifestAsset = isPortableManifestAssetKind(asset.kind)
     const extraOrigin = this.effectiveExtraAllowedOrigin()
     if (!isManifestAsset && !isTrustedGithubDownloadUrl(asset.url, extraOrigin)) {
       return this.setState({
@@ -1884,6 +1955,37 @@ export class UpdaterManager {
           }
           const fallbackAsset = this.portableFallbackAsset
           this.portableFallbackAsset = null
+          if (this.platform === 'darwin') {
+            const fallbackDestPath = allocateUniqueFilePath(
+              this.downloadsPath || os.tmpdir(),
+              path.basename(fallbackAsset.name),
+              this.fsExistsSyncFn,
+            )
+            this.setState({
+              phase: 'downloading',
+              installMode: 'download-only',
+              selectedAsset: fallbackAsset,
+              dismissed: false,
+              downloadedFilePath: null,
+              canOpenDownloadedFile: false,
+              stageNote: null,
+              progress: {
+                percent: 0,
+                transferred: 0,
+                total: fallbackAsset.size,
+                bytesPerSecond: 0,
+              },
+              error: null,
+            })
+            await this.downloadAndStagePortableFullZip(
+              fallbackAsset,
+              controller,
+              stagingDir,
+              false,
+              fallbackDestPath,
+            )
+            return this.getState()
+          }
           this.setState({
             phase: 'downloading',
             selectedAsset: fallbackAsset,
@@ -1964,7 +2066,7 @@ export class UpdaterManager {
       this.downloadAbortController.abort()
       this.downloadAbortController = null
     }
-    if (this.installMode === 'portable') {
+    if (this.state.installMode === 'portable') {
       this.stagedPortable = null
       this.removePortableStaging(path.join(this.userDataPath || os.tmpdir(), '_update_staging'))
     }
@@ -2007,11 +2109,11 @@ export class UpdaterManager {
       return { ok: false, error: 'Update has not finished downloading' }
     }
 
-    if (this.installMode === 'download-only') {
+    if (this.state.installMode === 'download-only') {
       return this.openDownloadedFile()
     }
 
-    if (this.installMode === 'portable') {
+    if (this.state.installMode === 'portable') {
       const staged = this.stagedPortable
       if (!staged) {
         return { ok: false, error: 'Portable staging directory unavailable' }
@@ -2022,6 +2124,30 @@ export class UpdaterManager {
       this.installInProgress = true
       let tornDown = false
       try {
+        if (staged.platform === 'darwin') {
+          if (!staged.appVersion || !staged.engineRelPath || !staged.asarHeaderSha256) {
+            throw new Error('macOS portable update metadata is incomplete')
+          }
+          if (!REQUIRED_MAC_HOST_TOOLS.every((toolPath) => this.fsExistsSyncFn(toolPath))) {
+            throw new Error('Required macOS system tools for in-place update are missing')
+          }
+          const macSwapperOpts = {
+            pid: process.pid,
+            appBundleDir: staged.targetDir,
+            stagedResourcesDir: path.join(staged.unpackedDir, 'resources'),
+            stagingDir: staged.stagingDir,
+            exeName: staged.exeName,
+            engineRelPath: staged.engineRelPath,
+            appVersion: staged.appVersion,
+            asarHeaderSha256: staged.asarHeaderSha256,
+          }
+          validateMacSwapperOptions(macSwapperOpts)
+          await this.onBeforeInstallShutdown?.()
+          tornDown = true
+          this.launchMacPortableSwapperFn(macSwapperOpts)
+          this.onAfterDetachedLaunch?.()
+          return { ok: true }
+        }
         // Validate every swapper input while the app is still alive: a bad path must not
         // surface only after windows have been torn down.
         buildWindowsPortableSwapScript({
@@ -2127,10 +2253,9 @@ export class UpdaterManager {
 
   getAssetDownloadUrl(rawAssetUrl?: string): { ok: boolean; url?: string; error?: string } {
     const explicitUrl = rawAssetUrl?.trim() || ''
-    const defaultAssetUrl =
-      this.state.selectedAsset?.kind === 'win-portable-manifest'
-        ? this.portableFallbackAsset?.url || ''
-        : this.state.selectedAsset?.url || ''
+    const defaultAssetUrl = isPortableManifestAssetKind(this.state.selectedAsset?.kind)
+      ? this.portableFallbackAsset?.url || ''
+      : this.state.selectedAsset?.url || ''
     const candidate = explicitUrl || defaultAssetUrl
     if (!candidate) {
       return { ok: true, url: this.releasePageUrl }
