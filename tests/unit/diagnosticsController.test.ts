@@ -30,10 +30,14 @@ const { createdWindows, ipcHandlers, ipcOnListeners, mockAppMetrics, MockBrowser
 
   class MockWindow extends EE {
     destroyed = false
+    options: Record<string, unknown>
     webContents = new MockWebContents()
+    setTitle = vi.fn((title: string) => {
+      this.options.title = title
+    })
     setMenuBarVisibility(): void {}
-    loadFile = async (): Promise<void> => {}
-    loadURL = async (): Promise<void> => {}
+    loadFile = vi.fn(async (): Promise<void> => {})
+    loadURL = vi.fn(async (): Promise<void> => {})
     showInactive(): void {}
     isDestroyed(): boolean {
       return this.destroyed
@@ -44,8 +48,9 @@ const { createdWindows, ipcHandlers, ipcOnListeners, mockAppMetrics, MockBrowser
       this.webContents.destroyed = true
       this.emit('closed')
     }
-    constructor() {
+    constructor(options: Record<string, unknown> = {}) {
       super()
+      this.options = { ...options }
       windows.push(this)
     }
   }
@@ -1160,5 +1165,60 @@ describe('diagnosticsSnapshotHelpers & nested environment sanitization', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('DiagnosticsController localization', () => {
+  it('localizes diagnostics window title, load query, save dialog, and live language sync', async () => {
+    const showSaveDialogMock = vi.mocked(dialog.showSaveDialog)
+    showSaveDialogMock.mockResolvedValue({ canceled: true, filePath: '' })
+
+    const controller = makeController({
+      getEnvironment: () => ({ ...TEST_ENVIRONMENT, language: 'ja' }),
+    })
+    const entry = controller.toManagedOverlayEntry()
+    expect(entry.syncLanguage).toBeTypeOf('function')
+
+    controller.setEnabled(true)
+    const diagWin = createdWindows[0]
+    expect(diagWin.options.title).toBe('GBF ACC · 診断ログ')
+    expect(diagWin.loadFile).toHaveBeenCalledWith(
+      expect.stringContaining('diagnostics.html'),
+      { query: { lang: 'ja' } },
+    )
+
+    // Mid-load language switch updates the native title immediately and replays after did-finish-load.
+    entry.syncLanguage?.('en')
+    expect(diagWin.setTitle).toHaveBeenLastCalledWith('GBF ACC · DEBUG DIAGNOSTICS')
+    expect(diagWin.webContents.sentMessages).toEqual([])
+
+    diagWin.webContents.emit('did-finish-load')
+    expect(diagWin.webContents.sentMessages).toContainEqual({
+      channel: IPC_CHANNELS.DIAGNOSTICS_LANGUAGE_CHANGED,
+      payload: 'en',
+    })
+
+    await controller.saveReportToDialog(null)
+    expect(showSaveDialogMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: 'Save diagnostics report' }),
+    )
+
+    // Live switch to zh pushes the new language and updates the save dialog title.
+    entry.syncLanguage?.('zh')
+    expect(diagWin.setTitle).toHaveBeenLastCalledWith('GBF ACC · 诊断日志')
+    expect(diagWin.webContents.sentMessages).toContainEqual({
+      channel: IPC_CHANNELS.DIAGNOSTICS_LANGUAGE_CHANGED,
+      payload: 'zh',
+    })
+
+    await controller.saveReportToDialog(null)
+    expect(showSaveDialogMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ title: '保存诊断报告' }),
+    )
+
+    // Duplicate language switch is a no-op.
+    const sendCountBefore = diagWin.webContents.send.mock.calls.length
+    entry.syncLanguage?.('zh')
+    expect(diagWin.webContents.send).toHaveBeenCalledTimes(sendCountBefore)
   })
 })

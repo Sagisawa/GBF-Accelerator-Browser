@@ -7,9 +7,12 @@ import type {
   DiagnosticsStallReport,
 } from '@shared/diagnostics'
 
+import type { AppLanguage } from '@shared/types'
+
 // Keep sandboxed preload strictly self-contained (zero cross-file runtime imports / chunks)
 const CHANNEL_GET_SNAPSHOT = 'diagnostics:getSnapshot'
 const CHANNEL_ENTRY = 'diagnostics:entry'
+const CHANNEL_LANGUAGE_CHANGED = 'diagnostics:languageChanged'
 const CHANNEL_SAVE_REPORT = 'diagnostics:saveReport'
 const CHANNEL_COPY_REPORT = 'diagnostics:copyReport'
 const CHANNEL_OPEN_GAME_DEVTOOLS = 'diagnostics:openGameDevTools'
@@ -31,6 +34,13 @@ const api: DiagnosticsApi = {
     }
     ipcRenderer.on(CHANNEL_ENTRY, listener)
     return () => ipcRenderer.removeListener(CHANNEL_ENTRY, listener)
+  },
+  onLanguageChanged: (cb) => {
+    const listener = (_event: Electron.IpcRendererEvent, language: AppLanguage) => {
+      cb(language)
+    }
+    ipcRenderer.on(CHANNEL_LANGUAGE_CHANGED, listener)
+    return () => ipcRenderer.removeListener(CHANNEL_LANGUAGE_CHANGED, listener)
   },
   saveReport: () => ipcRenderer.invoke(CHANNEL_SAVE_REPORT) as Promise<DiagnosticsSaveResult>,
   copyReport: () => ipcRenderer.invoke(CHANNEL_COPY_REPORT) as Promise<boolean>,

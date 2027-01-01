@@ -77,7 +77,7 @@
   <body>
     <header>
       <div class="title-row">
-        <h1>GBF Accelerator Browser · 诊断日志</h1>
+        <h1 id="heading">GBF Accelerator Browser · 诊断日志</h1>
         <span class="badge">DEBUG BUILD</span>
       </div>
       <div id="env" class="env">正在读取运行环境…</div>
@@ -87,7 +87,7 @@
         <button id="report-bug" type="button">去 GitHub 报 Bug</button>
         <button id="devtools" type="button">打开游戏 DevTools</button>
       </div>
-      <div class="hint">日志默认脱敏：URL 仅保留协议/主机/路径，Cookie 只记录名称，不记录值。发送前请自行再确认。</div>
+      <div id="hint" class="hint">日志默认脱敏：URL 仅保留协议/主机/路径，Cookie 只记录名称，不记录值。发送前请自行再确认。</div>
       <div id="status" class="status"></div>
     </header>
     <pre id="log"></pre>

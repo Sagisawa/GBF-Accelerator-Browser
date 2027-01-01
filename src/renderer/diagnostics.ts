@@ -1,5 +1,12 @@
 import 'virtual:platform-fonts'
+import {
+  getHtmlLangForLanguage,
+  normalizeAppLanguage,
+  translate,
+  type TranslationSchema,
+} from '@shared/i18n'
 import type { DiagnosticsApi, DiagnosticsEntry, DiagnosticsSnapshot } from '@shared/diagnostics'
+import type { AppLanguage } from '@shared/types'
 import { createCompositorStallProbe } from './lib/compositorStallProbe'
 import { applyPlatformClass } from './lib/platformClass'
 
@@ -11,23 +18,76 @@ declare global {
   }
 }
 
+const headingEl = document.getElementById('heading') as HTMLHeadingElement | null
 const logEl = document.getElementById('log') as HTMLPreElement | null
 const envEl = document.getElementById('env') as HTMLDivElement | null
+const hintEl = document.getElementById('hint') as HTMLDivElement | null
 const statusEl = document.getElementById('status') as HTMLDivElement | null
 const copyBtn = document.getElementById('copy') as HTMLButtonElement | null
 const saveBtn = document.getElementById('save') as HTMLButtonElement | null
 const reportBugBtn = document.getElementById('report-bug') as HTMLButtonElement | null
 const devtoolsBtn = document.getElementById('devtools') as HTMLButtonElement | null
 
+type DiagnosticsStatusKey =
+  `diagnostics.${Extract<keyof TranslationSchema['diagnostics'], `status${string}`>}`
+
 const MAX_VISIBLE_ROWS = 900
 const pendingEntries: DiagnosticsEntry[] = []
 let flushScheduled = false
+let envLoaded = false
+let hasAppliedLanguage = false
+let currentLanguage: AppLanguage = resolveInitialLanguage()
+let activeStatus: { key: DiagnosticsStatusKey; params?: Record<string, string | number> } | null =
+  null
+let statusTimer: number | null = null
 
-function setStatus(text: string): void {
+function resolveInitialLanguage(): AppLanguage {
+  try {
+    const params = new URLSearchParams(window.location.search)
+    return normalizeAppLanguage(params.get('lang'))
+  } catch {
+    return 'zh'
+  }
+}
+
+function applyLanguage(language: AppLanguage): void {
+  const next = normalizeAppLanguage(language)
+  if (hasAppliedLanguage && next === currentLanguage) return
+  hasAppliedLanguage = true
+  currentLanguage = next
+  document.documentElement.lang = getHtmlLangForLanguage(currentLanguage)
+  document.title = translate(currentLanguage, 'diagnostics.windowTitle')
+  if (headingEl) headingEl.textContent = translate(currentLanguage, 'diagnostics.heading')
+  if (envEl && !envLoaded) envEl.textContent = translate(currentLanguage, 'diagnostics.loadingEnv')
+  if (copyBtn) copyBtn.textContent = translate(currentLanguage, 'diagnostics.copyBtn')
+  if (saveBtn) saveBtn.textContent = translate(currentLanguage, 'diagnostics.saveBtn')
+  if (reportBugBtn) reportBugBtn.textContent = translate(currentLanguage, 'diagnostics.reportBugBtn')
+  if (devtoolsBtn) devtoolsBtn.textContent = translate(currentLanguage, 'diagnostics.devtoolsBtn')
+  if (hintEl) hintEl.textContent = translate(currentLanguage, 'diagnostics.redactionHint')
+  if (statusEl && activeStatus) {
+    statusEl.textContent = translate(currentLanguage, activeStatus.key, activeStatus.params)
+  }
+}
+
+applyLanguage(currentLanguage)
+
+function setStatus(
+  key: DiagnosticsStatusKey,
+  params?: Record<string, string | number>,
+  options?: { persist?: boolean },
+): void {
   if (!statusEl) return
-  statusEl.textContent = text
-  window.setTimeout(() => {
-    if (statusEl.textContent === text) statusEl.textContent = ''
+  activeStatus = { key, params }
+  statusEl.textContent = translate(currentLanguage, key, params)
+  if (statusTimer !== null) {
+    window.clearTimeout(statusTimer)
+    statusTimer = null
+  }
+  if (options?.persist) return
+  statusTimer = window.setTimeout(() => {
+    statusTimer = null
+    activeStatus = null
+    if (statusEl) statusEl.textContent = ''
   }, 3200)
 }
 
@@ -69,6 +129,7 @@ function appendEntry(entry: DiagnosticsEntry): void {
 
 function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
   if (!envEl) return
+  envLoaded = true
   const env = snapshot.environment
   const metrics = snapshot.processMetrics
   const totalCpu = Math.round(metrics.reduce((sum, m) => sum + m.cpuPercent, 0) * 10) / 10
@@ -123,9 +184,15 @@ function renderEnvironment(snapshot: DiagnosticsSnapshot): void {
 async function init(): Promise<void> {
   const api = window.diagnostics
   if (!api) {
-    setStatus('诊断 preload 未注入，请确认使用的是 debug 包。')
+    setStatus('diagnostics.statusPreloadMissing', undefined, { persist: true })
     return
   }
+
+  let liveLanguageReceived = false
+  api.onLanguageChanged?.((language) => {
+    liveLanguageReceived = true
+    applyLanguage(language)
+  })
 
   let snapshotLoaded = false
   let maxRenderedSeq = -1
@@ -153,6 +220,9 @@ async function init(): Promise<void> {
   const snapshot = await api.getSnapshot()
   snapshotLoaded = true
   if (snapshot) {
+    if (!liveLanguageReceived && snapshot.environment.language) {
+      applyLanguage(normalizeAppLanguage(snapshot.environment.language))
+    }
     renderEnvironment(snapshot)
     for (const entry of snapshot.entries) {
       if (!markAndCheckDuplicate(entry)) {
@@ -182,35 +252,39 @@ async function init(): Promise<void> {
 
   copyBtn?.addEventListener('click', async () => {
     const ok = await api.copyReport()
-    setStatus(ok ? '完整报告已复制。' : '复制失败。')
+    setStatus(ok ? 'diagnostics.statusCopied' : 'diagnostics.statusCopyFailed')
   })
   saveBtn?.addEventListener('click', async () => {
     // Pause the rAF stall probe while the native modal Save dialog blocks this window's loop.
     stallProbe?.stop()
     try {
       const result = await api.saveReport()
-      setStatus(
-        result.ok
-          ? `已保存：${result.path}`
-          : result.canceled
-            ? '已取消保存。'
-            : `保存失败：${result.error ?? 'unknown'}`,
-      )
+      if (result.ok) {
+        setStatus('diagnostics.statusSaved', { path: result.path ?? '' })
+      } else if (result.canceled) {
+        setStatus('diagnostics.statusSaveCanceled')
+      } else {
+        setStatus('diagnostics.statusSaveFailed', { error: result.error ?? 'unknown' })
+      }
     } finally {
       stallProbe?.start()
     }
   })
   reportBugBtn?.addEventListener('click', async () => {
     if (typeof api.openBugReport !== 'function') {
-      setStatus('当前诊断桥接版本不支持一键跳转 Bug 反馈页。')
+      setStatus('diagnostics.statusBugReportUnsupported')
       return
     }
     const res = await api.openBugReport()
-    setStatus(res.ok ? '已打开预填环境的 GitHub Bug 反馈页。' : `打开失败：${res.error ?? 'unknown'}`)
+    if (res.ok) {
+      setStatus('diagnostics.statusBugReportOpened')
+    } else {
+      setStatus('diagnostics.statusBugReportFailed', { error: res.error ?? 'unknown' })
+    }
   })
   devtoolsBtn?.addEventListener('click', async () => {
     const opened = await api.openGameDevTools()
-    setStatus(opened ? '已打开游戏 DevTools。' : '当前没有可用的游戏 WebContents。')
+    setStatus(opened ? 'diagnostics.statusDevToolsOpened' : 'diagnostics.statusDevToolsUnavailable')
   })
 }
 

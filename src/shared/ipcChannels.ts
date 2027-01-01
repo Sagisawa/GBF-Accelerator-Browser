@@ -272,6 +272,7 @@ export const IPC_CHANNELS = {
   // Debug-only Diagnostics Window (opt-in via marker/env)
   DIAGNOSTICS_GET_SNAPSHOT: 'diagnostics:getSnapshot',
   DIAGNOSTICS_ENTRY: 'diagnostics:entry',
+  DIAGNOSTICS_LANGUAGE_CHANGED: 'diagnostics:languageChanged',
   DIAGNOSTICS_SAVE_REPORT: 'diagnostics:saveReport',
   DIAGNOSTICS_COPY_REPORT: 'diagnostics:copyReport',
   DIAGNOSTICS_OPEN_GAME_DEVTOOLS: 'diagnostics:openGameDevTools',

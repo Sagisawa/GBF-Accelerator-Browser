@@ -1779,4 +1779,30 @@ Mobage 専用のメールアドレスとパスワードでのログインをお�
     openSettingsBtn: '既定ブラウザで Mobage アカウント設定を開く',
     closeBtn: '閉じる',
   },
+  diagnostics: {
+    windowTitle: 'GBF ACC · 診断ログ',
+    heading: 'GBF Accelerator Browser · 診断ログ',
+    loadingEnv: '実行環境を読み込み中…',
+    copyBtn: 'レポート全文をコピー',
+    saveBtn: 'JSON を保存',
+    reportBugBtn: 'GitHub で不具合を報告',
+    devtoolsBtn: 'ゲーム DevTools を開く',
+    redactionHint:
+      'ログは既定でマスキングされます。URL はスキーム・ホスト・パスのみ、Cookie は名前のみを記録し値は含みません。送信前に内容をご確認ください。',
+    saveDialogTitle: '診断レポートを保存',
+    statusPreloadMissing:
+      '診断 preload が読み込まれていません。診断機能に対応したバージョンかご確認ください。',
+    statusCopied: 'レポート全文をコピーしました。',
+    statusCopyFailed: 'コピーに失敗しました。',
+    statusSaved: '保存しました：{path}',
+    statusSaveCanceled: '保存をキャンセルしました。',
+    statusSaveFailed: '保存に失敗しました：{error}',
+    statusBugReportUnsupported:
+      '現在の診断ブリッジでは不具合報告ページを直接開けません。',
+    statusBugReportOpened:
+      '環境情報を自動入力した GitHub 不具合報告ページを開きました。',
+    statusBugReportFailed: '開けませんでした：{error}',
+    statusDevToolsOpened: 'ゲーム DevTools を開きました。',
+    statusDevToolsUnavailable: '利用可能なゲーム WebContents がありません。',
+  },
 }

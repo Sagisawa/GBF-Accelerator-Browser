@@ -1,3 +1,5 @@
+import type { AppLanguage } from './types'
+
 export type DiagnosticsCategory =
   | 'app'
   | 'nav'
@@ -146,6 +148,7 @@ export interface DiagnosticsSaveResult {
 export interface DiagnosticsApi {
   getSnapshot(): Promise<DiagnosticsSnapshot | null>
   onEntry(cb: (entry: DiagnosticsEntry) => void): () => void
+  onLanguageChanged?(cb: (language: AppLanguage) => void): () => void
   saveReport(): Promise<DiagnosticsSaveResult>
   copyReport(): Promise<boolean>
   openGameDevTools(): Promise<boolean>

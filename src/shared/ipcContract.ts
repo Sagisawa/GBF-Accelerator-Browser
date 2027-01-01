@@ -55,6 +55,7 @@ import type { IpcChannel, IpcSenderPolicy } from './ipcChannelPolicy'
 import { IPC_CHANNEL_SENDER_POLICY } from './ipcChannelPolicy'
 import type {
   ActiveRightTab,
+  AppLanguage,
   AppMeta,
   AppSettings,
   CacheDirAccessStatus,
@@ -635,6 +636,7 @@ export interface IpcPushContract {
   [IPC_CHANNELS.FLOATING_BALL_STATE_CHANGED]: [state: FloatingBallState]
   [IPC_CHANNELS.FLOATING_BALL_OVERLAY_SNAPSHOT]: [snapshot: FloatingBallOverlaySnapshot]
   [IPC_CHANNELS.DIAGNOSTICS_ENTRY]: [payload: DiagnosticsEntry | DiagnosticsEntry[]]
+  [IPC_CHANNELS.DIAGNOSTICS_LANGUAGE_CHANGED]: [language: AppLanguage]
   [IPC_CHANNELS.DOWNLOADS_CHANGED]: [items: DownloadItemInfo[]]
 }
 

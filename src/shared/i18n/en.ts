@@ -1779,4 +1779,29 @@ We recommend setting up a dedicated Mobage email and password (this does not cha
     openSettingsBtn: 'Open Mobage Account Settings in Default Browser',
     closeBtn: 'Close',
   },
+  diagnostics: {
+    windowTitle: 'GBF ACC · DEBUG DIAGNOSTICS',
+    heading: 'GBF Accelerator Browser · Diagnostics',
+    loadingEnv: 'Loading runtime environment…',
+    copyBtn: 'Copy Full Report',
+    saveBtn: 'Save JSON',
+    reportBugBtn: 'Report Bug on GitHub',
+    devtoolsBtn: 'Open Game DevTools',
+    redactionHint:
+      'Logs are redacted by default: URLs keep only scheme/host/path and cookies record names only, never values. Please review before sharing.',
+    saveDialogTitle: 'Save diagnostics report',
+    statusPreloadMissing:
+      'Diagnostics preload bridge is unavailable. Please verify this build supports diagnostics.',
+    statusCopied: 'Full report copied.',
+    statusCopyFailed: 'Copy failed.',
+    statusSaved: 'Saved: {path}',
+    statusSaveCanceled: 'Save canceled.',
+    statusSaveFailed: 'Save failed: {error}',
+    statusBugReportUnsupported:
+      'This diagnostics bridge does not support opening the bug report page directly.',
+    statusBugReportOpened: 'Opened the prefilled GitHub bug report page.',
+    statusBugReportFailed: 'Failed to open: {error}',
+    statusDevToolsOpened: 'Opened game DevTools.',
+    statusDevToolsUnavailable: 'No game WebContents is currently available.',
+  },
 }

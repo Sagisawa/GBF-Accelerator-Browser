@@ -13,7 +13,9 @@ import {
   type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
+import { normalizeAppLanguage, translate } from '@shared/i18n'
 import { IPC_CHANNELS } from '@shared/ipcChannels'
+import type { AppLanguage } from '@shared/types'
 import { readCachedAppVersion } from './appVersion'
 import {
   redactDiagnosticsText,
@@ -316,6 +318,7 @@ export class DiagnosticsController {
   private lastFreezeSnapshotAt = -Infinity
   private stallListener: ((event: IpcMainEvent, payload: unknown) => void) | null = null
   private seq = 0
+  private currentLanguage: AppLanguage | null = null
   private window: BrowserWindow | null = null
   private ready = false
   private handlersRegistered = false
@@ -588,9 +591,40 @@ export class DiagnosticsController {
     })
   }
 
+  private resolveLanguage(): AppLanguage {
+    if (this.currentLanguage) return this.currentLanguage
+    try {
+      return normalizeAppLanguage(this.getEnvironment().language)
+    } catch {
+      return 'zh'
+    }
+  }
+
+  private applyWindowLanguage(win: BrowserWindow, language: AppLanguage): void {
+    if (win.isDestroyed()) return
+    if (typeof win.setTitle === 'function') {
+      win.setTitle(translate(language, 'diagnostics.windowTitle'))
+    }
+    if (!this.ready || win.webContents.isDestroyed()) return
+    try {
+      win.webContents.send(IPC_CHANNELS.DIAGNOSTICS_LANGUAGE_CHANGED, language)
+    } catch {
+      // Ignore teardown races
+    }
+  }
+
+  syncLanguage(language: AppLanguage): void {
+    const next = normalizeAppLanguage(language)
+    if (this.currentLanguage === next) return
+    this.currentLanguage = next
+    if (!this.window || this.window.isDestroyed()) return
+    this.applyWindowLanguage(this.window, next)
+  }
+
   toManagedOverlayEntry(id = 'diagnostics'): ManagedOverlayEntry {
     return {
       id,
+      syncLanguage: (language) => this.syncLanguage(language),
       hideForBossKey: () => this.hideForBossKey(),
       restoreFromBossKey: () => this.restoreFromBossKey(),
       dispose: () => this.dispose(),
@@ -660,7 +694,7 @@ export class DiagnosticsController {
         `gbf-debug-${new Date().toISOString().replace(/[:.]/g, '-')}.json`,
       )
       const opts: Electron.SaveDialogOptions = {
-        title: 'Save diagnostics report',
+        title: translate(this.resolveLanguage(), 'diagnostics.saveDialogTitle'),
         defaultPath,
         filters: [{ name: 'JSON', extensions: ['json'] }],
       }
@@ -800,13 +834,14 @@ export class DiagnosticsController {
       this.window.showInactive()
       return
     }
+    const initialLanguage = this.resolveLanguage()
     const win = new BrowserWindow({
       show: false,
       width: 1040,
       height: 720,
       minWidth: 720,
       minHeight: 480,
-      title: 'GBF ACC · DEBUG DIAGNOSTICS',
+      title: translate(initialLanguage, 'diagnostics.windowTitle'),
       autoHideMenuBar: true,
       backgroundColor: '#0b1220',
       webPreferences: {
@@ -825,6 +860,10 @@ export class DiagnosticsController {
     win.webContents.once('did-finish-load', () => {
       if (this.window !== win || !this.enabled || this.disposed) return
       this.ready = true
+      const currentLanguage = this.resolveLanguage()
+      if (currentLanguage !== initialLanguage) {
+        this.applyWindowLanguage(win, currentLanguage)
+      }
       this.record({
         category: 'app',
         event: 'diagnostics-window-ready',
@@ -832,15 +871,17 @@ export class DiagnosticsController {
       })
     })
 
-    applyLocalWindowNavigationGuards(
-      win.webContents,
-      resolveLocalRendererUrl(this.rendererDir, 'diagnostics.html'),
-    )
+    const allowedUrl = resolveLocalRendererUrl(this.rendererDir, 'diagnostics.html')
+    applyLocalWindowNavigationGuards(win.webContents, allowedUrl)
     const rendererUrl = process.env.ELECTRON_RENDERER_URL
     if (rendererUrl) {
-      void win.loadURL(new URL('diagnostics.html', rendererUrl).toString())
+      const targetUrl = new URL(allowedUrl)
+      targetUrl.searchParams.set('lang', initialLanguage)
+      void win.loadURL(targetUrl.toString())
     } else {
-      void win.loadFile(path.join(this.rendererDir, 'diagnostics.html'))
+      void win.loadFile(path.join(this.rendererDir, 'diagnostics.html'), {
+        query: { lang: initialLanguage },
+      })
     }
     this.window = win
     if (this.bossKeyHidden) {
