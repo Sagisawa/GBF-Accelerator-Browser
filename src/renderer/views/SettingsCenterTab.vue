@@ -64,6 +64,7 @@ import CustomExtensionsCard from './settings/CustomExtensionsCard.vue'
 import ExtensionNotificationsCard from './settings/ExtensionNotificationsCard.vue'
 import FeedbackCard from './settings/FeedbackCard.vue'
 import HeroUpdateBanner from './settings/HeroUpdateBanner.vue'
+import OverlayCompatCard from './settings/OverlayCompatCard.vue'
 import UpdateCard from './settings/UpdateCard.vue'
 import UserscriptsCard from './settings/UserscriptsCard.vue'
 import WindowBehaviorCard from './settings/WindowBehaviorCard.vue'
@@ -166,6 +167,7 @@ const quickSearchItems = computed(() =>
     profiles: store.profiles,
     currentProfileId: store.layout.profileId,
     isMac: isMac.value,
+    isWindows: store.appMeta.platform === 'win32',
     isGreeEntry: isGreeEntry.value,
     engineConnected: isEngineConnected.value,
     language: store.appSettings.language,
@@ -955,6 +957,14 @@ watch(
           {{ t('settings.raidAnim.enabledNote') }}
         </UiInsetPanel>
       </UiCard>
+
+      <div
+        v-if="store.appMeta.platform === 'win32'"
+        data-settings-section="overlay-compat"
+        class="scroll-mt-2"
+      >
+        <OverlayCompatCard />
+      </div>
     </div>
 
     <!-- Sub-tab 3: Data & Maintenance -->
