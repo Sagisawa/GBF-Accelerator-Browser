@@ -7,6 +7,7 @@ import {
   orderRuntimesForBossKey,
   restoreWindowBossKeyVisibility,
   shouldQuitAfterWindowClose,
+  stripDevRendererUrlForRelaunch,
   type QuitAfterWindowCloseState,
   type QuitCandidateWindow,
 } from '@main/lifecycle'
@@ -262,5 +263,48 @@ describe('isMacOcclusionHideEvent', () => {
       ),
     ).toBe(false)
     expect(isMacOcclusionHideEvent({ isDestroyed: () => false }, 'darwin')).toBe(false)
+  })
+})
+
+describe('stripDevRendererUrlForRelaunch', () => {
+  it('deletes ELECTRON_RENDERER_URL only in unpackaged builds with a built renderer index', () => {
+    const devEnv: NodeJS.ProcessEnv = { ELECTRON_RENDERER_URL: 'http://localhost:5173' }
+    expect(
+      stripDevRendererUrlForRelaunch({
+        isPackaged: false,
+        env: devEnv,
+        hasBuiltRendererIndex: true,
+      }),
+    ).toBe(true)
+    expect(devEnv.ELECTRON_RENDERER_URL).toBeUndefined()
+
+    const packagedEnv: NodeJS.ProcessEnv = { ELECTRON_RENDERER_URL: 'http://localhost:5173' }
+    expect(
+      stripDevRendererUrlForRelaunch({
+        isPackaged: true,
+        env: packagedEnv,
+        hasBuiltRendererIndex: true,
+      }),
+    ).toBe(false)
+    expect(packagedEnv.ELECTRON_RENDERER_URL).toBe('http://localhost:5173')
+
+    const noBuildEnv: NodeJS.ProcessEnv = { ELECTRON_RENDERER_URL: 'http://localhost:5173' }
+    expect(
+      stripDevRendererUrlForRelaunch({
+        isPackaged: false,
+        env: noBuildEnv,
+        hasBuiltRendererIndex: false,
+      }),
+    ).toBe(false)
+    expect(noBuildEnv.ELECTRON_RENDERER_URL).toBe('http://localhost:5173')
+
+    const cleanEnv: NodeJS.ProcessEnv = {}
+    expect(
+      stripDevRendererUrlForRelaunch({
+        isPackaged: false,
+        env: cleanEnv,
+        hasBuiltRendererIndex: true,
+      }),
+    ).toBe(false)
   })
 })

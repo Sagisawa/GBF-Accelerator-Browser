@@ -231,6 +231,7 @@ export interface IpcInvokeContract {
     result: GpuStatusSnapshot
   }
   [IPC_CHANNELS.APP_OPEN_REPO]: { args: []; result: { ok: boolean; error?: string } }
+  [IPC_CHANNELS.APP_RESTART]: { args: []; result: void }
   [IPC_CHANNELS.APP_GET_SETTINGS]: { args: []; result: AppSettings }
   [IPC_CHANNELS.APP_PATCH_SETTINGS]: {
     args: [payload: AppSettingsGroupPatchPayload]

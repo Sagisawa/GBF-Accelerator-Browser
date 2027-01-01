@@ -78,6 +78,11 @@ afterEach(() => {
 describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metrics)', () => {
   function setupBridge(overrides?: {
     getGpuStatus?: (options?: { force?: boolean }) => Promise<unknown>
+    getDirectCompositionStartupState?: () => {
+      effectiveDisabled: boolean
+      overriddenByCli: boolean
+    }
+    onRestartApp?: () => void | Promise<void>
     getFeedbackEnvironment?: (senderWindow: unknown, senderRuntime: unknown) => unknown
     exportDiagnosticsReport?: () => Promise<unknown>
   }) {
@@ -394,6 +399,8 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         openDownloadPage: vi.fn(async () => ({ ok: true })),
       } as never,
       getGpuStatus: overrides?.getGpuStatus as never,
+      getDirectCompositionStartupState: overrides?.getDirectCompositionStartupState,
+      onRestartApp: overrides?.onRestartApp,
       getFeedbackEnvironment: overrides?.getFeedbackEnvironment as never,
       exportDiagnosticsReport: overrides?.exportDiagnosticsReport as never,
       coordinator,
@@ -943,6 +950,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
       ],
       [IPC_CHANNELS.APP_COMPLETE_ONBOARDING, () => [true]],
       [IPC_CHANNELS.APP_UPDATE_BOSS_KEY, () => [{ enabled: true, accelerator: 'Alt+Q' }]],
+      [IPC_CHANNELS.APP_RESTART, () => []],
       [IPC_CHANNELS.GESTURE_UPDATE_CONFIG, () => [{ enabled: true }]],
       [IPC_CHANNELS.BOOKMARK_SET_LIST, () => [[]]],
       [IPC_CHANNELS.BOOKMARK_UPDATE_CONFIG, () => [{ enabled: false }]],
@@ -985,6 +993,9 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         { label: 'x' },
       ),
     ).toThrow('Unauthorized IPC sender')
+    expect(() => ipcHandlers.get(IPC_CHANNELS.APP_RESTART)!(gameSurfaceOverlayEvent)).toThrow(
+      'Unauthorized IPC sender',
+    )
 
     // Legitimate shell surfaces still work (including runtime cross-group key isolation).
     const patchHandler = ipcHandlers.get(IPC_CHANNELS.APP_PATCH_SETTINGS)!
@@ -2314,6 +2325,37 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     } finally {
       setup.bridge.dispose()
       fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('exposes DirectComposition startup state in APP_GET_META and invokes onRestartApp only for shell senders', () => {
+    const onRestartApp = vi.fn()
+    const setup = setupBridge({
+      getDirectCompositionStartupState: () => ({
+        effectiveDisabled: true,
+        overriddenByCli: true,
+      }),
+      onRestartApp,
+    })
+    try {
+      const meta = ipcHandlers.get(IPC_CHANNELS.APP_GET_META)!(setup.shellEvent) as {
+        directCompositionDisabled?: boolean
+        directCompositionDisabledByCli?: boolean
+      }
+      expect(meta.directCompositionDisabled).toBe(true)
+      expect(meta.directCompositionDisabledByCli).toBe(true)
+
+      const restartHandler = ipcHandlers.get(IPC_CHANNELS.APP_RESTART)!
+      expect(() => restartHandler(setup.gameEvent)).toThrow('Unauthorized IPC sender')
+      expect(() => restartHandler(setup.gameSurfaceOverlayEvent)).toThrow('Unauthorized IPC sender')
+      expect(() => restartHandler(setup.unknownEvent)).toThrow('Unauthorized IPC sender')
+      expect(onRestartApp).not.toHaveBeenCalled()
+
+      restartHandler(setup.shellEvent)
+      restartHandler(setup.inlineToolPanelEvent)
+      expect(onRestartApp).toHaveBeenCalledTimes(2)
+    } finally {
+      setup.bridge.dispose()
     }
   })
 })

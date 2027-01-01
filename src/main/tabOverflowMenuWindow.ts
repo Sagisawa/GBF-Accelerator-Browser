@@ -334,7 +334,11 @@ export class TabOverflowMenuWindow {
       transparent: true,
       resizable: false,
       movable: false,
-      minimizable: false,
+      // Keep `minimizable: true` on Windows: Electron 45.8.3 / Chromium 156 flips the
+      // whole process from `gpu_compositing: enabled` to `disabled_software` (`webgl:
+      // enabled_readback`) under `--disable-direct-composition` when a focusable
+      // frameless transparent popup sets `minimizable: false`.
+      minimizable: process.platform === 'win32',
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,

@@ -95,6 +95,7 @@ export const IPC_CHANNELS = {
   APP_GET_META: 'app:getMeta',
   APP_GET_GPU_STATUS: 'app:getGpuStatus',
   APP_OPEN_REPO: 'app:openRepo',
+  APP_RESTART: 'app:restart',
   APP_GET_SETTINGS: 'app:getSettings',
   APP_PATCH_SETTINGS: 'app:patchSettings',
   APP_COMPLETE_ONBOARDING: 'app:completeOnboarding',

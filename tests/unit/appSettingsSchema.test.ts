@@ -6,11 +6,13 @@ import {
   applyAppSettingsFieldPatch,
   cloneAppSettings,
   createDefaultAppSettings,
+  defaultDisableDirectComposition,
   extractExportableAppSettings,
   extractImportedAppSettingsPatch,
   isAppSettingsGroupName,
   pickAppSettingsGroupPatch,
   sanitizeBossKeyPatch,
+  sanitizeDisableDirectComposition,
 } from '@shared/appSettingsSchema'
 import { getToolbarItemVisibility } from '@shared/toolbar'
 import { AppSettingsManager } from '@main/appSettingsManager'
@@ -332,5 +334,80 @@ describe('appSettingsSchema & grouped patch architecture', () => {
     expect(imported.immersiveToolbarHideDelayMs).toBe(3000)
     expect(imported.trackpadSwipeEnabled).toBe(false)
     expect(imported.bossKey).toEqual({ enabled: true, accelerator: 'Alt+X' })
+  })
+
+  it('defaults disableDirectComposition by Windows build (Scheme B) and marks it non-exportable', () => {
+    expect(defaultDisableDirectComposition('win32', '10.0.19045')).toBe(true)
+    expect(defaultDisableDirectComposition('win32', '10.0.22000')).toBe(false)
+    expect(defaultDisableDirectComposition('win32', '10.0.26200')).toBe(false)
+    expect(defaultDisableDirectComposition('win32', undefined)).toBe(false)
+    expect(defaultDisableDirectComposition('darwin', '24.3.0')).toBe(false)
+
+    expect(sanitizeDisableDirectComposition(undefined, 'win32', '10.0.19045')).toBe(true)
+    expect(sanitizeDisableDirectComposition(false, 'win32', '10.0.19045')).toBe(false)
+    expect(sanitizeDisableDirectComposition(undefined, 'win32', '10.0.26200')).toBe(false)
+    expect(sanitizeDisableDirectComposition(true, 'win32', '10.0.26200')).toBe(true)
+    expect(sanitizeDisableDirectComposition(true, 'darwin', '24.3.0')).toBe(false)
+
+    const win10Defaults = createDefaultAppSettings('win32', '10.0.19045')
+    expect(win10Defaults.disableDirectComposition).toBe(true)
+    const exported = extractExportableAppSettings(win10Defaults) as Record<string, unknown>
+    expect(exported).not.toHaveProperty('disableDirectComposition')
+
+    const imported = extractImportedAppSettingsPatch(
+      { disableDirectComposition: true, theme: 'dark' },
+      { platform: 'win32', osRelease: '10.0.26200' },
+    )
+    expect(imported).not.toHaveProperty('disableDirectComposition')
+    expect(imported.theme).toBe('dark')
+
+    const dir10 = makeTempDir()
+    const mgr10 = new AppSettingsManager({
+      userDataDir: dir10,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+    })
+    expect(mgr10.getSettings().disableDirectComposition).toBe(true)
+    mgr10.patchSettingsGroup('window', { disableDirectComposition: false })
+    expect(mgr10.getSettings().disableDirectComposition).toBe(false)
+    mgr10.resetToDefaults()
+    expect(mgr10.getSettings().disableDirectComposition).toBe(true)
+
+    // Upgrading an older config without the key picks up the Win10 default
+    const upgradeDir = makeTempDir()
+    fs.writeFileSync(
+      path.join(upgradeDir, 'app-settings.json'),
+      JSON.stringify({ theme: 'dark' }),
+      'utf8',
+    )
+    const upgraded = new AppSettingsManager({
+      userDataDir: upgradeDir,
+      platform: 'win32',
+      osRelease: '10.0.19045',
+    })
+    expect(upgraded.getSettings().disableDirectComposition).toBe(true)
+    expect(upgraded.getSettings().theme).toBe('dark')
+
+    const dir11 = makeTempDir()
+    const mgr11 = new AppSettingsManager({
+      userDataDir: dir11,
+      platform: 'win32',
+      osRelease: '10.0.26200',
+    })
+    expect(mgr11.getSettings().disableDirectComposition).toBe(false)
+    mgr11.patchSettingsGroup('window', { disableDirectComposition: true })
+    expect(mgr11.getSettings().disableDirectComposition).toBe(true)
+    mgr11.resetToDefaults()
+    expect(mgr11.getSettings().disableDirectComposition).toBe(false)
+
+    const dirMac = makeTempDir()
+    const mgrMac = new AppSettingsManager({
+      userDataDir: dirMac,
+      platform: 'darwin',
+      osRelease: '24.3.0',
+    })
+    expect(mgrMac.getSettings().disableDirectComposition).toBe(false)
+    mgrMac.patchSettingsGroup('window', { disableDirectComposition: true })
+    expect(mgrMac.getSettings().disableDirectComposition).toBe(false)
   })
 })

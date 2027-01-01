@@ -19,6 +19,7 @@ const { MockBrowserWindow } = vi.hoisted(() => {
 
   class MockBrowserWindow extends EE {
     readonly webContents = new MockWC()
+    readonly options: Electron.BrowserWindowConstructorOptions | undefined
     visible = false
     minimized = false
     destroyed = false
@@ -47,8 +48,9 @@ const { MockBrowserWindow } = vi.hoisted(() => {
       this.emit('closed')
     })
 
-    constructor() {
+    constructor(options?: Electron.BrowserWindowConstructorOptions) {
       super()
+      this.options = options
       createdWindows.push(this)
     }
   }
@@ -363,5 +365,46 @@ describe('TabOverflowMenuWindow', () => {
     expect(createdWindows[1].show).not.toHaveBeenCalled()
 
     menu.dispose()
+  })
+
+  it('sets minimizable: true on win32 and false on darwin to avoid Chromium DComp software fallback', () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      const parentWin = new MockBrowserWindow()
+      parentWin.visible = true
+      const winMenu = new TabOverflowMenuWindow({
+        preloadDir: 'C:/preload',
+        rendererDir: 'C:/renderer',
+      })
+      winMenu.open({
+        parent: parentWin as unknown as Electron.BaseWindow,
+        items: [{ id: 'tarou', label: 'Tarou' }],
+        anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+        theme: 'light',
+        onSelect: vi.fn(),
+      })
+      expect(createdWindows[createdWindows.length - 1]?.options?.minimizable).toBe(true)
+      winMenu.dispose()
+
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const parentMac = new MockBrowserWindow()
+      parentMac.visible = true
+      const macMenu = new TabOverflowMenuWindow({
+        preloadDir: '/preload',
+        rendererDir: '/renderer',
+      })
+      macMenu.open({
+        parent: parentMac as unknown as Electron.BaseWindow,
+        items: [{ id: 'tarou', label: 'Tarou' }],
+        anchor: { left: 10, top: 10, right: 60, bottom: 40 },
+        theme: 'light',
+        onSelect: vi.fn(),
+      })
+      expect(createdWindows[createdWindows.length - 1]?.options?.minimizable).toBe(false)
+      macMenu.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 })

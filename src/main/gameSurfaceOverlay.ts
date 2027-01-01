@@ -164,6 +164,7 @@ export class GameSurfaceOverlay {
   private gestureFadeTimer: NodeJS.Timeout | null = null
   private gesturePendingFrame: GestureOverlayFrame | null = null
 
+  private lastClipBounds: Rectangle | null = null
   private lastHostBounds: Rectangle | null = null
 
   readonly bookmarks: BookmarkOverlayPort
@@ -314,6 +315,7 @@ export class GameSurfaceOverlay {
     this.gestureDrawingActive = false
     this.gestureKeepWarm = false
     this.gesturePendingFrame = null
+    this.lastClipBounds = null
     this.lastHostBounds = null
     this.host.dispose()
     this.parentWindow = null
@@ -505,6 +507,61 @@ export class GameSurfaceOverlay {
     this.host.hide()
   }
 
+  private isBookmarkStripOnlyMode(): boolean {
+    return this.bookmarkVisible && !this.floatingBallVisible && !this.gestureVisible
+  }
+
+  private computeEffectiveBookmarkTopInsetPx(): number {
+    return this.isBookmarkStripOnlyMode() ? 0 : this.topSafeInsetPx
+  }
+
+  private computeBookmarkStripBounds(
+    clipBounds: Rectangle,
+    stripWidthPx: number,
+    position: BookmarkPosition,
+  ): Rectangle {
+    const safeWidth = Math.max(1, Math.min(clipBounds.width, Math.round(stripWidthPx)))
+    const safeHeight = Math.max(1, clipBounds.height - this.topSafeInsetPx)
+    const x = position === 'right' ? clipBounds.x + clipBounds.width - safeWidth : clipBounds.x
+    return { x, y: clipBounds.y + this.topSafeInsetPx, width: safeWidth, height: safeHeight }
+  }
+
+  private computeTargetHostBounds(clipBounds: Rectangle): Rectangle {
+    if (this.isBookmarkStripOnlyMode()) {
+      const width = this.bookmarkStripWidthPx > 0 ? this.bookmarkStripWidthPx : clipBounds.width
+      return this.computeBookmarkStripBounds(clipBounds, width, this.bookmarkPosition)
+    }
+    return {
+      x: clipBounds.x,
+      y: clipBounds.y,
+      width: clipBounds.width,
+      height: clipBounds.height,
+    }
+  }
+
+  private sendCurrentBookmarkStateForTransition(): void {
+    if (!this.bookmarkLastLayoutParams) return
+    const nextBookmarkState = this.buildBookmarkOverlayState(
+      this.bookmarkLastLayoutParams.state,
+      this.bookmarkLastGameScale,
+      this.bookmarkLastLanguage,
+      true,
+    )
+    this.bookmarkStripWidthPx = nextBookmarkState.stripWidthPx ?? this.bookmarkStripWidthPx
+    this.sendBookmarkState(nextBookmarkState)
+  }
+
+  private shrinkHostToBookmarkStripIfNeeded(): void {
+    if (!this.lastClipBounds) return
+    this.updateHostBounds(this.computeTargetHostBounds(this.lastClipBounds))
+    this.sendCurrentBookmarkStateForTransition()
+    this.host.resetIpcCursorForwardCache()
+  }
+
+  private boundsEqual(a: Rectangle | null, b: Rectangle): boolean {
+    return a !== null && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  }
+
   private updateHostBounds(bounds: Rectangle): void {
     this.lastHostBounds = { ...bounds }
     this.host.setBoundsIfChanged(bounds)
@@ -537,7 +594,8 @@ export class GameSurfaceOverlay {
       return false
     }
     const { width, height } = this.lastHostBounds
-    if (localY < this.topSafeInsetPx || localY >= height) {
+    const topInset = this.computeEffectiveBookmarkTopInsetPx()
+    if (localY < topInset || localY >= height) {
       return false
     }
     if (this.bookmarkPosition === 'right') {
@@ -570,7 +628,7 @@ export class GameSurfaceOverlay {
     overlayVisible: boolean,
   ): BookmarkOverlayState {
     const effectiveScale = computeBookmarkEffectiveScale(state.config, gameScale)
-    const maxWidth = this.lastHostBounds?.width ?? 150
+    const maxWidth = this.lastClipBounds?.width ?? this.lastHostBounds?.width ?? 150
     const stripWidthPx = computeBookmarkOverlayStripWidth(
       state.config.size,
       effectiveScale,
@@ -582,7 +640,7 @@ export class GameSurfaceOverlay {
       effectiveScale,
       language,
       overlayVisible,
-      topSafeInsetPx: this.topSafeInsetPx,
+      topSafeInsetPx: this.computeEffectiveBookmarkTopInsetPx(),
       stripWidthPx,
     }
   }
@@ -634,6 +692,7 @@ export class GameSurfaceOverlay {
 
     if (!this.ensureHostInitialized()) return
 
+    this.lastClipBounds = { ...clipBounds }
     const effectiveScale = computeBookmarkEffectiveScale(state.config, gameScale)
     const stripWidthPx = computeBookmarkOverlayStripWidth(
       state.config.size,
@@ -647,20 +706,22 @@ export class GameSurfaceOverlay {
     const hostWasVisible = this.host.isVisible()
     this.bookmarkVisible = true
 
-    const targetBounds: Rectangle = {
-      x: clipBounds.x,
-      y: clipBounds.y,
-      width: clipBounds.width,
-      height: clipBounds.height,
-    }
+    const targetBounds = this.computeTargetHostBounds(clipBounds)
+    const prevHostBounds = this.lastHostBounds
+    const inStripOnlyMode = this.isBookmarkStripOnlyMode()
     this.updateHostBounds(targetBounds)
+    const stripBoundsChanged =
+      inStripOnlyMode && prevHostBounds !== null && !this.boundsEqual(prevHostBounds, targetBounds)
+    if (stripBoundsChanged) {
+      this.host.resetIpcCursorForwardCache()
+    }
     this.sendBookmarkState(
       {
         ...state,
         effectiveScale,
         language: this.bookmarkLastLanguage,
         overlayVisible: true,
-        topSafeInsetPx: this.topSafeInsetPx,
+        topSafeInsetPx: this.computeEffectiveBookmarkTopInsetPx(),
         stripWidthPx,
       },
     )
@@ -669,7 +730,7 @@ export class GameSurfaceOverlay {
       this.bookmarkInteractive = false
     }
     this.syncHostVisibilityAndForwarding()
-    if (!wasVisible && hostWasVisible) {
+    if ((!wasVisible || stripBoundsChanged) && hostWasVisible) {
       this.host.resyncNativeCursor()
     }
   }
@@ -699,6 +760,21 @@ export class GameSurfaceOverlay {
     )
     this.bookmarkStripWidthPx = payload.stripWidthPx ?? this.bookmarkStripWidthPx
     this.bookmarkPosition = clonedState.config.position
+    if (this.isBookmarkStripOnlyMode() && this.lastClipBounds) {
+      const prevBounds = this.lastHostBounds
+      const nextBounds = this.computeBookmarkStripBounds(
+        this.lastClipBounds,
+        this.bookmarkStripWidthPx,
+        this.bookmarkPosition,
+      )
+      this.updateHostBounds(nextBounds)
+      if (prevBounds && !this.boundsEqual(prevBounds, nextBounds)) {
+        this.host.resetIpcCursorForwardCache()
+        if (this.host.isVisible()) {
+          this.host.resyncNativeCursor()
+        }
+      }
+    }
     this.sendBookmarkState(payload)
   }
 
@@ -869,8 +945,13 @@ export class GameSurfaceOverlay {
     if (!this.ensureHostInitialized()) return
 
     const wasVisible = this.floatingBallVisible
+    const wasBookmarkStripOnly = this.isBookmarkStripOnlyMode()
     const hostWasVisible = this.host.isVisible()
+    this.lastClipBounds = { ...clipBounds }
     this.floatingBallVisible = true
+    if (wasBookmarkStripOnly) {
+      this.sendCurrentBookmarkStateForTransition()
+    }
     const targetBounds: Rectangle = {
       x: clipBounds.x,
       y: clipBounds.y,
@@ -878,6 +959,9 @@ export class GameSurfaceOverlay {
       height: clipBounds.height,
     }
     this.updateHostBounds(targetBounds)
+    if (wasBookmarkStripOnly) {
+      this.host.resetIpcCursorForwardCache()
+    }
 
     const built = this.buildFloatingBallSnapshot(targetBounds, state, theme, language, true)
     this.sendFloatingBallSnapshot(built.snapshot, built.imagePool)
@@ -922,6 +1006,9 @@ export class GameSurfaceOverlay {
         }
       } else {
         this.floatingBallPendingSnapshot = null
+      }
+      if (wasVisible && this.isBookmarkStripOnlyMode()) {
+        this.shrinkHostToBookmarkStripIfNeeded()
       }
       this.syncHostVisibilityAndForwarding({ allowShow: false })
       if (wasVisible && this.bookmarkVisible && this.host.isVisible()) {
@@ -1171,16 +1258,27 @@ export class GameSurfaceOverlay {
     if (bounds.width <= 0 || bounds.height <= 0) return
 
     const wasGestureVisible = this.gestureVisible
+    const wasBookmarkStripOnly = this.isBookmarkStripOnlyMode()
     this.clearGestureFadeTimer()
+    this.lastClipBounds = { ...bounds }
     this.gestureVisible = true
     this.gestureDrawingActive = !frame.fading
     if (this.gestureDrawingActive) {
       this.resetAllInteractiveState()
       this.host.resetIpcCursorForwardCache()
     }
+    if (wasBookmarkStripOnly) {
+      this.sendCurrentBookmarkStateForTransition()
+    }
     this.host.setBackgroundThrottling(false)
     this.updateHostBounds(bounds)
+    if (wasBookmarkStripOnly && !this.gestureDrawingActive) {
+      this.host.resetIpcCursorForwardCache()
+    }
     this.syncHostVisibilityAndForwarding()
+    if (wasBookmarkStripOnly && !this.gestureDrawingActive && this.host.isVisible()) {
+      this.host.resyncNativeCursor()
+    }
     if (!wasGestureVisible) {
       this.host.raiseIfParentFocused()
     }
@@ -1234,9 +1332,13 @@ export class GameSurfaceOverlay {
       this.sendGestureFrame(createHiddenGestureFrame())
       this.host.setBackgroundThrottling(true)
     }
+    const enteredBookmarkStripOnly = wasVisible && this.isBookmarkStripOnlyMode()
+    if (enteredBookmarkStripOnly) {
+      this.shrinkHostToBookmarkStripIfNeeded()
+    }
     this.syncHostVisibilityAndForwarding({ allowShow: false })
     if (
-      wasDrawing &&
+      (wasDrawing || enteredBookmarkStripOnly) &&
       (this.bookmarkVisible || this.floatingBallVisible) &&
       this.host.isVisible()
     ) {

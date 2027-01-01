@@ -94,6 +94,9 @@ export interface DiagnosticsEnvironment {
   swipeMonitorActive?: boolean | null
   /** System "swipe between pages" preference; the feature is inert when it is off. */
   systemSwipeBetweenPages?: boolean | null
+  /** Active Windows DirectComposition compatibility switch state and persisted preference. */
+  directCompositionDisabled?: boolean | null
+  directCompositionDisabledSetting?: boolean | null
   /** Local-only Crashpad minidump capture status (never uploaded; dump contents are never read). */
   crashReporterEnabled?: boolean
   crashDumpsPath?: string | null

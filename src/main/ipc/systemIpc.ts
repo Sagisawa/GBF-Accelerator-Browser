@@ -131,17 +131,26 @@ export function registerSystemIpc(ctx: IpcContext): void {
   handleTypedIpc(
     ctx,
     IPC_CHANNELS.APP_GET_META,
-    (): AppMeta => ({
-      name: APP_FULL_NAME,
-      shortName: APP_SHORT_NAME,
-      version: ctx.readAppVersion(),
-      repoSlug: APP_REPO_SLUG,
-      repoUrl: APP_REPO_URL,
-      feedbackEmail: APP_FEEDBACK_EMAIL,
-      qqGroupNumber: APP_QQ_GROUP_NUMBER,
-      ngaThreadUrl: APP_NGA_THREAD_URL,
-      platform: process.platform,
-    }),
+    (): AppMeta => {
+      const dcState = ctx.getDirectCompositionStartupState?.()
+      return {
+        name: APP_FULL_NAME,
+        shortName: APP_SHORT_NAME,
+        version: ctx.readAppVersion(),
+        repoSlug: APP_REPO_SLUG,
+        repoUrl: APP_REPO_URL,
+        feedbackEmail: APP_FEEDBACK_EMAIL,
+        qqGroupNumber: APP_QQ_GROUP_NUMBER,
+        ngaThreadUrl: APP_NGA_THREAD_URL,
+        platform: process.platform,
+        ...(dcState
+          ? {
+              directCompositionDisabled: dcState.effectiveDisabled,
+              directCompositionDisabledByCli: dcState.overriddenByCli,
+            }
+          : {}),
+      }
+    },
   )
   handleTypedIpc(
     ctx,
@@ -210,6 +219,9 @@ export function registerSystemIpc(ctx: IpcContext): void {
     },
     { unauthorizedReturn: unauthorizedAction },
   )
+  handleTypedIpc(ctx, IPC_CHANNELS.APP_RESTART, () => {
+    void ctx.onRestartApp?.()
+  })
   handleTypedIpc(ctx, IPC_CHANNELS.APP_GET_SETTINGS, () => ctx.appSettingsManager.getSettings())
   handleTypedIpc(ctx, IPC_CHANNELS.APP_PATCH_SETTINGS, (event, payload) =>
     handleAppSettingsGroupPatch(ctx, event.sender, payload),

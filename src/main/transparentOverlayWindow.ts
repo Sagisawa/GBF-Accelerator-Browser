@@ -325,7 +325,12 @@ export class TransparentOverlayWindow {
       this.opacityFloor !== null
         ? Math.max(this.opacityFloor, clampWindowOpacity(initialOpacity))
         : initialOpacity
-    if (effectiveInitialOpacity < 1) {
+    if (process.platform === 'win32') {
+      // Force an initial setOpacity() even at 1.0 so Chromium locks WS_EX_LAYERED / LWA_ALPHA:
+      // under DirectComposition it prevents setIgnoreMouseEvents from toggling WS_EX_LAYERED,
+      // and under --disable-direct-composition it prevents invisible first-show overlays.
+      applyOpacityToWindow(overlay, initialOpacity, { force: true })
+    } else if (effectiveInitialOpacity < 1) {
       applyOpacityToWindow(overlay, initialOpacity)
     }
     if (!this.backgroundThrottling && typeof overlay.webContents.setBackgroundThrottling === 'function') {

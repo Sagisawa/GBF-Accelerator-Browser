@@ -21,8 +21,10 @@ import {
 } from '@shared/platform'
 import { useI18n } from '../../i18n'
 import { useShellStore } from '../../stores/shellStore'
+import UiButton from '../../components/ui/UiButton.vue'
 import UiCard from '../../components/ui/UiCard.vue'
 import UiCardHeader from '../../components/ui/UiCardHeader.vue'
+import UiInsetPanel from '../../components/ui/UiInsetPanel.vue'
 import UiRange from '../../components/ui/UiRange.vue'
 import UiSettingRow from '../../components/ui/UiSettingRow.vue'
 import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
@@ -163,6 +165,19 @@ const showOpacityUnfocusedOption = computed(
 const alwaysOnTopShortcut = computed(() => getAlwaysOnTopShortcutLabel(store.appMeta.platform))
 const resetWindowOpacityShortcut = computed(() =>
   getResetWindowOpacityShortcutLabel(store.appMeta.platform),
+)
+const showDirectCompositionOption = computed(() => store.appMeta.platform === 'win32')
+const directCompositionNeedsRestart = computed(
+  () =>
+    showDirectCompositionOption.value &&
+    typeof store.appMeta.directCompositionDisabled === 'boolean' &&
+    store.appSettings.disableDirectComposition !== store.appMeta.directCompositionDisabled,
+)
+const directCompositionForcedByCli = computed(
+  () =>
+    directCompositionNeedsRestart.value &&
+    Boolean(store.appMeta.directCompositionDisabledByCli) &&
+    !store.appSettings.disableDirectComposition,
 )
 </script>
 
@@ -330,7 +345,7 @@ const resetWindowOpacityShortcut = computed(() =>
       />
 
       <UiSettingRow
-        class="pb-0.5"
+        :class="{ 'pb-0.5': !showDirectCompositionOption }"
         :label="t('settings.window.overlayPersistentWhenUnfocused')"
         :title="t('settings.window.overlayPersistentWhenUnfocusedHint')"
         :model-value="store.appSettings.overlayPersistentWhenUnfocused"
@@ -338,6 +353,42 @@ const resetWindowOpacityShortcut = computed(() =>
           store.patchWindowSettings({ overlayPersistentWhenUnfocused: $event })
         "
       />
+
+      <UiSettingRow
+        v-if="showDirectCompositionOption"
+        data-testid="disable-direct-composition-row"
+        class="pb-0.5"
+        :label="t('settings.window.disableDirectComposition')"
+        :description="t('settings.window.disableDirectCompositionHint')"
+        :model-value="store.appSettings.disableDirectComposition"
+        @update:model-value="
+          store.patchWindowSettings({ disableDirectComposition: $event })
+        "
+      >
+        <UiInsetPanel
+          v-if="directCompositionForcedByCli"
+          data-testid="disable-direct-composition-cli-notice"
+          class="text-fs-11 leading-snug text-label-secondary animate-fade-soft"
+        >
+          {{ t('settings.window.disableDirectCompositionCliNotice') }}
+        </UiInsetPanel>
+        <UiInsetPanel
+          v-else-if="directCompositionNeedsRestart"
+          data-testid="disable-direct-composition-restart-notice"
+          tone="amber"
+          class="flex items-center justify-between gap-2 text-fs-11 leading-snug animate-fade-soft"
+        >
+          <span>{{ t('settings.window.disableDirectCompositionRestartNotice') }}</span>
+          <UiButton
+            data-testid="disable-direct-composition-restart-btn"
+            size="xs"
+            class="shrink-0"
+            @click="store.restartApp()"
+          >
+            {{ t('settings.window.disableDirectCompositionRestartBtn') }}
+          </UiButton>
+        </UiInsetPanel>
+      </UiSettingRow>
     </div>
   </UiCard>
 </template>

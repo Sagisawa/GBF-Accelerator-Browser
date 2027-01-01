@@ -145,6 +145,7 @@ export interface GbfShellApi {
   getAppMeta(): Promise<AppMeta>
   getGpuStatus(options?: GpuStatusQueryOptions): Promise<GpuStatusSnapshot>
   openAppRepo(): Promise<{ ok: boolean; error?: string }>
+  restartApp(): Promise<void>
   openFeedbackTarget(target: FeedbackOpenTarget): Promise<FeedbackOpenResult>
   copyFeedbackEnvSummary(): Promise<FeedbackCopyResult>
   copyFeedbackContact(kind: FeedbackContactKind): Promise<FeedbackCopyResult>
@@ -412,6 +413,7 @@ const api: GbfShellApi = {
         : undefined,
     ),
   openAppRepo: () => ipcRenderer.invoke(IPC_CHANNELS.APP_OPEN_REPO),
+  restartApp: () => ipcRenderer.invoke(IPC_CHANNELS.APP_RESTART),
   openFeedbackTarget: (target) => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_OPEN_TARGET, target),
   copyFeedbackEnvSummary: () => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_COPY_ENV_SUMMARY),
   copyFeedbackContact: (kind) => ipcRenderer.invoke(IPC_CHANNELS.FEEDBACK_COPY_CONTACT, kind),

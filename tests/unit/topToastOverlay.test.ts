@@ -227,9 +227,14 @@ describe('TopToastOverlay', () => {
     expect(overlay.isActiveId('other-id')).toBe(false)
 
     const win = createdWindows[createdWindows.length - 1]
-    // Starts at 100% readable opacity despite the 15% parent window
+    // Starts at 100% readable opacity despite the 15% parent window (win32 locks WS_EX_LAYERED at 1.0 on init)
     expect(win.getOpacity()).toBe(1)
-    expect(win.setOpacity).not.toHaveBeenCalled()
+    if (process.platform === 'win32') {
+      expect(win.setOpacity).toHaveBeenCalledTimes(1)
+      expect(win.setOpacity).toHaveBeenCalledWith(1)
+    } else {
+      expect(win.setOpacity).not.toHaveBeenCalled()
+    }
 
     win.webContents.emit('did-finish-load')
     expect(win.webContents.send).toHaveBeenCalledTimes(1)

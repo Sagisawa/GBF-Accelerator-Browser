@@ -116,8 +116,11 @@ function buildSettingsSectionItems(
       keywords: [
         'window', 'zoom', 'opacity', 'transparent', 'dim', 'pin', 'always on top',
         'background', 'throttle', 'fullauto', 'power', 'overlay', 'persistent', 'unfocused',
+        'direct composition', 'dcomp', 'black screen', 'flicker', 'compatibility',
         '窗口', '缩放', '透明', '半透明', '置顶', '后台', '节流', '挂机', '失焦', '悬浮',
+        '透明浮层', '兼容模式', '黑屏', '屏闪',
         'ウィンドウ', '倍率', '透明度', '最前面', '常に手前', 'バックグラウンド', 'スロットリング', '非アクティブ',
+        '黒画面', 'ちらつき', '互換モード',
       ],
       tab: 'experimental',
       subTab: 'general',

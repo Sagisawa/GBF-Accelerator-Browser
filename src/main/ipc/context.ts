@@ -1,4 +1,5 @@
 import type { BaseWindow, MenuItemConstructorOptions, WebContents } from 'electron'
+import type { StartupDisableDirectCompositionResolution } from '../startupDisplaySwitches'
 import type {
   FeedbackEnvironmentInput,
   FeedbackExportDiagnosticsResult,
@@ -81,6 +82,11 @@ export interface IpcBridgeDeps {
   ) => Promise<FeedbackExportDiagnosticsResult>
   reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   getGpuStatus?: (options?: GpuStatusQueryOptions) => Promise<GpuStatusSnapshot>
+  getDirectCompositionStartupState?: () => Pick<
+    StartupDisableDirectCompositionResolution,
+    'effectiveDisabled' | 'overriddenByCli'
+  >
+  onRestartApp?: () => void | Promise<void>
   onSseStatusObserved?: (payload: unknown) => void
   assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
   validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
@@ -111,6 +117,11 @@ export interface IpcContext {
   ) => Promise<FeedbackExportDiagnosticsResult>
   readonly reconnectEngineAndRepin?: (reason?: string) => Promise<EngineReconnectResult>
   readonly getGpuStatus?: (options?: GpuStatusQueryOptions) => Promise<GpuStatusSnapshot>
+  readonly getDirectCompositionStartupState?: () => Pick<
+    StartupDisableDirectCompositionResolution,
+    'effectiveDisabled' | 'overriddenByCli'
+  >
+  readonly onRestartApp?: () => void | Promise<void>
   readonly assessCacheDirRisk?: (dirPath: string) => CacheDirRiskInfo | null
   readonly validateCacheDirReadWrite?: (dirPath: string) => CacheDirReadWriteValidationResult
   readonly probeCacheDirAccess?: (dirPath: string) => CacheDirAccessProbeResult

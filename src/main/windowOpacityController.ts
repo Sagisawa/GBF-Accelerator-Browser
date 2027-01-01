@@ -54,6 +54,7 @@ export function getWindowOpacityFloor(
 export function applyOpacityToWindow(
   win: OpacityTargetWindow | null | undefined,
   opacity: number,
+  options?: { force?: boolean },
 ): boolean {
   if (!win || win.isDestroyed() || typeof win.setOpacity !== 'function') {
     return false
@@ -61,7 +62,7 @@ export function applyOpacityToWindow(
   const clamped = clampWindowOpacity(opacity)
   const floor = windowOpacityFloors.get(win)
   const safe = floor !== undefined ? Math.max(floor, clamped) : clamped
-  if (typeof win.getOpacity === 'function') {
+  if (!options?.force && typeof win.getOpacity === 'function') {
     try {
       const current = win.getOpacity()
       if (typeof current === 'number' && Math.abs(current - safe) <= 0.001) {

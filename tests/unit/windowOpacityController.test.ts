@@ -59,6 +59,16 @@ describe('applyOpacityToWindow', () => {
     expect(applyOpacityToWindow(win, 0.5)).toBe(false)
     expect(setOpacity).toHaveBeenCalledTimes(1)
 
+    // force bypasses the idempotent getOpacity check (used on win32 overlay init)
+    expect(applyOpacityToWindow(win, 0.5, { force: true })).toBe(true)
+    expect(setOpacity).toHaveBeenCalledTimes(2)
+    expect(setOpacity).toHaveBeenLastCalledWith(0.5)
+
+    current = 1
+    expect(applyOpacityToWindow(win, 1, { force: true })).toBe(true)
+    expect(setOpacity).toHaveBeenCalledTimes(3)
+    expect(setOpacity).toHaveBeenLastCalledWith(1)
+
     const destroyed = {
       isDestroyed: () => true,
       getOpacity: () => 1,

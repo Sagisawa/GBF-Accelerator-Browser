@@ -20,6 +20,7 @@ const { MockBrowserWindow, mockMenuPopup } = vi.hoisted(() => {
 
   class MockBrowserWindow extends EE {
     readonly webContents = new MockWC()
+    readonly options: Electron.BrowserWindowConstructorOptions | undefined
     visible = false
     focused = true
     minimized = false
@@ -56,8 +57,9 @@ const { MockBrowserWindow, mockMenuPopup } = vi.hoisted(() => {
       this.emit('closed')
     })
 
-    constructor() {
+    constructor(options?: Electron.BrowserWindowConstructorOptions) {
       super()
+      this.options = options
       createdWindows.push(this)
     }
   }
@@ -714,5 +716,60 @@ describe('buildBookmarkOverflowMenuPayload', () => {
       true,
     )
     expect(canAddCurrentPageToTopBar(sampleList, 'about:blank')).toBe(false)
+  })
+})
+
+describe('BookmarkOverflowMenuWindow platform minimizable workaround', () => {
+  it('sets minimizable: true on win32 and false on darwin to avoid Chromium DComp software fallback', () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      const parentWin = new MockBrowserWindow()
+      parentWin.visible = true
+      const winMenu = new BookmarkOverflowMenuWindow({
+        preloadDir: 'C:/preload',
+        rendererDir: 'C:/renderer',
+      })
+      winMenu.open({
+        parent: parentWin as unknown as Electron.BaseWindow,
+        payload: makeSamplePayload(),
+        anchorX: 780,
+        anchorY: 64,
+        alignRight: true,
+        callbacks: {
+          onActivateBookmark: vi.fn(),
+          onOpenBookmarkManager: vi.fn(),
+          onToggleLayoutRow: vi.fn(),
+          onToggleLayoutOrder: vi.fn(),
+        },
+      })
+      expect(createdWindows[createdWindows.length - 1]?.options?.minimizable).toBe(true)
+      winMenu.dispose()
+
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const parentMac = new MockBrowserWindow()
+      parentMac.visible = true
+      const macMenu = new BookmarkOverflowMenuWindow({
+        preloadDir: '/preload',
+        rendererDir: '/renderer',
+      })
+      macMenu.open({
+        parent: parentMac as unknown as Electron.BaseWindow,
+        payload: makeSamplePayload(),
+        anchorX: 780,
+        anchorY: 64,
+        alignRight: true,
+        callbacks: {
+          onActivateBookmark: vi.fn(),
+          onOpenBookmarkManager: vi.fn(),
+          onToggleLayoutRow: vi.fn(),
+          onToggleLayoutOrder: vi.fn(),
+        },
+      })
+      expect(createdWindows[createdWindows.length - 1]?.options?.minimizable).toBe(false)
+      macMenu.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 })
