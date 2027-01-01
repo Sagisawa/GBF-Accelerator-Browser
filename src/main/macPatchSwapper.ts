@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -250,7 +251,7 @@ export function buildMacPortableSwapScript(): string {
     '',
     'cleanup_and_rollback() {',
     '  exit_code=$?',
-    '  set +e',
+    '  set +eu',
     '  if [ "$exit_code" -ne 0 ]; then',
     '    echo "macOS portable update failed with exit code $exit_code"',
     '    if [ "$SWAP_STARTED" -eq 1 ] && [ -d "$BACKUP_DIR" ]; then',
@@ -268,7 +269,7 @@ export function buildMacPortableSwapScript(): string {
     '        /usr/bin/rsync -a --delete "$BACKUP_DIR/_CodeSignature/" "$SIG_DIR/"',
     '      fi',
     '    fi',
-    '    log_dir="$HOME/Library/Logs"',
+    '    log_dir="${HOME:-/tmp}/Library/Logs"',
     '    /bin/mkdir -p "$log_dir" 2>/dev/null || true',
     '    err_log="$log_dir/gbf-mac-update-error.log"',
     '    {',
@@ -350,6 +351,7 @@ export function buildMacPortableSwapScript(): string {
     '/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE_DIR"',
     '',
     'SWAP_STARTED=0',
+    '/usr/bin/touch "$APP_BUNDLE_DIR" 2>/dev/null || true',
     '/usr/bin/open -n "$APP_BUNDLE_DIR"',
     '/bin/rm -rf "$STAGING_DIR" 2>/dev/null || true',
     '',
@@ -361,9 +363,9 @@ export function launchMacPortableSwapper(options: MacPortableSwapperOptions): st
   const scriptContent = buildMacPortableSwapScript()
   const scriptPath = path.join(
     os.tmpdir(),
-    `gbf-mac-update-${options.pid}-${Date.now()}.sh`,
+    `gbf-mac-update-${options.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.sh`,
   )
-  fs.writeFileSync(scriptPath, scriptContent, { encoding: 'utf8', mode: 0o700 })
+  fs.writeFileSync(scriptPath, scriptContent, { encoding: 'utf8', mode: 0o700, flag: 'wx' })
 
   const args = [
     scriptPath,
@@ -382,6 +384,7 @@ export function launchMacPortableSwapper(options: MacPortableSwapperOptions): st
       detached: true,
       stdio: 'ignore',
     })
+    child.on?.('error', () => {})
     if (!child.pid) {
       throw new Error('Failed to launch macOS portable updater (missing child PID)')
     }

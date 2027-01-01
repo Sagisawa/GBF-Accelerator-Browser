@@ -2665,7 +2665,9 @@ describe('UpdaterManager macOS universal layered updates', () => {
   it('probes darwin manifest on writable .app, hides manifest from direct links, returns .dmg URL, and launches mac swapper', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'updater-mac-patch-'))
     const downloadsDir = path.join(tmpDir, 'downloads')
-    const stagedResourcesDir = path.join(tmpDir, '_update_staging', 'rebuilt', 'resources')
+    const mockStagingDir = '/tmp/updater-mac-patch/_update_staging'
+    const mockUnpackedDir = `${mockStagingDir}/rebuilt`
+    const mockStagedResourcesDir = `${mockUnpackedDir}/resources`
     const asarHeaderSha = 'e'.repeat(64)
     const launchMacSpy = vi.fn(() => '/tmp/gbf-mac-update.sh')
     const beforeShutdownSpy = vi.fn(async () => {})
@@ -2674,15 +2676,15 @@ describe('UpdaterManager macOS universal layered updates', () => {
       staged: {
         platform: 'darwin' as const,
         targetDir: macBundleDir,
-        unpackedDir: path.join(tmpDir, '_update_staging', 'rebuilt'),
-        stagingDir: path.join(tmpDir, '_update_staging'),
+        unpackedDir: mockUnpackedDir,
+        stagingDir: mockStagingDir,
         exeName: macExeName,
         patchMode: 'resources-only' as const,
         appVersion: '1.9.0',
         engineRelPath: 'engine/Chrome',
         asarHeaderSha256: asarHeaderSha,
       },
-      downloadedFilePath: path.join(stagedResourcesDir, 'app.asar'),
+      downloadedFilePath: `${mockStagedResourcesDir}/app.asar`,
       totalBytes: 1_234_567,
     }))
 
@@ -2758,8 +2760,8 @@ describe('UpdaterManager macOS universal layered updates', () => {
       expect(launchMacSpy).toHaveBeenCalledWith({
         pid: process.pid,
         appBundleDir: macBundleDir,
-        stagedResourcesDir,
-        stagingDir: path.join(tmpDir, '_update_staging'),
+        stagedResourcesDir: mockStagedResourcesDir,
+        stagingDir: mockStagingDir,
         exeName: macExeName,
         engineRelPath: 'engine/Chrome',
         appVersion: '1.9.0',
@@ -3005,7 +3007,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
         staged: {
           platform: 'darwin',
           targetDir: macBundleDir,
-          unpackedDir: path.join(tmpDir, 'rebuilt'),
+          unpackedDir: '/tmp/updater-mac-reset/rebuilt',
           stagingDir: `${macBundleDir}/Contents/Resources/_bad`,
           exeName: macExeName,
           patchMode: 'resources-only',
@@ -3013,7 +3015,7 @@ describe('UpdaterManager macOS universal layered updates', () => {
           engineRelPath: 'engine/Chrome',
           asarHeaderSha256: 'a'.repeat(64),
         },
-        downloadedFilePath: path.join(tmpDir, 'app.asar'),
+        downloadedFilePath: '/tmp/updater-mac-reset/app.asar',
         totalBytes: 100,
       }),
       fetchFn: (async (url: string | URL | Request) => {

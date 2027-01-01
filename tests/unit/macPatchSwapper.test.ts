@@ -220,6 +220,8 @@ describe('macPatchSwapper', () => {
     expect(script).toContain('$BACKUP_DIR/MacOS/$EXE_NAME')
     expect(script).toContain('$BACKUP_DIR/_CodeSignature')
     expect(script).toContain('$BACKUP_DIR/Resources')
+    expect(script).toContain('set +eu')
+    expect(script).toContain('log_dir="${HOME:-/tmp}/Library/Logs"')
     expect(script).toContain('gbf-mac-update-error.log')
     const trapIdx = script.indexOf('trap cleanup_and_rollback EXIT')
     const mkdirIdx = script.indexOf('/bin/mkdir -p "$STAGING_DIR"')
@@ -229,13 +231,15 @@ describe('macPatchSwapper', () => {
     expect(execIdx).toBeGreaterThan(mkdirIdx)
     const verifyIdx = script.indexOf('/usr/bin/codesign --verify --deep --strict "$APP_BUNDLE_DIR"')
     const disarmIdx = script.indexOf('SWAP_STARTED=0', verifyIdx)
+    const touchIdx = script.indexOf('/usr/bin/touch "$APP_BUNDLE_DIR" 2>/dev/null || true', disarmIdx)
     const openIdx = script.indexOf('/usr/bin/open -n "$APP_BUNDLE_DIR"')
     expect(verifyIdx).toBeGreaterThan(0)
     expect(disarmIdx).toBeGreaterThan(verifyIdx)
-    expect(openIdx).toBeGreaterThan(disarmIdx)
+    expect(touchIdx).toBeGreaterThan(disarmIdx)
+    expect(openIdx).toBeGreaterThan(touchIdx)
   })
 
-  it('cleans up temporary swap script when spawn fails or returns no PID', () => {
+  it('cleans up temporary swap script and attaches error listener when spawn fails or returns no PID', () => {
     const valid = {
       pid: 987654,
       appBundleDir: '/Applications/GBF Accelerator Browser.app',
@@ -250,8 +254,10 @@ describe('macPatchSwapper', () => {
     const before = new Set(
       fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('gbf-mac-update-987654-')),
     )
-    spawnMock.mockImplementationOnce(() => ({ pid: undefined, unref: vi.fn() }))
+    const onSpy = vi.fn()
+    spawnMock.mockImplementationOnce(() => ({ pid: undefined, on: onSpy, unref: vi.fn() }))
     expect(() => launchMacPortableSwapper(valid)).toThrow(/missing child PID/)
+    expect(onSpy).toHaveBeenCalledWith('error', expect.any(Function))
     const afterMissingPid = fs
       .readdirSync(os.tmpdir())
       .filter((name) => name.startsWith('gbf-mac-update-987654-') && !before.has(name))

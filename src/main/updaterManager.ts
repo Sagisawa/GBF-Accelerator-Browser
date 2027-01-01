@@ -793,7 +793,7 @@ export class UpdaterManager {
       options.isMacBundlePatchableFn ??
       ((appBundleDir, exeName) =>
         isMacAppBundlePatchable(appBundleDir, exeName, {
-          existsSyncFn: this.fsExistsSyncFn,
+          ...(options.fsExistsSync ? { existsSyncFn: options.fsExistsSync } : {}),
           ...(options.isDirWritableFn ? { accessWritableFn: options.isDirWritableFn } : {}),
         }))
 
@@ -2134,7 +2134,7 @@ export class UpdaterManager {
           const macSwapperOpts = {
             pid: process.pid,
             appBundleDir: staged.targetDir,
-            stagedResourcesDir: path.join(staged.unpackedDir, 'resources'),
+            stagedResourcesDir: path.posix.join(staged.unpackedDir, 'resources'),
             stagingDir: staged.stagingDir,
             exeName: staged.exeName,
             engineRelPath: staged.engineRelPath,

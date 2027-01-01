@@ -240,27 +240,30 @@ describe('ZIP validation entry points', () => {
     expect(fs.existsSync(destDir)).toBe(true)
   })
 
-  it('invokes /usr/bin/unzip on darwin for non-empty archives', async () => {
-    const dir = makeTempDir()
-    const srcDir = path.join(dir, 'src')
-    const zipPath = path.join(dir, 'layer.zip')
-    const destDir = path.join(dir, 'dest')
-    fs.mkdirSync(srcDir, { recursive: true })
-    fs.writeFileSync(path.join(srcDir, 'a.txt'), 'hello')
-    const { writeZipWithPosixPaths } = await import('../../scripts/build-portable-layers.mjs')
-    writeZipWithPosixPaths(srcDir, zipPath, 'darwin')
-    const calls: Array<{ file: string; args: readonly string[] }> = []
-    await extractValidatedLayerZip({
-      zipPath,
-      destDir,
-      platform: 'darwin',
-      execFileFn: async (file, args) => {
-        calls.push({ file, args })
-        return { stdout: '', stderr: '' }
-      },
-    })
-    expect(calls).toEqual([{ file: '/usr/bin/unzip', args: ['-q', '-o', zipPath, '-d', destDir] }])
-  })
+  it.runIf(process.platform === 'darwin')(
+    'invokes /usr/bin/unzip on darwin for non-empty archives',
+    async () => {
+      const dir = makeTempDir()
+      const srcDir = path.join(dir, 'src')
+      const zipPath = path.join(dir, 'layer.zip')
+      const destDir = path.join(dir, 'dest')
+      fs.mkdirSync(srcDir, { recursive: true })
+      fs.writeFileSync(path.join(srcDir, 'a.txt'), 'hello')
+      const { writeZipWithPosixPaths } = await import('../../scripts/build-portable-layers.mjs')
+      writeZipWithPosixPaths(srcDir, zipPath, 'darwin')
+      const calls: Array<{ file: string; args: readonly string[] }> = []
+      await extractValidatedLayerZip({
+        zipPath,
+        destDir,
+        platform: 'darwin',
+        execFileFn: async (file, args) => {
+          calls.push({ file, args })
+          return { stdout: '', stderr: '' }
+        },
+      })
+      expect(calls).toEqual([{ file: '/usr/bin/unzip', args: ['-q', '-o', zipPath, '-d', destDir] }])
+    },
+  )
 
   it('aborts before wiping destDir when AbortSignal is already aborted', async () => {
     const dir = makeTempDir()

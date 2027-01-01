@@ -84,23 +84,30 @@ function writeAllSync(fd, buffer) {
   }
 }
 
-function hasAnyFileSync(dirPath) {
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true })
-  for (const entry of entries) {
-    const fullPath = path.join(dirPath, entry.name)
-    if (entry.isDirectory()) {
-      if (hasAnyFileSync(fullPath)) return true
-      continue
+function collectSortedRelativeFiles(rootDir) {
+  const relFiles = []
+  const walk = (absDir, prefix) => {
+    const entries = fs.readdirSync(absDir, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )
+    for (const entry of entries) {
+      const fullPath = path.join(absDir, entry.name)
+      const relPosix = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory()) {
+        walk(fullPath, relPosix)
+        continue
+      }
+      relFiles.push(relPosix)
     }
-    return true
   }
-  return false
+  walk(rootDir, '')
+  return relFiles
 }
 
 /**
- * Creates a ZIP archive with explicit POSIX `/` entry names and no directory entries.
- * Uses `EMPTY_ZIP_BUFFER` for empty layers, `/usr/bin/zip` on macOS (preserving mode bits),
- * and .NET `ZipArchive` via environment variables on Windows.
+ * Creates a ZIP archive with deterministic, sorted POSIX `/` entry names and no directory entries.
+ * Uses `EMPTY_ZIP_BUFFER` for empty layers, `/usr/bin/zip -y -D -q -X -@` on macOS (preserving
+ * mode bits and refusing symlink dereference), and .NET `ZipArchive` via env vars on Windows.
  */
 export function writeZipWithPosixPaths(srcDir, zipPath, platform = process.platform) {
   const resolvedSrc = path.resolve(srcDir)
@@ -108,16 +115,18 @@ export function writeZipWithPosixPaths(srcDir, zipPath, platform = process.platf
   fs.rmSync(resolvedZip, { force: true })
   fs.mkdirSync(path.dirname(resolvedZip), { recursive: true })
 
-  if (!hasAnyFileSync(resolvedSrc)) {
+  const relFiles = collectSortedRelativeFiles(resolvedSrc)
+  if (relFiles.length === 0) {
     fs.writeFileSync(resolvedZip, EMPTY_ZIP_BUFFER)
     return
   }
 
   if (platform === 'darwin') {
-    execFileSync('/usr/bin/zip', ['-r', '-D', '-q', '-X', resolvedZip, '.'], {
+    execFileSync('/usr/bin/zip', ['-y', '-D', '-q', '-X', '-@', resolvedZip], {
       cwd: resolvedSrc,
+      input: `${relFiles.join('\n')}\n`,
       timeout: 180_000,
-      stdio: 'pipe',
+      stdio: ['pipe', 'pipe', 'pipe'],
     })
     return
   }

@@ -947,7 +947,7 @@ async function extractZipWithFallback(options: {
   }
   // Never hand an unparsed archive to an extraction tool: reject traversal, symlinks,
   // oversized expansions and malformed directories first.
-  const { entryNames } = inspectZipCentralDirectory(options.zipPath, { fsImpl: fs })
+  const { entryNames } = inspectZipCentralDirectory(options.zipPath, { fsImpl: rawFs })
   await rawFs.promises.rm(options.destDir, { recursive: true, force: true })
   await rawFs.promises.mkdir(options.destDir, { recursive: true })
 
