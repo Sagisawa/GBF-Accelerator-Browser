@@ -762,13 +762,10 @@ export class GameSurfaceOverlay {
     )
     this.bookmarkStripWidthPx = payload.stripWidthPx ?? this.bookmarkStripWidthPx
     this.bookmarkPosition = clonedState.config.position
+    this.sendBookmarkState(payload)
     if (this.isBookmarkStripOnlyMode() && this.lastClipBounds) {
       const prevBounds = this.lastHostBounds
-      const nextBounds = this.computeBookmarkStripBounds(
-        this.lastClipBounds,
-        this.bookmarkStripWidthPx,
-        this.bookmarkPosition,
-      )
+      const nextBounds = this.computeTargetHostBounds(this.lastClipBounds)
       this.updateHostBounds(nextBounds)
       if (prevBounds && !this.boundsEqual(prevBounds, nextBounds)) {
         this.host.resetIpcCursorForwardCache()
@@ -777,7 +774,6 @@ export class GameSurfaceOverlay {
         }
       }
     }
-    this.sendBookmarkState(payload)
   }
 
   private hideBookmarkLayer(): void {

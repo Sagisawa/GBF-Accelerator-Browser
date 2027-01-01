@@ -154,9 +154,6 @@ export class TabOverflowMenuWindow {
     this.lastTheme = options.theme
 
     const win = this.ensureWindow()
-    if (typeof win.isMinimized === 'function' && win.isMinimized() && typeof win.restore === 'function') {
-      win.restore()
-    }
     win.setBounds({ x, y, width, height })
 
     if (this.isLoaded) {
@@ -170,6 +167,13 @@ export class TabOverflowMenuWindow {
         theme: options.theme,
         visible: true,
       })
+      if (
+        typeof win.isMinimized === 'function' &&
+        win.isMinimized() &&
+        typeof win.restore === 'function'
+      ) {
+        win.restore()
+      }
       win.show()
       win.focus()
       return

@@ -235,9 +235,6 @@ export class BookmarkOverflowMenuWindow {
     }
 
     const win = this.ensureWindow()
-    if (typeof win.isMinimized === 'function' && win.isMinimized() && typeof win.restore === 'function') {
-      win.restore()
-    }
     this.applyWindowBounds(win, options.parent, visualHeight)
 
     const payloadWithSide: BookmarkOverflowRenderPayload = {
@@ -601,11 +598,22 @@ export class BookmarkOverflowMenuWindow {
     this.sendRenderPayload(win, payloadWithMeta)
   }
 
+  private restoreIfMinimized(win: BrowserWindow): void {
+    if (
+      typeof win.isMinimized === 'function' &&
+      win.isMinimized() &&
+      typeof win.restore === 'function'
+    ) {
+      win.restore()
+    }
+  }
+
   private revealWindow(win: BrowserWindow, seq: number): void {
     this.clearRevealTimer()
     if (typeof win.setOpacity === 'function') {
       this.isAwaitingReveal = true
       win.setOpacity(REVEAL_HIDDEN_OPACITY)
+      this.restoreIfMinimized(win)
       win.show()
       win.focus()
       this.revealTimer = setTimeout(() => {
@@ -619,6 +627,7 @@ export class BookmarkOverflowMenuWindow {
       return
     }
     this.isAwaitingReveal = false
+    this.restoreIfMinimized(win)
     win.show()
     win.focus()
   }
