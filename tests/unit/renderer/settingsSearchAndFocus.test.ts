@@ -163,11 +163,21 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
       profiles: [],
       currentProfileId: DEFAULT_PROFILE_ID,
       isMac: false,
+      isWindows: true,
       isGreeEntry: false,
       engineConnected: true,
       displayProfileName: (p) => p.name,
     })
     expect(winItems.some((item) => item.id === 'sec-trackpad-swipe')).toBe(false)
+    const dcompHits = filterQuickSearchItems(winItems, 'dcomp')
+    expect(dcompHits[0]).toMatchObject({
+      id: 'sec-overlay-compat',
+      subTab: 'extensions',
+      sectionAnchor: 'overlay-compat',
+    })
+    expect(filterQuickSearchItems(winItems, '黑屏').some((item) => item.id === 'sec-overlay-compat')).toBe(true)
+    expect(filterQuickSearchItems(winItems, '黑屏').some((item) => item.id === 'sec-window')).toBe(false)
+    expect(items.some((item) => item.id === 'sec-overlay-compat')).toBe(false)
   })
 
   it('resolves every quick-search label and description to real localized text in zh/en/ja', () => {
@@ -177,6 +187,7 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
         profiles: [],
         currentProfileId: DEFAULT_PROFILE_ID,
         isMac: true,
+        isWindows: true,
         isGreeEntry: true,
         engineConnected: true,
         displayProfileName: (p) => p.name,

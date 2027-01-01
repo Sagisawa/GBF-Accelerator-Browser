@@ -598,11 +598,22 @@ export class BookmarkOverflowMenuWindow {
     this.sendRenderPayload(win, payloadWithMeta)
   }
 
+  private restoreIfMinimized(win: BrowserWindow): void {
+    if (
+      typeof win.isMinimized === 'function' &&
+      win.isMinimized() &&
+      typeof win.restore === 'function'
+    ) {
+      win.restore()
+    }
+  }
+
   private revealWindow(win: BrowserWindow, seq: number): void {
     this.clearRevealTimer()
     if (typeof win.setOpacity === 'function') {
       this.isAwaitingReveal = true
       win.setOpacity(REVEAL_HIDDEN_OPACITY)
+      this.restoreIfMinimized(win)
       win.show()
       win.focus()
       this.revealTimer = setTimeout(() => {
@@ -616,6 +627,7 @@ export class BookmarkOverflowMenuWindow {
       return
     }
     this.isAwaitingReveal = false
+    this.restoreIfMinimized(win)
     win.show()
     win.focus()
   }
@@ -725,7 +737,11 @@ export class BookmarkOverflowMenuWindow {
       transparent: true,
       resizable: false,
       movable: false,
-      minimizable: false,
+      // Keep `minimizable: true` on Windows: Electron 45.8.3 / Chromium 156 flips the
+      // whole process from `gpu_compositing: enabled` to `disabled_software` (`webgl:
+      // enabled_readback`) under `--disable-direct-composition` when a focusable
+      // frameless transparent popup sets `minimizable: false`.
+      minimizable: process.platform === 'win32',
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
@@ -751,6 +767,11 @@ export class BookmarkOverflowMenuWindow {
     win.on('blur', () => {
       if (this.isOpen && !this.isContextMenuOpen) {
         this.close({ focusParent: false, fromBlur: true })
+      }
+    })
+    win.on('minimize', () => {
+      if (this.win === win && this.isOpen) {
+        this.close({ focusParent: false })
       }
     })
     if (typeof win.webContents.on === 'function') {

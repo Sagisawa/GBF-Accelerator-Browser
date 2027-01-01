@@ -183,3 +183,21 @@ export function isMacOcclusionHideEvent(
   if (typeof win.isMinimized === 'function' && win.isMinimized()) return false
   return true
 }
+
+/**
+ * Under `electron-vite dev`, closing the Electron child immediately tears down the Vite renderer
+ * server (`ELECTRON_RENDERER_URL`), while `app.relaunch()` inherits that dead URL and leaves the
+ * shell/tool panels blank. When a built `out/renderer/index.html` exists, drop the env var before
+ * `app.relaunch()` so the restarted process falls back cleanly to local `file://` renderer assets.
+ */
+export function stripDevRendererUrlForRelaunch(options: {
+  isPackaged: boolean
+  env: NodeJS.ProcessEnv
+  hasBuiltRendererIndex: boolean
+}): boolean {
+  if (options.isPackaged || !options.env.ELECTRON_RENDERER_URL || !options.hasBuiltRendererIndex) {
+    return false
+  }
+  delete options.env.ELECTRON_RENDERER_URL
+  return true
+}

@@ -469,6 +469,10 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     return window.gbfShell.openAppRepo()
   }
 
+  async function restartApp(): Promise<void> {
+    await window.gbfShell?.restartApp?.()
+  }
+
   async function openFeedbackTarget(target: FeedbackOpenTarget): Promise<FeedbackOpenResult> {
     return window.gbfShell.openFeedbackTarget(target)
   }
@@ -773,6 +777,7 @@ export function createLayoutSettingsActions(ctx: LayoutSettingsActionsContext) {
     loadQuickSiteFavicons,
     openEngineConsole,
     openAppRepo,
+    restartApp,
     openFeedbackTarget,
     copyFeedbackEnvSummary,
     copyFeedbackContact,

@@ -78,6 +78,7 @@ export type WindowSettingsKey =
   | 'windowAutoSnapEnabled'
   | 'windowOpacity'
   | 'windowOpacityOnlyWhenUnfocused'
+  | 'disableDirectComposition'
   | 'toolPanelAttachment'
 
 export type InputSettingsKey =
@@ -231,6 +232,48 @@ export function sanitizeWindowOpacity(raw: unknown): number {
   return clampWindowOpacity(raw)
 }
 
+/**
+ * Extracts the Windows build number from `os.release()` (e.g. `10.0.19045` -> `19045`,
+ * `10.0.26200` -> `26200`), returning `null` when unavailable or malformed.
+ */
+export function parseWindowsBuildNumber(osRelease?: string): number | null {
+  if (typeof osRelease !== 'string') return null
+  const match = /^\d+\.\d+\.(\d+)/.exec(osRelease.trim())
+  if (!match) return null
+  const build = Number(match[1])
+  if (!Number.isInteger(build) || build <= 0) return null
+  return build
+}
+
+/**
+ * Scheme B default: disable DirectComposition out of the box on Windows 10 (build < 22000)
+ * where DWM + partial swap drops alpha on transparent overlays, while keeping Windows 11 and
+ * non-Windows platforms at their native default (`false`).
+ */
+export function defaultDisableDirectComposition(
+  platform?: NodeJS.Platform,
+  osRelease?: string,
+): boolean {
+  if (getRuntimePlatform(platform) !== 'win32' || typeof osRelease !== 'string') return false
+  const majorMatch = /^(\d+)\./.exec(osRelease.trim())
+  if (!majorMatch || Number(majorMatch[1]) !== 10) return false
+  const build = parseWindowsBuildNumber(osRelease)
+  return build !== null && build < 22000
+}
+
+/**
+ * Windows-only setting: forced `false` outside win32 so imported configs or mocks never leave
+ * an inactive compatibility switch enabled on macOS/Linux.
+ */
+export function sanitizeDisableDirectComposition(
+  raw: unknown,
+  platform?: NodeJS.Platform,
+  osRelease?: string,
+): boolean {
+  if (getRuntimePlatform(platform) !== 'win32') return false
+  return typeof raw === 'boolean' ? raw : defaultDisableDirectComposition(platform, osRelease)
+}
+
 export function sanitizeAppTheme(raw: unknown): AppTheme {
   return raw === 'dark' ? 'dark' : 'light'
 }
@@ -329,13 +372,22 @@ type ExpectedFieldGroup<K extends AppSettingsPersistedFieldKey> = K extends
 type ExpectedFieldPatchable<K extends AppSettingsPersistedFieldKey> =
   K extends NonPatchableAppSettingsKey ? false : true | undefined
 
+export interface AppSettingsEnvContext {
+  platform?: NodeJS.Platform
+  osRelease?: string
+}
+
 interface AppSettingsFieldSpec<K extends AppSettingsPersistedFieldKey> {
   group: ExpectedFieldGroup<K>
   /** Allowed in renderer/shell `patchSettingsGroup` IPC payloads (defaults to true). */
   patchable?: ExpectedFieldPatchable<K>
   /** Included in user-facing config backup export/import (defaults to true). */
   exportable?: boolean
-  sanitize: (raw: unknown, fallback: AppSettings[K], platform?: NodeJS.Platform) => AppSettings[K]
+  sanitize: (
+    raw: unknown,
+    fallback: AppSettings[K],
+    env?: AppSettingsEnvContext,
+  ) => AppSettings[K]
   clone?: (value: AppSettings[K]) => AppSettings[K]
   equal?: (a: AppSettings[K], b: AppSettings[K]) => boolean
   /** Optional predicate restricting which raw backup values may overwrite current settings on import. */
@@ -410,6 +462,12 @@ export const APP_SETTINGS_FIELD_SPECS: {
     sanitize: (raw) => sanitizeWindowOpacity(raw),
   },
   windowOpacityOnlyWhenUnfocused: booleanFieldSpec('window'),
+  disableDirectComposition: {
+    group: 'window',
+    exportable: false,
+    sanitize: (raw, _fallback, env) =>
+      sanitizeDisableDirectComposition(raw, env?.platform, env?.osRelease),
+  },
   toolPanelAttachment: {
     group: 'window',
     sanitize: (raw) => sanitizeToolPanelAttachment(raw),
@@ -419,7 +477,7 @@ export const APP_SETTINGS_FIELD_SPECS: {
   raidIdAutoPasteEnabled: booleanFieldSpec('input'),
   trackpadSwipeEnabled: {
     group: 'input',
-    sanitize: (raw, _fallback, platform) => sanitizeTrackpadSwipeEnabled(raw, platform),
+    sanitize: (raw, _fallback, env) => sanitizeTrackpadSwipeEnabled(raw, env?.platform),
     importAccepts: (raw) => typeof raw === 'boolean',
   },
   trackpadSwipeBackDirection: {
@@ -521,10 +579,14 @@ for (const key of PERSISTED_FIELD_KEYS) {
   }
 }
 
-export function createDefaultAppSettings(platform?: NodeJS.Platform): AppSettings {
+export function createDefaultAppSettings(
+  platform?: NodeJS.Platform,
+  osRelease?: string,
+): AppSettings {
   return {
     ...DEFAULT_APP_SETTINGS,
     trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(platform),
+    disableDirectComposition: defaultDisableDirectComposition(platform, osRelease),
     bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
     bossKeyRegistered: false,
     bossKeyError: null,
@@ -541,14 +603,14 @@ function sanitizeField(
   key: AppSettingsPersistedFieldKey,
   raw: unknown,
   fallback: unknown,
-  platform?: NodeJS.Platform,
+  env?: AppSettingsEnvContext,
 ): unknown {
   const fn = APP_SETTINGS_FIELD_SPECS[key].sanitize as (
     rawVal: unknown,
     fallbackVal: unknown,
-    platformOverride?: NodeJS.Platform,
+    envOverride?: AppSettingsEnvContext,
   ) => unknown
-  return fn(raw, fallback, platform)
+  return fn(raw, fallback, env)
 }
 
 function cloneField(key: AppSettingsPersistedFieldKey, value: unknown): unknown {
@@ -595,9 +657,9 @@ export function serializePersistedAppSettings(settings: AppSettings): PersistedA
 
 export function sanitizeAppSettings(
   raw: unknown,
-  options?: { platform?: NodeJS.Platform },
+  options?: AppSettingsEnvContext,
 ): AppSettings {
-  const defaults = createDefaultAppSettings(options?.platform)
+  const defaults = createDefaultAppSettings(options?.platform, options?.osRelease)
   if (!raw || typeof raw !== 'object') {
     return defaults
   }
@@ -609,7 +671,7 @@ export function sanitizeAppSettings(
   } as Record<string, unknown>
 
   for (const key of PERSISTED_FIELD_KEYS) {
-    out[key] = sanitizeField(key, obj[key], defaults[key], options?.platform)
+    out[key] = sanitizeField(key, obj[key], defaults[key], options)
   }
 
   const topToolbar = sanitizeTopToolbarConfig(obj.topToolbar, {
@@ -642,7 +704,7 @@ const LEGACY_TOOLBAR_FLAG_KEYS = new Set<AppSettingsPersistedFieldKey>([
 export function applyAppSettingsFieldPatch(
   current: AppSettings,
   patch: Partial<Pick<AppSettings, AppSettingsPersistedFieldKey>>,
-  options?: { platform?: NodeJS.Platform },
+  options?: AppSettingsEnvContext,
 ): { next: AppSettings; changedKeys: Set<AppSettingsPersistedFieldKey> } {
   const changedKeys = new Set<AppSettingsPersistedFieldKey>()
   const patchObj = patch as Record<string, unknown>
@@ -661,7 +723,7 @@ export function applyAppSettingsFieldPatch(
     const rawVal = patchObj[key]
     if (rawVal === undefined) continue
     const prevVal = current[key]
-    const nextVal = sanitizeField(key, rawVal, prevVal, options?.platform)
+    const nextVal = sanitizeField(key, rawVal, prevVal, options)
     if (!isFieldEqual(key, prevVal, nextVal)) {
       ensureDraft()[key] = nextVal
       changedKeys.add(key)
@@ -746,7 +808,12 @@ export function pickAppSettingsGroupPatch<G extends AppSettingsGroupName>(
 
 export type ExportableAppSettings = Omit<
   AppSettings,
-  'onboardingCompleted' | 'ignoredUpdateVersion' | 'debugMode' | 'bossKeyRegistered' | 'bossKeyError'
+  | 'onboardingCompleted'
+  | 'ignoredUpdateVersion'
+  | 'debugMode'
+  | 'disableDirectComposition'
+  | 'bossKeyRegistered'
+  | 'bossKeyError'
 >
 
 /**
@@ -768,9 +835,9 @@ export function extractExportableAppSettings(
  */
 export function extractImportedAppSettingsPatch(
   raw: Record<string, unknown>,
-  options?: { platform?: NodeJS.Platform },
+  options?: AppSettingsEnvContext,
 ): AppSettingsPatch {
-  const defaults = createDefaultAppSettings(options?.platform)
+  const defaults = createDefaultAppSettings(options?.platform, options?.osRelease)
   const patch: Record<string, unknown> = {}
   for (const key of PERSISTED_FIELD_KEYS) {
     if (key === 'topToolbar') continue
@@ -780,7 +847,7 @@ export function extractImportedAppSettingsPatch(
     if (val === undefined) continue
     if (spec.importAccepts && !spec.importAccepts(val)) continue
     // Sanitizers for all object/array fields already return fresh isolated copies.
-    patch[key] = sanitizeField(key, val, defaults[key], options?.platform)
+    patch[key] = sanitizeField(key, val, defaults[key], options)
   }
   if (raw.topToolbar !== undefined) {
     patch.topToolbar = sanitizeTopToolbarConfig(raw.topToolbar, {

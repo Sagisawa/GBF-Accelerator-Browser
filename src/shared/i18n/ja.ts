@@ -580,6 +580,15 @@ export const ja: TranslationSchema = {
       holdingHint: 'そのまま長押しして現在ページを保存...',
       toolbarOverflowTip: 'ほか {count} 件の固定ボタン（クリックでメニューを開く）',
     },
+    overlayCompat: {
+      title: '透過オーバーレイ互換（Windows）',
+      badge: '互換',
+      ariaLabel: '透過オーバーレイ互換モード（DirectComposition を無効化）',
+      description: 'DirectComposition を無効化し、GPU ハードウェアアクセラレーションを維持しつつ栞や浮遊ボタンの黒画面・ちらつきを防ぎます。Windows 10 では既定でオン、Windows 11 ではオフ。変更後は再起動が必要です。',
+      restartNotice: '変更はアプリの再起動後に反映されます。',
+      restartBtn: '今すぐ再起動',
+      cliNotice: '起動引数 --disable-direct-composition により強制的に有効化されています。戻すにはショートカットから引数を削除して再起動してください。',
+    },
     raidAnim: {
       title: '展開アニメーション省略',
       badge: '実験的',

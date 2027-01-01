@@ -1035,6 +1035,12 @@ export interface AppSettings {
   windowOpacity: number
   /** When true, only apply `windowOpacity` while no window of this app is focused. */
   windowOpacityOnlyWhenUnfocused: boolean
+  /**
+   * Windows only: append `--disable-direct-composition` before `app.whenReady()` to prevent
+   * DWM transparent overlay blackouts/flicker while keeping full GPU acceleration enabled.
+   * Defaults to `true` on Windows 10 (build < 22000) and `false` on Windows 11 (build >= 22000).
+   */
+  disableDirectComposition: boolean
   /** Show an in-window top toast when an extension calls chrome.notifications.create/update. */
   extensionInGameToastEnabled: boolean
   /** Show a bottom-right desktop popup card when an extension calls chrome.notifications.create/update. */
@@ -1094,6 +1100,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   immersiveHandleOpacity: DEFAULT_IMMERSIVE_HANDLE_OPACITY,
   windowOpacity: DEFAULT_WINDOW_OPACITY,
   windowOpacityOnlyWhenUnfocused: false,
+  disableDirectComposition: false,
   extensionInGameToastEnabled: true,
   extensionDesktopNotificationEnabled: true,
   addressBarVisible: false,
@@ -1234,6 +1241,8 @@ export interface AppMeta {
   qqGroupNumber?: string
   ngaThreadUrl?: string
   platform?: NodeJS.Platform
+  directCompositionDisabled?: boolean
+  directCompositionDisabledByCli?: boolean
 }
 
 export interface OpenCompanionInput {

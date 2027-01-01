@@ -1156,10 +1156,12 @@ describe('GameSurfaceOverlay', () => {
       })
       await Promise.resolve()
 
+      // Floating ball hid -> host shrunk to bookmark strip starting at CLIP_BOUNDS.y + 34,
+      // so the stationary cursor maps to localY - 34 inside the narrowed strip window.
       expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true)
       expect(
         win.webContents.send.mock.calls.filter(([channel]) => channel === 'bookmark:overlayCursor'),
-      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: localX, y: localY }]])
+      ).toEqual([['bookmark:overlayCursor', { type: 'move', x: localX, y: localY - 34 }]])
 
       // Case 2: restore both with bookmark owning interactive state (ball interactive=false);
       // hiding bookmarks disarms temporarily and microtask resync hands control back to the ball.
@@ -1604,6 +1606,279 @@ describe('GameSurfaceOverlay', () => {
       expect(rebuiltPayload?.iconImages).toEqual({ [imgKey]: iconImage })
     } finally {
       surface.dispose()
+    }
+  })
+
+  it('shrinks host bounds in bookmark-only mode and expands/restores cleanly across floating-ball, gesture, companion, and crash transitions', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+    vi.useFakeTimers()
+
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    const bmStateLeft = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left' as const, size: 1 as const, followGameZoom: false, scale: 1 },
+    }
+    const bmStateRight = {
+      ...bmStateLeft,
+      config: { ...bmStateLeft.config, position: 'right' as const, size: 4 as const, customWidth: 100, scale: 1.5 },
+    }
+    const ballState = createDefaultFloatingBallState()
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+
+      // 1. Bookmark-only left strip: bounds shrink to stripWidth x (clipHeight - 34) with topSafeInsetPx: 0
+      surface.bookmarks.syncLayout({ visible: true, clipBounds: CLIP_BOUNDS, state: bmStateLeft })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      const stripBoundsLeft = { x: CLIP_BOUNDS.x, y: CLIP_BOUNDS.y + 34, width: 150, height: CLIP_BOUNDS.height - 34 }
+      expect(win.setBounds).toHaveBeenLastCalledWith(stripBoundsLeft)
+      expect(surface.bookmarks.getCurrentOverlayState()?.topSafeInsetPx).toBe(0)
+
+      // Hit-test accepts y=0 in strip-only mode because the HWND itself starts below the 34px top bar
+      win.webContents.send.mockClear()
+      cursorState.x = stripBoundsLeft.x + 12
+      cursorState.y = stripBoundsLeft.y + 2
+      winCursorWatchState.emit(parent)
+      expect(win.webContents.send).toHaveBeenLastCalledWith('bookmark:overlayCursor', {
+        type: 'move',
+        x: 12,
+        y: 2,
+      })
+
+      // 2. pushBookmarkState switching side and width updates narrowed host bounds (never clamped by old width)
+      surface.bookmarks.pushState(bmStateRight)
+      const rightWidth = 222
+      const stripBoundsRight = {
+        x: CLIP_BOUNDS.x + CLIP_BOUNDS.width - rightWidth,
+        y: CLIP_BOUNDS.y + 34,
+        width: rightWidth,
+        height: CLIP_BOUNDS.height - 34,
+      }
+      expect(win.setBounds).toHaveBeenLastCalledWith(stripBoundsRight)
+      expect(surface.bookmarks.getCurrentOverlayState()?.topSafeInsetPx).toBe(0)
+
+      // 3. Opening floating ball sends bookmark topSafeInsetPx: 34 BEFORE expanding to full clipBounds
+      win.webContents.send.mockClear()
+      win.setBounds.mockClear()
+      const callOrder: string[] = []
+      win.webContents.send.mockImplementation((channel: string, payload: { topSafeInsetPx?: number }) => {
+        if (channel === 'bookmark:stateChanged') {
+          callOrder.push(`bm:${payload.topSafeInsetPx}`)
+        }
+      })
+      win.setBounds.mockImplementation((rect: { x: number; y: number; width: number; height: number }) => {
+        callOrder.push(`bounds:${rect.width}x${rect.height}`)
+      })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(callOrder.slice(0, 2)).toEqual(['bm:34', `bounds:${CLIP_BOUNDS.width}x${CLIP_BOUNDS.height}`])
+      expect(surface.bookmarks.getCurrentOverlayState()?.topSafeInsetPx).toBe(34)
+
+      // 4. Hiding floating ball shrinks back to the right bookmark strip with topSafeInsetPx: 0
+      win.webContents.send.mockClear()
+      win.setBounds.mockClear()
+      surface.floatingBall.hideImmediate()
+      expect(win.setBounds).toHaveBeenLastCalledWith(stripBoundsRight)
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'bookmark:stateChanged',
+        expect.objectContaining({ overlayVisible: true, topSafeInsetPx: 0, stripWidthPx: rightWidth }),
+      )
+
+      // 5. Gesture triggered in bookmark-only mode expands to full clipBounds (topSafeInsetPx: 34),
+      //    then hiding gesture shrinks back to the bookmark strip (topSafeInsetPx: 0)
+      callOrder.length = 0
+      surface.gesture.showFrame(CLIP_BOUNDS, GESTURE_FRAME)
+      expect(callOrder.slice(0, 2)).toEqual(['bm:34', `bounds:${CLIP_BOUNDS.width}x${CLIP_BOUNDS.height}`])
+      win.webContents.send.mockClear()
+      win.setBounds.mockClear()
+      surface.gesture.hideImmediate()
+      expect(win.setBounds).toHaveBeenLastCalledWith(stripBoundsRight)
+      expect(win.webContents.send).toHaveBeenCalledWith(
+        'bookmark:stateChanged',
+        expect.objectContaining({ overlayVisible: true, topSafeInsetPx: 0 }),
+      )
+
+      // 6. Renderer crash/rebuild in bookmark-only mode restores strip bounds and topSafeInsetPx: 0
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      const rebuiltStripWin = createdWindows[createdWindows.length - 1]!
+      rebuiltStripWin.webContents.emit('did-finish-load')
+      await Promise.resolve()
+      expect(rebuiltStripWin.setBounds).toHaveBeenLastCalledWith(stripBoundsRight)
+      expect(rebuiltStripWin.webContents.send).toHaveBeenCalledWith(
+        'bookmark:stateChanged',
+        expect.objectContaining({ overlayVisible: true, topSafeInsetPx: 0 }),
+      )
+
+      // 7. Renderer crash/rebuild with bookmark + floating ball restores full clipBounds & topSafeInsetPx: 34
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      rebuiltStripWin.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 1 })
+      const rebuiltFullWin = createdWindows[createdWindows.length - 1]!
+      rebuiltFullWin.webContents.emit('did-finish-load')
+      await Promise.resolve()
+      expect(rebuiltFullWin.setBounds).toHaveBeenLastCalledWith(CLIP_BOUNDS)
+      expect(rebuiltFullWin.webContents.send).toHaveBeenCalledWith(
+        'bookmark:stateChanged',
+        expect.objectContaining({ overlayVisible: true, topSafeInsetPx: 34 }),
+      )
+    } finally {
+      surface.dispose()
+      vi.useRealTimers()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
+  })
+
+  it('keeps full height and y when shrinking companion window (topSafeInsetPx: 0) in bookmark-only mode', () => {
+    const parent = new MockOverlayBrowserWindow({})
+    const companionSurface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 0,
+    })
+    try {
+      companionSurface.init(parent as unknown as Electron.BrowserWindow)
+      companionSurface.bookmarks.syncLayout({
+        visible: true,
+        clipBounds: { x: 10, y: 20, width: 420, height: 600 },
+        state: {
+          list: DEFAULT_BOOKMARK_LIST,
+          config: { ...DEFAULT_BOOKMARK_CONFIG, enabled: true, position: 'left', size: 1, followGameZoom: false, scale: 1 },
+        },
+      })
+      const win = createdWindows[1]!
+      expect(win.setBounds).toHaveBeenLastCalledWith({ x: 10, y: 20, width: 150, height: 600 })
+      expect(companionSurface.bookmarks.getCurrentOverlayState()?.topSafeInsetPx).toBe(0)
+    } finally {
+      companionSurface.dispose()
+    }
+  })
+
+  it('resyncs strip cursor on syncBookmarkLayout resize and updates cached strip width when expanding floating ball', async () => {
+    const originalPlatform = process.platform
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+    winCursorWatchState.enabled = true
+
+    const parent = new MockOverlayBrowserWindow({})
+    parent.isFocused.mockReturnValue(true)
+    const surface = new GameSurfaceOverlay({
+      preloadDir: 'C:/app/preload',
+      rendererDir: 'C:/app/renderer',
+      topSafeInsetPx: 34,
+    })
+
+    const wideBookmarkState = {
+      list: DEFAULT_BOOKMARK_LIST,
+      config: {
+        ...DEFAULT_BOOKMARK_CONFIG,
+        enabled: true,
+        position: 'left' as const,
+        size: 4 as const,
+        customWidth: 100,
+        followGameZoom: false,
+        scale: 1.5,
+      },
+    }
+    const ballState = createDefaultFloatingBallState()
+
+    try {
+      surface.init(parent as unknown as Electron.BrowserWindow)
+      surface.bookmarks.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: wideBookmarkState,
+      })
+      const win = createdWindows[1]!
+      win.webContents.emit('did-finish-load')
+      await Promise.resolve()
+
+      // Seed stationary cursor inside both the original and shifted bookmark strips (x + 40)
+      cursorState.x = CLIP_BOUNDS.x + 40
+      cursorState.y = CLIP_BOUNDS.y + 34 + 20
+      winCursorWatchState.emit(parent)
+      win.webContents.send.mockClear()
+
+      // Shift clipBounds in strip-only mode -> resets cursor cache and re-emits stationary cursor
+      const shiftedBounds = { ...CLIP_BOUNDS, x: CLIP_BOUNDS.x + 20 }
+      surface.bookmarks.syncLayout({
+        visible: true,
+        clipBounds: shiftedBounds,
+        state: wideBookmarkState,
+      })
+      await Promise.resolve()
+      const cursorMoves = win.webContents.send.mock.calls.filter(
+        ([channel]) => channel === 'bookmark:overlayCursor',
+      )
+      expect(cursorMoves).toEqual([['bookmark:overlayCursor', { type: 'move', x: 20, y: 20 }]])
+
+      // Expand floating ball while narrowing clipBounds.width below strip width (222 -> 180)
+      const narrowBounds = { ...shiftedBounds, width: 180 }
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: narrowBounds,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      expect(surface.bookmarks.getCurrentOverlayState()?.stripWidthPx).toBe(180)
+
+      // Hiding floating ball immediately afterwards must shrink to the updated 180px width (not stale 222px)
+      surface.floatingBall.hideImmediate()
+      expect(win.setBounds).toHaveBeenLastCalledWith({
+        x: narrowBounds.x,
+        y: narrowBounds.y + 34,
+        width: 180,
+        height: narrowBounds.height - 34,
+      })
+
+      // Reverse case: reopen floating ball, widen clipBounds back to 640 while expanded,
+      // then hide -> host window must expand back to full 222px strip width (not stale 180px).
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: narrowBounds,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      surface.floatingBall.syncLayout({
+        visible: true,
+        clipBounds: CLIP_BOUNDS,
+        state: ballState,
+        theme: 'dark',
+        language: 'zh',
+      })
+      surface.floatingBall.hideImmediate()
+      expect(surface.bookmarks.getCurrentOverlayState()?.stripWidthPx).toBe(222)
+      expect(win.setBounds).toHaveBeenLastCalledWith({
+        x: CLIP_BOUNDS.x,
+        y: CLIP_BOUNDS.y + 34,
+        width: 222,
+        height: CLIP_BOUNDS.height - 34,
+      })
+    } finally {
+      surface.dispose()
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
     }
   })
 })

@@ -77,6 +77,8 @@ export class IpcBridge {
       exportDiagnosticsReport: deps.exportDiagnosticsReport,
       reconnectEngineAndRepin: deps.reconnectEngineAndRepin,
       getGpuStatus: deps.getGpuStatus,
+      getDirectCompositionStartupState: deps.getDirectCompositionStartupState,
+      onRestartApp: deps.onRestartApp,
       assessCacheDirRisk: deps.assessCacheDirRisk,
       validateCacheDirReadWrite: deps.validateCacheDirReadWrite,
       probeCacheDirAccess: deps.probeCacheDirAccess,

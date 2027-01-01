@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -77,6 +78,7 @@ import {
   isStaleRuntimeClose,
   orderRuntimesForBossKey,
   shouldQuitAfterWindowClose,
+  stripDevRendererUrlForRelaunch,
 } from './lifecycle'
 import { IpcBridge, type RuntimeCoordinator } from './ipc'
 import { openAllowedFeedbackExternalUrl } from './ipc/feedbackIpc'
@@ -90,6 +92,10 @@ import { ProfileRuntime } from './profileRuntime'
 import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { QuickSiteFaviconService } from './quickSiteFaviconService'
 import { diffAppSettingsChanges, shouldResyncImmersiveHandle } from './settingsSyncDiff'
+import {
+  readPersistedDisableDirectComposition,
+  resolveStartupDisableDirectComposition,
+} from './startupDisplaySwitches'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { createElectronManualRedirectFetch } from './electronFetch'
 import { UpdaterManager } from './updaterManager'
@@ -124,6 +130,16 @@ const isWindowsPortableBuild =
   app.isPackaged &&
   (Boolean(portableDataDir) || !hasWindowsNsisUninstaller(path.dirname(process.execPath)))
 const benchProbe = createBenchProbeSession({ isPackaged: app.isPackaged })
+
+const directCompositionStartupState = resolveStartupDisableDirectComposition({
+  platform: process.platform,
+  osRelease: os.release(),
+  cliHasSwitch: app.commandLine.hasSwitch('disable-direct-composition'),
+  persistedSetting: readPersistedDisableDirectComposition(app.getPath('userData')),
+})
+if (directCompositionStartupState.shouldAppendSwitch) {
+  app.commandLine.appendSwitch('disable-direct-composition')
+}
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
 app.commandLine.appendSwitch('overscroll-history-navigation', '0')
@@ -298,6 +314,8 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     trackpadSwipeBackDirection: settings?.trackpadSwipeBackDirection ?? null,
     swipeMonitorActive: isMacScrollSwipeMonitorActive(),
     systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(),
+    directCompositionDisabled: directCompositionStartupState.effectiveDisabled,
+    directCompositionDisabledSetting: settings?.disableDirectComposition ?? null,
     crashReporterEnabled: crashDumpSummary.enabled,
     crashDumpsPath: safeCrashDumpsPath,
     crashDumpCount: crashDumpSummary.count,
@@ -1697,6 +1715,10 @@ async function bootstrap(): Promise<void> {
       buildFeedbackEnvironmentInput(senderWindow, senderRuntime),
     exportDiagnosticsReport: (senderWindow) => diagnostics.saveReportToDialog(senderWindow),
     getGpuStatus: (options) => gpuStatusCollector.getStatus(options),
+    getDirectCompositionStartupState: () => directCompositionStartupState,
+    onRestartApp: () => {
+      void restartApplication()
+    },
     reconnectEngineAndRepin: (reason) => {
       if (!caPinningRecovery) {
         const fallbackInfo = engineManager?.getInfo() ?? {
@@ -1805,6 +1827,11 @@ async function restartApplication(): Promise<void> {
   try {
     await shutdown({ keepUpdaterAlive: true })
   } finally {
+    stripDevRendererUrlForRelaunch({
+      isPackaged: app.isPackaged,
+      env: process.env,
+      hasBuiltRendererIndex: fs.existsSync(path.join(RENDERER_DIR, 'index.html')),
+    })
     app.relaunch()
     app.exit(0)
   }

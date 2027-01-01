@@ -16,6 +16,7 @@ export type SettingsSectionAnchor =
   | 'userscripts'
   | 'extensions'
   | 'raid-anim'
+  | 'overlay-compat'
   | 'update'
   | 'feedback'
   | 'data-backup'
@@ -66,6 +67,7 @@ export interface BuildQuickSearchIndexParams {
   profiles: readonly ProfileInfo[]
   currentProfileId: string
   isMac: boolean
+  isWindows?: boolean
   isGreeEntry: boolean
   engineConnected: boolean
   language?: AppLanguage
@@ -82,6 +84,7 @@ function buildSettingsSectionItems(
   t: TranslateFn,
   isGreeEntry: boolean,
   isChinese: boolean,
+  isWindows: boolean,
 ): QuickSearchItem[] {
   const badgeGeneral = t('settings.quickSearch.badgeGeneral')
   const badgeExtensions = t('settings.quickSearch.badgeExtensions')
@@ -299,6 +302,26 @@ function buildSettingsSectionItems(
       subTab: 'extensions',
       sectionAnchor: 'raid-anim',
     },
+    ...(isWindows
+      ? [
+          {
+            id: 'sec-overlay-compat',
+            kind: 'section' as const,
+            label: t('settings.overlayCompat.title'),
+            description: t('settings.overlayCompat.badge'),
+            badge: badgeExtensions,
+            keywords: [
+              'direct composition', 'dcomp', 'overlay', 'black screen', 'flicker',
+              'compatibility', 'transparent', 'windows', 'win10', 'win11',
+              '透明浮层', '兼容模式', '黑屏', '屏闪', '渲染兼容',
+              '透過オーバーレイ', '黒画面', 'ちらつき', '互換モード',
+            ],
+            tab: 'experimental' as const,
+            subTab: 'extensions' as const,
+            sectionAnchor: 'overlay-compat' as const,
+          },
+        ]
+      : []),
     {
       id: 'sec-update',
       kind: 'section',
@@ -610,6 +633,7 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
     profiles,
     currentProfileId,
     isMac,
+    isWindows = false,
     isGreeEntry,
     engineConnected,
     language = 'zh',
@@ -617,7 +641,7 @@ export function buildQuickSearchIndex(params: BuildQuickSearchIndexParams): Quic
   } = params
 
   return [
-    ...buildSettingsSectionItems(t, isGreeEntry, language === 'zh'),
+    ...buildSettingsSectionItems(t, isGreeEntry, language === 'zh', isWindows),
     ...buildPanelTabItems(t, isMac),
     ...buildQuickActionItems(t, engineConnected),
     ...buildProfileItems(t, profiles, currentProfileId, displayProfileName),

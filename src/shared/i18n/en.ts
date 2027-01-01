@@ -580,6 +580,15 @@ export const en: TranslationSchema = {
       holdingHint: 'Keep holding to save current page...',
       toolbarOverflowTip: '{count} more pinned floating balls (click to open menu)',
     },
+    overlayCompat: {
+      title: 'Transparent Overlay Compatibility (Windows)',
+      badge: 'Compat',
+      ariaLabel: 'Transparent Overlay Compatibility Mode (Disable DirectComposition)',
+      description: 'Disables DirectComposition to fix black screens or flicker on bookmarks and floating balls while keeping full GPU hardware acceleration. On by default on Windows 10 and off on Windows 11. Restart required after changing.',
+      restartNotice: 'Changes take effect after restarting the app.',
+      restartBtn: 'Restart Now',
+      cliNotice: 'Currently forced on by the --disable-direct-composition launch flag. Remove it from your shortcut and restart to re-enable.',
+    },
     raidAnim: {
       title: 'Skip Command Transitions',
       badge: 'Experimental',

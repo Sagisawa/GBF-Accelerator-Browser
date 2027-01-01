@@ -36,6 +36,7 @@ const {
     private visible = false
     minimized = false
     private alwaysOnTop = false
+    private opacity = 1
     private bounds = { x: 0, y: 0, width: 0, height: 0 }
 
     setIgnoreMouseEvents = vi.fn()
@@ -44,6 +45,10 @@ const {
       this.alwaysOnTop = flag
     })
     isAlwaysOnTop = vi.fn(() => this.alwaysOnTop)
+    getOpacity = vi.fn(() => this.opacity)
+    setOpacity = vi.fn((next: number) => {
+      this.opacity = next
+    })
     moveTop = vi.fn()
     setVisibleOnAllWorkspaces = vi.fn()
     loadURL = vi.fn(async () => {})
@@ -247,6 +252,40 @@ describe('TransparentOverlayWindow', () => {
     const prodWin = createdWindows[2]
     expect(prodWin.loadFile).toHaveBeenCalledTimes(1)
     host.dispose()
+  })
+
+  it('forces setOpacity(1) on win32 init even at full opacity and skips it on darwin', () => {
+    const originalPlatform = process.platform
+    try {
+      Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
+      const parentWin = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+      const winHost = new TransparentOverlayWindow({
+        preloadDir: 'C:/app/preload',
+        rendererDir: 'C:/app/renderer',
+        preloadFile: 'gameSurfaceOverlayPreload.js',
+        htmlFile: 'gameSurfaceOverlay.html',
+      })
+      winHost.init(parentWin)
+      const overlayWin = createdWindows[createdWindows.length - 1]
+      expect(overlayWin.setOpacity).toHaveBeenCalledTimes(1)
+      expect(overlayWin.setOpacity).toHaveBeenCalledWith(1)
+      winHost.dispose()
+
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+      const parentMac = new MockOverlayBrowserWindow({}) as unknown as Electron.BrowserWindow
+      const macHost = new TransparentOverlayWindow({
+        preloadDir: '/app/preload',
+        rendererDir: '/app/renderer',
+        preloadFile: 'gameSurfaceOverlayPreload.js',
+        htmlFile: 'gameSurfaceOverlay.html',
+      })
+      macHost.init(parentMac)
+      const overlayMac = createdWindows[createdWindows.length - 1]
+      expect(overlayMac.setOpacity).not.toHaveBeenCalled()
+      macHost.dispose()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    }
   })
 
   it('blocks showInactive() when parent is minimized, hidden, or destroyed and allows unparented hosts', () => {
@@ -561,7 +600,7 @@ describe('ExtensionNotificationOverlay', () => {
 })
 
 describe('GameSurfaceOverlay.bookmarks', () => {
-  it('forwards effectiveScale, stripWidthPx, and topSafeInsetPx while keeping full clipBounds window', () => {
+  it('shrinks bookmark-only mode to left/right strip bounds with topSafeInsetPx: 0 while forwarding effectiveScale and stripWidthPx', () => {
     const surface = new GameSurfaceOverlay({
       preloadDir: 'C:/app/preload',
       rendererDir: 'C:/app/renderer',
@@ -591,21 +630,21 @@ describe('GameSurfaceOverlay.bookmarks', () => {
 
     expect(win.setBounds).toHaveBeenLastCalledWith({
       x: 56,
-      y: 34,
-      width: 640,
-      height: 900,
+      y: 68,
+      width: 244,
+      height: 866,
     })
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'bookmark:stateChanged',
       expect.objectContaining({
         effectiveScale: 2,
         overlayVisible: true,
-        topSafeInsetPx: 34,
+        topSafeInsetPx: 0,
         stripWidthPx: 244,
       }),
     )
 
-    // Right-docked overlay keeps full clipBounds and pushes stripWidthPx + right position
+    // Right-docked bookmark-only overlay aligns to the right edge of clipBounds
     overlay.syncLayout({
       visible: true,
       clipBounds: { x: 56, y: 34, width: 640, height: 900 },
@@ -617,22 +656,22 @@ describe('GameSurfaceOverlay.bookmarks', () => {
     })
 
     expect(win.setBounds).toHaveBeenLastCalledWith({
-      x: 56,
-      y: 34,
-      width: 640,
-      height: 900,
+      x: 56 + 640 - 150,
+      y: 68,
+      width: 150,
+      height: 866,
     })
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'bookmark:stateChanged',
       expect.objectContaining({
         effectiveScale: 1,
         overlayVisible: true,
-        topSafeInsetPx: 34,
+        topSafeInsetPx: 0,
         stripWidthPx: 150,
       }),
     )
 
-    // Custom width is forwarded when computing stripWidthPx
+    // Custom width is forwarded when computing stripWidthPx and host strip bounds
     overlay.syncLayout({
       visible: true,
       clipBounds: { x: 56, y: 34, width: 640, height: 900 },
@@ -649,10 +688,17 @@ describe('GameSurfaceOverlay.bookmarks', () => {
       gameScale: 2,
     })
 
+    expect(win.setBounds).toHaveBeenLastCalledWith({
+      x: 56,
+      y: 68,
+      width: 296,
+      height: 866,
+    })
     expect(win.webContents.send).toHaveBeenLastCalledWith(
       'bookmark:stateChanged',
       expect.objectContaining({
         effectiveScale: 2,
+        topSafeInsetPx: 0,
         stripWidthPx: 296,
       }),
     )

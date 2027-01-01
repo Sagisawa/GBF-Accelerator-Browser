@@ -578,6 +578,15 @@ export const zh = {
       holdingHint: '继续按住保存当前网页...',
       toolbarOverflowTip: '还有 {count} 个顶栏悬浮球（点击打开菜单）',
     },
+    overlayCompat: {
+      title: '透明浮层渲染兼容（Windows）',
+      badge: '兼容',
+      ariaLabel: '透明浮层渲染兼容模式（禁用 DirectComposition）',
+      description: '禁用 DirectComposition 以修复书签或悬浮球黑屏/屏闪，保留完整 GPU 硬件加速。Windows 10 默认开启、Windows 11 默认关闭，更改后需重启生效。',
+      restartNotice: '更改将在重启应用后生效。',
+      restartBtn: '立即重启',
+      cliNotice: '当前由启动参数 --disable-direct-composition 强制启用，如需恢复请先移除快捷方式参数后重启。',
+    },
     raidAnim: {
       title: '关闭展开动画',
       badge: '实验性',

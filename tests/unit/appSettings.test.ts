@@ -13,6 +13,7 @@ vi.mock('electron', () => ({
 
 import {
   AppSettingsManager,
+  defaultDisableDirectComposition,
   defaultTrackpadSwipeEnabled,
   sanitizeAppSettings,
   sanitizeBossKeyConfig,
@@ -222,6 +223,7 @@ describe('AppSettingsManager', () => {
       immersiveHandleOpacity: 0.5,
       windowOpacity: 1,
       windowOpacityOnlyWhenUnfocused: false,
+      disableDirectComposition: defaultDisableDirectComposition(process.platform, os.release()),
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,
@@ -282,6 +284,7 @@ describe('AppSettingsManager', () => {
       immersiveHandleOpacity: 0.5,
       windowOpacity: 1,
       windowOpacityOnlyWhenUnfocused: false,
+      disableDirectComposition: defaultDisableDirectComposition(process.platform, os.release()),
       extensionInGameToastEnabled: true,
       extensionDesktopNotificationEnabled: true,
       addressBarVisible: false,

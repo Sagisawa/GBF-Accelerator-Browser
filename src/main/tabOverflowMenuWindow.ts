@@ -167,6 +167,13 @@ export class TabOverflowMenuWindow {
         theme: options.theme,
         visible: true,
       })
+      if (
+        typeof win.isMinimized === 'function' &&
+        win.isMinimized() &&
+        typeof win.restore === 'function'
+      ) {
+        win.restore()
+      }
       win.show()
       win.focus()
       return
@@ -334,7 +341,11 @@ export class TabOverflowMenuWindow {
       transparent: true,
       resizable: false,
       movable: false,
-      minimizable: false,
+      // Keep `minimizable: true` on Windows: Electron 45.8.3 / Chromium 156 flips the
+      // whole process from `gpu_compositing: enabled` to `disabled_software` (`webgl:
+      // enabled_readback`) under `--disable-direct-composition` when a focusable
+      // frameless transparent popup sets `minimizable: false`.
+      minimizable: process.platform === 'win32',
       maximizable: false,
       fullscreenable: false,
       skipTaskbar: true,
@@ -358,6 +369,11 @@ export class TabOverflowMenuWindow {
     win.setAlwaysOnTop(true, 'pop-up-menu')
     win.on('blur', () => {
       if (this.isOpen) {
+        this.close({ focusParent: false })
+      }
+    })
+    win.on('minimize', () => {
+      if (this.win === win && this.isOpen) {
         this.close({ focusParent: false })
       }
     })
