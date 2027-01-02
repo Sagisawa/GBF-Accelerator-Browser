@@ -586,11 +586,12 @@ export const zh = {
     overlayCompat: {
       title: '透明浮层渲染兼容（Windows）',
       badge: '兼容',
-      ariaLabel: '透明浮层渲染兼容模式（禁用 DirectComposition）',
-      description: '禁用 DirectComposition 以修复书签或悬浮球黑屏/屏闪，保留完整 GPU 硬件加速。Windows 10 默认开启、Windows 11 默认关闭，更改后需重启生效。',
+      ariaLabel: '透明浮层渲染兼容模式（OpenGL）',
+      description: '默认关闭。仅在书签或悬浮球出现黑屏、闪烁时打开（切换至 OpenGL 渲染后端，保留完整 GPU 硬件加速），更改后需重启生效。',
       restartNotice: '更改将在重启应用后生效。',
       restartBtn: '立即重启',
-      cliNotice: '当前由启动参数 --disable-direct-composition 强制启用，如需恢复请先移除快捷方式参数后重启。',
+      cliForcedOnNotice: '当前由启动参数 --use-angle=gl 强制启用，如需关闭请先移除快捷方式参数后重启。',
+      cliOtherNotice: '当前由启动参数 {flag} 接管渲染后端，如需使用本开关请先移除快捷方式参数后重启。',
     },
     raidAnim: {
       title: '关闭展开动画',

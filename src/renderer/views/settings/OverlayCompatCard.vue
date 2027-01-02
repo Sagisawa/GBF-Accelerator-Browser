@@ -13,17 +13,17 @@ import UiToggleSwitch from '../../components/ui/UiToggleSwitch.vue'
 const store = useShellStore()
 const { t } = useI18n()
 
-const directCompositionNeedsRestart = computed(
-  () =>
-    typeof store.appMeta.directCompositionDisabled === 'boolean' &&
-    store.appSettings.disableDirectComposition !== store.appMeta.directCompositionDisabled,
-)
-const directCompositionForcedByCli = computed(
-  () =>
-    directCompositionNeedsRestart.value &&
-    Boolean(store.appMeta.directCompositionDisabledByCli) &&
-    !store.appSettings.disableDirectComposition,
-)
+type CompatNoticeKind = 'cli-forced-on' | 'cli-other' | 'restart' | null
+
+const noticeKind = computed<CompatNoticeKind>(() => {
+  const effective = store.appMeta.angleOpenGLEnabled
+  if (typeof effective !== 'boolean') return null
+  if (store.appSettings.useAngleOpenGL === effective) return null
+  if (store.appMeta.angleOpenGLOverriddenByCli) {
+    return effective ? 'cli-forced-on' : 'cli-other'
+  }
+  return 'restart'
+})
 const restarting = ref(false)
 
 async function onRestartClick(): Promise<void> {
@@ -46,12 +46,10 @@ async function onRestartClick(): Promise<void> {
       </template>
       <template #actions>
         <UiToggleSwitch
-          data-testid="disable-direct-composition-toggle"
-          :model-value="store.appSettings.disableDirectComposition"
+          data-testid="use-angle-opengl-toggle"
+          :model-value="store.appSettings.useAngleOpenGL"
           :aria-label="t('settings.overlayCompat.ariaLabel')"
-          @update:model-value="
-            store.patchWindowSettings({ disableDirectComposition: $event })
-          "
+          @update:model-value="store.patchWindowSettings({ useAngleOpenGL: $event })"
         />
       </template>
     </UiCardHeader>
@@ -61,21 +59,32 @@ async function onRestartClick(): Promise<void> {
     </p>
 
     <UiInsetPanel
-      v-if="directCompositionForcedByCli"
-      data-testid="disable-direct-composition-cli-notice"
+      v-if="noticeKind === 'cli-forced-on'"
+      data-testid="use-angle-opengl-cli-notice"
       class="text-fs-11 leading-snug text-label-secondary animate-fade-soft"
     >
-      {{ t('settings.overlayCompat.cliNotice') }}
+      {{ t('settings.overlayCompat.cliForcedOnNotice') }}
     </UiInsetPanel>
     <UiInsetPanel
-      v-else-if="directCompositionNeedsRestart"
-      data-testid="disable-direct-composition-restart-notice"
+      v-else-if="noticeKind === 'cli-other'"
+      data-testid="use-angle-opengl-cli-notice"
+      class="text-fs-11 leading-snug text-label-secondary animate-fade-soft"
+    >
+      {{
+        t('settings.overlayCompat.cliOtherNotice', {
+          flag: store.appMeta.angleCliFlag ?? '--use-angle',
+        })
+      }}
+    </UiInsetPanel>
+    <UiInsetPanel
+      v-else-if="noticeKind === 'restart'"
+      data-testid="overlay-compat-restart-notice"
       tone="amber"
       class="flex items-center justify-between gap-2 text-fs-11 leading-snug animate-fade-soft"
     >
       <span>{{ t('settings.overlayCompat.restartNotice') }}</span>
       <UiButton
-        data-testid="disable-direct-composition-restart-btn"
+        data-testid="overlay-compat-restart-btn"
         size="xs"
         class="shrink-0"
         :loading="restarting"

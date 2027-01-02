@@ -588,11 +588,12 @@ export const en: TranslationSchema = {
     overlayCompat: {
       title: 'Transparent Overlay Compatibility (Windows)',
       badge: 'Compat',
-      ariaLabel: 'Transparent Overlay Compatibility Mode (Disable DirectComposition)',
-      description: 'Disables DirectComposition to fix black screens or flicker on bookmarks and floating balls while keeping full GPU hardware acceleration. On by default on Windows 10 and off on Windows 11. Restart required after changing.',
+      ariaLabel: 'Transparent Overlay Compatibility Mode (OpenGL)',
+      description: 'Off by default. Enable only if bookmarks or floating balls black out or flicker (switches to the OpenGL renderer while keeping full GPU hardware acceleration). Restart required after changing.',
       restartNotice: 'Changes take effect after restarting the app.',
       restartBtn: 'Restart Now',
-      cliNotice: 'Currently forced on by the --disable-direct-composition launch flag. Remove it from your shortcut and restart to re-enable.',
+      cliForcedOnNotice: 'Currently forced on by the --use-angle=gl launch flag. Remove it from your shortcut and restart to turn off.',
+      cliOtherNotice: 'Renderer backend is currently overridden by {flag}. Remove it from your shortcut and restart to use this option.',
     },
     raidAnim: {
       title: 'Skip Command Transitions',

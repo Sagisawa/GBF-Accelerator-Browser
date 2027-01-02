@@ -1,5 +1,4 @@
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { globalShortcut } from 'electron'
 import { mergeQuickSitePresets, toggleQuickSiteInList } from '@shared/addressBar'
@@ -46,15 +45,13 @@ import {
 } from './atomicFile'
 
 export {
-  defaultDisableDirectComposition,
   defaultTrackpadSwipeEnabled,
-  parseWindowsBuildNumber,
   sanitizeAppLanguage,
   sanitizeAppSettings,
   sanitizeAppTheme,
   sanitizeBossKeyConfig,
   sanitizeBossKeyPatch,
-  sanitizeDisableDirectComposition,
+  sanitizeUseAngleOpenGL,
   sanitizeIgnoredUpdateVersion,
   sanitizeImmersiveDragAreaHeightPx,
   sanitizeImmersiveHandleOpacity,
@@ -100,7 +97,6 @@ export class AppSettingsManager {
   private readonly userDataDir: string
   private readonly settingsPath: string
   private readonly platform: NodeJS.Platform
-  private readonly osRelease: string
   private readonly writer: AtomicJsonWriter<PersistedAppSettings>
   private readonly shortcutAdapter: GlobalShortcutAdapter
   private settings: AppSettings
@@ -115,7 +111,6 @@ export class AppSettingsManager {
   constructor(options: {
     userDataDir: string
     platform?: NodeJS.Platform
-    osRelease?: string
     shortcutAdapter?: GlobalShortcutAdapter
     onBossKeyTriggered?: () => void
     onSettingsChanged?: (settings: AppSettings) => void
@@ -125,7 +120,6 @@ export class AppSettingsManager {
   }) {
     this.userDataDir = options.userDataDir
     this.platform = options.platform ?? process.platform
-    this.osRelease = options.osRelease ?? os.release()
     this.settingsPath = path.join(options.userDataDir, 'app-settings.json')
     this.writer = new AtomicJsonWriter<PersistedAppSettings>(this.settingsPath, {
       debounceMs: options.persistDebounceMs ?? 0,
@@ -146,7 +140,6 @@ export class AppSettingsManager {
       try {
         return sanitizeAppSettings(result.value, {
           platform: this.platform,
-          osRelease: this.osRelease,
         })
       } catch {
         // Unserializable settings fall back cleanly
@@ -157,7 +150,7 @@ export class AppSettingsManager {
     const hasLegacyLayout = fs.existsSync(path.join(this.userDataDir, 'layout.json'))
     const hasLegacyTarou = fs.existsSync(path.join(this.userDataDir, 'tarou-host.json'))
     const migrated: AppSettings = {
-      ...createDefaultAppSettings(this.platform, this.osRelease),
+      ...createDefaultAppSettings(this.platform),
       onboardingCompleted: hasLegacyLayout || hasLegacyTarou,
     }
     if (migrated.onboardingCompleted) {
@@ -247,7 +240,6 @@ export class AppSettingsManager {
     const { bossKey: bossKeyPatch, ...fieldPatch } = patch
     const { next, changedKeys } = applyAppSettingsFieldPatch(this.settings, fieldPatch, {
       platform: this.platform,
-      osRelease: this.osRelease,
     })
     const debugChanged = changedKeys.has('debugMode')
     const changeGroup: AppSettingsChangeGroup = options?.changeGroup ?? 'internal'
@@ -545,7 +537,7 @@ export class AppSettingsManager {
       ? this.settings.onboardingCompleted
       : false
     this.settings = {
-      ...createDefaultAppSettings(this.platform, this.osRelease),
+      ...createDefaultAppSettings(this.platform),
       onboardingCompleted,
     }
     return this.applyBossKeyConfig({ ...DEFAULT_BOSS_KEY_CONFIG }, true, {

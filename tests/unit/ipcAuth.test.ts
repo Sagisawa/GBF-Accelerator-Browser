@@ -78,9 +78,10 @@ afterEach(() => {
 describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metrics)', () => {
   function setupBridge(overrides?: {
     getGpuStatus?: (options?: { force?: boolean }) => Promise<unknown>
-    getDirectCompositionStartupState?: () => {
-      effectiveDisabled: boolean
+    getAngleOpenGLStartupState?: () => {
+      effectiveEnabled: boolean
       overriddenByCli: boolean
+      cliFlag: string | null
     }
     onRestartApp?: () => void | Promise<void>
     getFeedbackEnvironment?: (senderWindow: unknown, senderRuntime: unknown) => unknown
@@ -399,7 +400,7 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
         openDownloadPage: vi.fn(async () => ({ ok: true })),
       } as never,
       getGpuStatus: overrides?.getGpuStatus as never,
-      getDirectCompositionStartupState: overrides?.getDirectCompositionStartupState,
+      getAngleOpenGLStartupState: overrides?.getAngleOpenGLStartupState,
       onRestartApp: overrides?.onRestartApp,
       getFeedbackEnvironment: overrides?.getFeedbackEnvironment as never,
       exportDiagnosticsReport: overrides?.exportDiagnosticsReport as never,
@@ -2328,22 +2329,25 @@ describe('IpcBridge sender authorization (privileged shell IPCs & P0 game metric
     }
   })
 
-  it('exposes DirectComposition startup state in APP_GET_META and invokes onRestartApp only for shell senders', () => {
+  it('exposes ANGLE OpenGL startup state in APP_GET_META and invokes onRestartApp only for shell senders', () => {
     const onRestartApp = vi.fn()
     const setup = setupBridge({
-      getDirectCompositionStartupState: () => ({
-        effectiveDisabled: true,
+      getAngleOpenGLStartupState: () => ({
+        effectiveEnabled: true,
         overriddenByCli: true,
+        cliFlag: '--use-angle=gl',
       }),
       onRestartApp,
     })
     try {
       const meta = ipcHandlers.get(IPC_CHANNELS.APP_GET_META)!(setup.shellEvent) as {
-        directCompositionDisabled?: boolean
-        directCompositionDisabledByCli?: boolean
+        angleOpenGLEnabled?: boolean
+        angleOpenGLOverriddenByCli?: boolean
+        angleCliFlag?: string | null
       }
-      expect(meta.directCompositionDisabled).toBe(true)
-      expect(meta.directCompositionDisabledByCli).toBe(true)
+      expect(meta.angleOpenGLEnabled).toBe(true)
+      expect(meta.angleOpenGLOverriddenByCli).toBe(true)
+      expect(meta.angleCliFlag).toBe('--use-angle=gl')
 
       const restartHandler = ipcHandlers.get(IPC_CHANNELS.APP_RESTART)!
       expect(() => restartHandler(setup.gameEvent)).toThrow('Unauthorized IPC sender')

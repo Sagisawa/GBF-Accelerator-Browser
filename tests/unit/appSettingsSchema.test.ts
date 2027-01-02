@@ -6,13 +6,12 @@ import {
   applyAppSettingsFieldPatch,
   cloneAppSettings,
   createDefaultAppSettings,
-  defaultDisableDirectComposition,
   extractExportableAppSettings,
   extractImportedAppSettingsPatch,
   isAppSettingsGroupName,
   pickAppSettingsGroupPatch,
   sanitizeBossKeyPatch,
-  sanitizeDisableDirectComposition,
+  sanitizeUseAngleOpenGL,
 } from '@shared/appSettingsSchema'
 import { getToolbarItemVisibility } from '@shared/toolbar'
 import { AppSettingsManager } from '@main/appSettingsManager'
@@ -336,80 +335,63 @@ describe('appSettingsSchema & grouped patch architecture', () => {
     expect(imported.bossKey).toEqual({ enabled: true, accelerator: 'Alt+X' })
   })
 
-  it('defaults disableDirectComposition by Windows build (Scheme B) and marks it non-exportable', () => {
-    expect(defaultDisableDirectComposition('win32', '10.0.19045')).toBe(true)
-    expect(defaultDisableDirectComposition('win32', '10.0.22000')).toBe(false)
-    expect(defaultDisableDirectComposition('win32', '10.0.26200')).toBe(false)
-    expect(defaultDisableDirectComposition('win32', '11.0.1000')).toBe(false)
-    expect(defaultDisableDirectComposition('win32', '6.1.7601')).toBe(false)
-    expect(defaultDisableDirectComposition('win32', undefined)).toBe(false)
-    expect(defaultDisableDirectComposition('darwin', '24.3.0')).toBe(false)
+  it('defaults useAngleOpenGL to false, forces false outside win32, ignores legacy disableDirectComposition, and marks it non-exportable', () => {
+    expect(sanitizeUseAngleOpenGL(undefined, 'win32')).toBe(false)
+    expect(sanitizeUseAngleOpenGL('true', 'win32')).toBe(false)
+    expect(sanitizeUseAngleOpenGL(true, 'win32')).toBe(true)
+    expect(sanitizeUseAngleOpenGL(false, 'win32')).toBe(false)
+    expect(sanitizeUseAngleOpenGL(true, 'darwin')).toBe(false)
+    expect(sanitizeUseAngleOpenGL(true, 'linux')).toBe(false)
 
-    expect(sanitizeDisableDirectComposition(undefined, 'win32', '10.0.19045')).toBe(true)
-    expect(sanitizeDisableDirectComposition(false, 'win32', '10.0.19045')).toBe(false)
-    expect(sanitizeDisableDirectComposition(undefined, 'win32', '10.0.26200')).toBe(false)
-    expect(sanitizeDisableDirectComposition(true, 'win32', '10.0.26200')).toBe(true)
-    expect(sanitizeDisableDirectComposition(true, 'darwin', '24.3.0')).toBe(false)
-
-    const win10Defaults = createDefaultAppSettings('win32', '10.0.19045')
-    expect(win10Defaults.disableDirectComposition).toBe(true)
-    const exported = extractExportableAppSettings(win10Defaults) as Record<string, unknown>
-    expect(exported).not.toHaveProperty('disableDirectComposition')
+    const winDefaults = createDefaultAppSettings('win32')
+    expect(winDefaults.useAngleOpenGL).toBe(false)
+    const exported = extractExportableAppSettings({
+      ...winDefaults,
+      useAngleOpenGL: true,
+    }) as Record<string, unknown>
+    expect(exported).not.toHaveProperty('useAngleOpenGL')
 
     const imported = extractImportedAppSettingsPatch(
-      { disableDirectComposition: true, theme: 'dark' },
-      { platform: 'win32', osRelease: '10.0.26200' },
+      { useAngleOpenGL: true, disableDirectComposition: true, theme: 'dark' },
+      { platform: 'win32' },
     )
+    expect(imported).not.toHaveProperty('useAngleOpenGL')
     expect(imported).not.toHaveProperty('disableDirectComposition')
     expect(imported.theme).toBe('dark')
 
-    const dir10 = makeTempDir()
-    const mgr10 = new AppSettingsManager({
-      userDataDir: dir10,
+    const dirWin = makeTempDir()
+    const mgrWin = new AppSettingsManager({
+      userDataDir: dirWin,
       platform: 'win32',
-      osRelease: '10.0.19045',
     })
-    expect(mgr10.getSettings().disableDirectComposition).toBe(true)
-    mgr10.patchSettingsGroup('window', { disableDirectComposition: false })
-    expect(mgr10.getSettings().disableDirectComposition).toBe(false)
-    mgr10.resetToDefaults()
-    expect(mgr10.getSettings().disableDirectComposition).toBe(true)
+    expect(mgrWin.getSettings().useAngleOpenGL).toBe(false)
+    mgrWin.patchSettingsGroup('window', { useAngleOpenGL: true })
+    expect(mgrWin.getSettings().useAngleOpenGL).toBe(true)
+    mgrWin.resetToDefaults()
+    expect(mgrWin.getSettings().useAngleOpenGL).toBe(false)
 
-    // Upgrading an older config without the key picks up the Win10 default
+    // Upgrading an existing v1.11.x config with legacy `disableDirectComposition` loads cleanly
     const upgradeDir = makeTempDir()
     fs.writeFileSync(
       path.join(upgradeDir, 'app-settings.json'),
-      JSON.stringify({ theme: 'dark' }),
+      JSON.stringify({ disableDirectComposition: true, theme: 'dark' }),
       'utf8',
     )
     const upgraded = new AppSettingsManager({
       userDataDir: upgradeDir,
       platform: 'win32',
-      osRelease: '10.0.19045',
     })
-    expect(upgraded.getSettings().disableDirectComposition).toBe(true)
+    expect(upgraded.getSettings().useAngleOpenGL).toBe(false)
     expect(upgraded.getSettings().theme).toBe('dark')
-
-    const dir11 = makeTempDir()
-    const mgr11 = new AppSettingsManager({
-      userDataDir: dir11,
-      platform: 'win32',
-      osRelease: '10.0.26200',
-    })
-    expect(mgr11.getSettings().disableDirectComposition).toBe(false)
-    mgr11.patchSettingsGroup('window', { disableDirectComposition: true })
-    expect(mgr11.getSettings().disableDirectComposition).toBe(true)
-    mgr11.resetToDefaults()
-    expect(mgr11.getSettings().disableDirectComposition).toBe(false)
+    expect(fs.readdirSync(upgradeDir)).toEqual(['app-settings.json'])
 
     const dirMac = makeTempDir()
     const mgrMac = new AppSettingsManager({
       userDataDir: dirMac,
       platform: 'darwin',
-      osRelease: '24.3.0',
     })
-    expect(mgrMac.getSettings().disableDirectComposition).toBe(false)
-    mgrMac.patchSettingsGroup('window', { disableDirectComposition: true })
-    expect(mgrMac.getSettings().disableDirectComposition).toBe(false)
+    expect(mgrMac.getSettings().useAngleOpenGL).toBe(false)
+    mgrMac.patchSettingsGroup('window', { useAngleOpenGL: true })
+    expect(mgrMac.getSettings().useAngleOpenGL).toBe(false)
   })
 })

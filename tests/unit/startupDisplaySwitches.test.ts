@@ -2,10 +2,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { parseWindowsBuildNumber } from '@shared/appSettingsSchema'
 import {
-  readPersistedDisableDirectComposition,
-  resolveStartupDisableDirectComposition,
+  readPersistedUseAngleOpenGL,
+  resolveStartupUseAngleOpenGL,
 } from '@main/startupDisplaySwitches'
 
 const tempDirs: string[] = []
@@ -23,110 +22,128 @@ afterEach(() => {
 })
 
 describe('startupDisplaySwitches', () => {
-  it('parses Windows build numbers from os.release() strings', () => {
-    expect(parseWindowsBuildNumber('10.0.19045')).toBe(19045)
-    expect(parseWindowsBuildNumber('10.0.22000')).toBe(22000)
-    expect(parseWindowsBuildNumber('10.0.26200')).toBe(26200)
-    expect(parseWindowsBuildNumber('10.0.19045.4529')).toBe(19045)
-    expect(parseWindowsBuildNumber('24.3.0')).toBeNull()
-    expect(parseWindowsBuildNumber('10.0.0')).toBeNull()
-    expect(parseWindowsBuildNumber('')).toBeNull()
-    expect(parseWindowsBuildNumber('invalid')).toBeNull()
-    expect(parseWindowsBuildNumber(undefined)).toBeNull()
-  })
-
-  it('reads persisted disableDirectComposition strictly read-only without quarantining corrupt JSON', () => {
+  it('reads persisted useAngleOpenGL strictly read-only without quarantining corrupt JSON', () => {
     const dir = makeTempDir()
     const settingsPath = path.join(dir, 'app-settings.json')
 
     // Missing file
-    expect(readPersistedDisableDirectComposition(dir)).toBeNull()
+    expect(readPersistedUseAngleOpenGL(dir)).toBeNull()
 
     // Explicit booleans
+    fs.writeFileSync(settingsPath, JSON.stringify({ useAngleOpenGL: true }), 'utf8')
+    expect(readPersistedUseAngleOpenGL(dir)).toBe(true)
+
+    fs.writeFileSync(settingsPath, JSON.stringify({ useAngleOpenGL: false }), 'utf8')
+    expect(readPersistedUseAngleOpenGL(dir)).toBe(false)
+
+    // Tolerates UTF-8 BOM written by Windows editors (matches readJsonFileWithQuarantine)
+    fs.writeFileSync(settingsPath, `\uFEFF${JSON.stringify({ useAngleOpenGL: true })}`, 'utf8')
+    expect(readPersistedUseAngleOpenGL(dir)).toBe(true)
+
+    // Invalid types or absent key (including legacy disableDirectComposition-only config)
+    fs.writeFileSync(settingsPath, JSON.stringify({ useAngleOpenGL: 'true' }), 'utf8')
+    expect(readPersistedUseAngleOpenGL(dir)).toBeNull()
+
     fs.writeFileSync(settingsPath, JSON.stringify({ disableDirectComposition: true }), 'utf8')
-    expect(readPersistedDisableDirectComposition(dir)).toBe(true)
-
-    fs.writeFileSync(settingsPath, JSON.stringify({ disableDirectComposition: false }), 'utf8')
-    expect(readPersistedDisableDirectComposition(dir)).toBe(false)
-
-    // Invalid types or absent key
-    fs.writeFileSync(settingsPath, JSON.stringify({ disableDirectComposition: 'true' }), 'utf8')
-    expect(readPersistedDisableDirectComposition(dir)).toBeNull()
-
-    fs.writeFileSync(settingsPath, JSON.stringify({ theme: 'dark' }), 'utf8')
-    expect(readPersistedDisableDirectComposition(dir)).toBeNull()
+    expect(readPersistedUseAngleOpenGL(dir)).toBeNull()
 
     // Corrupt JSON must return null and leave the file untouched (no .corrupt-* rename)
     const corruptPayload = '{ broken json'
     fs.writeFileSync(settingsPath, corruptPayload, 'utf8')
-    expect(readPersistedDisableDirectComposition(dir)).toBeNull()
+    expect(readPersistedUseAngleOpenGL(dir)).toBeNull()
     expect(fs.readdirSync(dir)).toEqual(['app-settings.json'])
     expect(fs.readFileSync(settingsPath, 'utf8')).toBe(corruptPayload)
   })
 
-  it('resolves Scheme B startup DirectComposition switch across win10, win11, darwin, and CLI override', () => {
-    // Windows 10 (build < 22000): default ON, explicit false respected
+  it('resolves startup --use-angle=gl switch across win32, non-win32, and CLI overrides', () => {
+    // Default off on win32; opt-in persisted true appends switch
     expect(
-      resolveStartupDisableDirectComposition({
+      resolveStartupUseAngleOpenGL({
         platform: 'win32',
-        osRelease: '10.0.19045',
         cliHasSwitch: false,
         persistedSetting: null,
       }),
-    ).toEqual({ shouldAppendSwitch: true, effectiveDisabled: true, overriddenByCli: false })
+    ).toEqual({
+      shouldAppendSwitch: false,
+      effectiveEnabled: false,
+      overriddenByCli: false,
+      cliBackend: null,
+      cliFlag: null,
+    })
     expect(
-      resolveStartupDisableDirectComposition({
+      resolveStartupUseAngleOpenGL({
         platform: 'win32',
-        osRelease: '10.0.19045',
-        cliHasSwitch: false,
-        persistedSetting: false,
-      }),
-    ).toEqual({ shouldAppendSwitch: false, effectiveDisabled: false, overriddenByCli: false })
-
-    // Windows 11 (build >= 22000): default OFF, explicit true respected
-    expect(
-      resolveStartupDisableDirectComposition({
-        platform: 'win32',
-        osRelease: '10.0.22000',
-        cliHasSwitch: false,
-        persistedSetting: null,
-      }),
-    ).toEqual({ shouldAppendSwitch: false, effectiveDisabled: false, overriddenByCli: false })
-    expect(
-      resolveStartupDisableDirectComposition({
-        platform: 'win32',
-        osRelease: '10.0.26200',
-        cliHasSwitch: false,
-        persistedSetting: null,
-      }),
-    ).toEqual({ shouldAppendSwitch: false, effectiveDisabled: false, overriddenByCli: false })
-    expect(
-      resolveStartupDisableDirectComposition({
-        platform: 'win32',
-        osRelease: '10.0.26200',
         cliHasSwitch: false,
         persistedSetting: true,
       }),
-    ).toEqual({ shouldAppendSwitch: true, effectiveDisabled: true, overriddenByCli: false })
+    ).toEqual({
+      shouldAppendSwitch: true,
+      effectiveEnabled: true,
+      overriddenByCli: false,
+      cliBackend: null,
+      cliFlag: null,
+    })
 
-    // CLI flag overrides persisted false without duplicating switch
+    // CLI --use-angle=gl (case-insensitive) activates OpenGL without duplicating switch
     expect(
-      resolveStartupDisableDirectComposition({
+      resolveStartupUseAngleOpenGL({
         platform: 'win32',
-        osRelease: '10.0.26200',
         cliHasSwitch: true,
+        cliSwitchValue: 'GL',
         persistedSetting: false,
       }),
-    ).toEqual({ shouldAppendSwitch: false, effectiveDisabled: true, overriddenByCli: true })
+    ).toEqual({
+      shouldAppendSwitch: false,
+      effectiveEnabled: true,
+      overriddenByCli: true,
+      cliBackend: 'gl',
+      cliFlag: '--use-angle=gl',
+    })
+
+    // Explicit CLI backend other than gl (e.g. d3d11 or bare --use-angle) is respected and never overwritten
+    expect(
+      resolveStartupUseAngleOpenGL({
+        platform: 'win32',
+        cliHasSwitch: true,
+        cliSwitchValue: 'd3d11',
+        persistedSetting: true,
+      }),
+    ).toEqual({
+      shouldAppendSwitch: false,
+      effectiveEnabled: false,
+      overriddenByCli: true,
+      cliBackend: 'd3d11',
+      cliFlag: '--use-angle=d3d11',
+    })
+    expect(
+      resolveStartupUseAngleOpenGL({
+        platform: 'win32',
+        cliHasSwitch: true,
+        cliSwitchValue: '',
+        persistedSetting: true,
+      }),
+    ).toEqual({
+      shouldAppendSwitch: false,
+      effectiveEnabled: false,
+      overriddenByCli: true,
+      cliBackend: null,
+      cliFlag: '--use-angle',
+    })
 
     // Non-Windows always disabled regardless of persisted setting or CLI flag
     expect(
-      resolveStartupDisableDirectComposition({
+      resolveStartupUseAngleOpenGL({
         platform: 'darwin',
-        osRelease: '24.3.0',
         cliHasSwitch: true,
+        cliSwitchValue: 'gl',
         persistedSetting: true,
       }),
-    ).toEqual({ shouldAppendSwitch: false, effectiveDisabled: false, overriddenByCli: false })
+    ).toEqual({
+      shouldAppendSwitch: false,
+      effectiveEnabled: false,
+      overriddenByCli: false,
+      cliBackend: null,
+      cliFlag: null,
+    })
   })
 })

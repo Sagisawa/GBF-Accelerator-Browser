@@ -94,9 +94,12 @@ export interface DiagnosticsEnvironment {
   swipeMonitorActive?: boolean | null
   /** System "swipe between pages" preference; the feature is inert when it is off. */
   systemSwipeBetweenPages?: boolean | null
-  /** Active Windows DirectComposition compatibility switch state and persisted preference. */
+  /** Whether `--disable-direct-composition` was passed via launch flags. */
   directCompositionDisabled?: boolean | null
-  directCompositionDisabledSetting?: boolean | null
+  /** Active Windows ANGLE OpenGL backend (`--use-angle=gl`) switch state and persisted preference. */
+  angleOpenGLEnabled?: boolean | null
+  angleOpenGLSetting?: boolean | null
+  angleCliBackend?: string | null
   /** Local-only Crashpad minidump capture status (never uploaded; dump contents are never read). */
   crashReporterEnabled?: boolean
   crashDumpsPath?: string | null

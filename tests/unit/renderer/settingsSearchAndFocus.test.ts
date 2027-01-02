@@ -176,6 +176,7 @@ describe('settingsSearchIndex & QuickSearchBox', () => {
       sectionAnchor: 'overlay-compat',
     })
     expect(filterQuickSearchItems(winItems, '黑屏').some((item) => item.id === 'sec-overlay-compat')).toBe(true)
+    expect(filterQuickSearchItems(winItems, 'opengl').some((item) => item.id === 'sec-overlay-compat')).toBe(true)
     expect(filterQuickSearchItems(winItems, '黑屏').some((item) => item.id === 'sec-window')).toBe(false)
     expect(items.some((item) => item.id === 'sec-overlay-compat')).toBe(false)
   })

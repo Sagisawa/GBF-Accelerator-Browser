@@ -588,11 +588,12 @@ export const ja: TranslationSchema = {
     overlayCompat: {
       title: '透過オーバーレイ互換（Windows）',
       badge: '互換',
-      ariaLabel: '透過オーバーレイ互換モード（DirectComposition を無効化）',
-      description: 'DirectComposition を無効化し、GPU ハードウェアアクセラレーションを維持しつつ栞や浮遊ボタンの黒画面・ちらつきを防ぎます。Windows 10 では既定でオン、Windows 11 ではオフ。変更後は再起動が必要です。',
+      ariaLabel: '透過オーバーレイ互換モード（OpenGL）',
+      description: '既定はオフ。栞や浮遊ボタンが黒画面・ちらつきになる場合のみ有効にしてください（GPU ハードウェアアクセラレーションを維持したまま OpenGL レンダラーへ切り替えます）。変更後は再起動が必要です。',
       restartNotice: '変更はアプリの再起動後に反映されます。',
       restartBtn: '今すぐ再起動',
-      cliNotice: '起動引数 --disable-direct-composition により強制的に有効化されています。戻すにはショートカットから引数を削除して再起動してください。',
+      cliForcedOnNotice: '起動引数 --use-angle=gl により強制的に有効化されています。無効にするにはショートカットから引数を削除して再起動してください。',
+      cliOtherNotice: '起動引数 {flag} によりレンダラーが固定されています。この設定を使うにはショートカットから引数を削除して再起動してください。',
     },
     raidAnim: {
       title: '展開アニメーション省略',
