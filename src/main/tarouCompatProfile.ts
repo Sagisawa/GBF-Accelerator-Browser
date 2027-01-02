@@ -1,12 +1,14 @@
 import type { MenuItemConstructorOptions, WebContents } from 'electron'
 import { translate } from '@shared/i18n'
 import type { AppLanguage, GameEntryId } from '@shared/types'
+import { normalizeExtensionViewPath } from './extensionStaging'
 import { isGBFGameApiHost, resolveTarouGbfWindowOpenUrl } from './gbfDomains'
 import type {
   CompatProfileMatchInfo,
   ExtensionCompatProfile,
   ExtensionContextMenuDispatchParams,
   ExtensionContextMenuItem,
+  ExtensionQuickViewContext,
 } from './extensionCompatProfile'
 import {
   attachTarouSidePanelNormalization,
@@ -15,6 +17,25 @@ import {
 
 /** Mirrors the generic default so this profile stays import-cycle free. */
 const TAROU_FALLBACK_POPUP_BOUNDS = { width: 820, height: 760 }
+const TAROU_LEGACY_OPTIONS_PATH = 'src/views/options/main.html'
+const TAROU_V4_SETTINGS_PATH = 'src/views/popup/main.html?Settings'
+const TAROU_LEGACY_PANEL_PATH = 'src/views/panel/main.html'
+const TAROU_COMBAT_PANEL_PATH = 'src/views/combatPanel/main.html'
+const TAROU_SIDE_PANEL_PATH = 'src/views/sidePanel/main.html'
+
+function isTarouSettingsPopupKey(popupKey: string): boolean {
+  return popupKey.includes('/views/options/') || /\?Settings(?:$|#)/.test(popupKey)
+}
+
+function pickFirstExistingView(
+  candidates: readonly string[],
+  hasFile: (relPath: string) => boolean,
+): string | null {
+  for (const candidate of candidates) {
+    if (hasFile(candidate)) return candidate
+  }
+  return null
+}
 
 export interface TarouCompatProfileOptions {
   styleController?: TarouSidePanelStyleController
@@ -48,7 +69,11 @@ export function createTarouCompatProfile(
     // Tarou's executeScript calls are sound triggers only; never let them run inside the game page.
     allowGenericScriptingApi: false,
     autoSizePopup: false,
-    resolveQuickViewPath(target: string, gameTabId: number): string | null {
+    resolveQuickViewPath(
+      target: string,
+      gameTabId: number,
+      context?: ExtensionQuickViewContext,
+    ): string | null {
       switch (target) {
         case 'WindowPanel':
           return `src/views/popup/main.html?WindowPanel${gameTabId}`
@@ -56,10 +81,30 @@ export function createTarouCompatProfile(
           return 'src/views/popup/main.html?ArtifactBox'
         case 'BuildCompare':
           return 'src/views/popup/main.html?BuildCompare'
-        case 'options':
-          return 'src/views/options/main.html'
-        case 'panel':
-          return 'src/views/panel/main.html'
+        case 'options': {
+          const manifestOptions = normalizeExtensionViewPath(context?.optionsPath)
+          const hasFile = context?.hasExtensionFile
+          if (manifestOptions && (!hasFile || hasFile(manifestOptions))) {
+            return manifestOptions
+          }
+          if (!hasFile) {
+            return TAROU_V4_SETTINGS_PATH
+          }
+          return pickFirstExistingView(
+            [TAROU_LEGACY_OPTIONS_PATH, TAROU_V4_SETTINGS_PATH],
+            hasFile,
+          )
+        }
+        case 'panel': {
+          const hasFile = context?.hasExtensionFile
+          if (!hasFile) {
+            return TAROU_LEGACY_PANEL_PATH
+          }
+          return pickFirstExistingView(
+            [TAROU_LEGACY_PANEL_PATH, TAROU_COMBAT_PANEL_PATH, TAROU_SIDE_PANEL_PATH],
+            hasFile,
+          )
+        }
         default:
           return null
       }
@@ -123,7 +168,7 @@ export function createTarouCompatProfile(
       if (popupKey.includes('WindowPanel')) return 'tarouPopup:WindowPanel'
       if (popupKey.includes('ArtifactBox')) return 'tarouPopup:ArtifactBox'
       if (popupKey.includes('BuildCompare')) return 'tarouPopup:BuildCompare'
-      if (popupKey.includes('/views/options/')) return 'tarouPopup:options'
+      if (isTarouSettingsPopupKey(popupKey)) return 'tarouPopup:options'
       if (popupKey.includes('/views/panel/')) return 'tarouPopup:panel'
       return `tarouPopup:${popupKey}`
     },
@@ -131,6 +176,7 @@ export function createTarouCompatProfile(
       if (popupKey.includes('WindowPanel')) return { width: 380, height: 780 }
       if (popupKey.includes('ArtifactBox')) return { width: 1280, height: 860 }
       if (popupKey.includes('BuildCompare')) return { width: 1100, height: 860 }
+      if (isTarouSettingsPopupKey(popupKey)) return { width: 760, height: 780 }
       return TAROU_FALLBACK_POPUP_BOUNDS
     },
     onPopupCreated(wc: WebContents): void {

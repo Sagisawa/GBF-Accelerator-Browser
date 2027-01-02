@@ -192,8 +192,11 @@ function resolveLocalePlaceholders(
 
 export function normalizeExtensionRelPath(rawPath: unknown): string | null {
   if (typeof rawPath !== 'string') return null
-  const clean = rawPath
-    .trim()
+  const trimmed = rawPath.trim()
+  if (!trimmed || trimmed.includes('://') || /^[a-zA-Z]:/.test(trimmed)) {
+    return null
+  }
+  const clean = trimmed
     .split(/[?#]/)[0]
     .replace(/\\/g, '/')
     .replace(/^(?:\.\/|\/)+/, '')
@@ -203,6 +206,16 @@ export function normalizeExtensionRelPath(rawPath: unknown): string | null {
     return null
   }
   return parts.join('/')
+}
+
+/** Normalizes a relative extension page path while preserving any `?query` or `#hash` suffix. */
+export function normalizeExtensionViewPath(rawPath: unknown): string | null {
+  if (typeof rawPath !== 'string') return null
+  const trimmed = rawPath.trim()
+  const relPath = normalizeExtensionRelPath(trimmed)
+  if (!relPath) return null
+  const suffixIdx = trimmed.search(/[?#]/)
+  return suffixIdx === -1 ? relPath : `${relPath}${trimmed.slice(suffixIdx)}`
 }
 
 function isUrlMatchPermission(perm: string): boolean {

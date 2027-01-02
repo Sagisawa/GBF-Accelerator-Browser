@@ -911,6 +911,91 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
     ).toEqual([])
   })
 
+  it('resolves Tarou options and panel quick views purely from injected asset predicates and manifest options', () => {
+    const makeHasFile = (files: readonly string[]) => {
+      const set = new Set(files)
+      return (relPath: string): boolean => set.has(relPath.split(/[?#]/, 1)[0] ?? '')
+    }
+    const profile = createTarouCompatProfile()
+
+    const hasV4File = makeHasFile([
+      'src/views/popup/main.html',
+      'src/views/sidePanel/main.html',
+      'src/views/combatPanel/main.html',
+    ])
+    expect(profile.resolveQuickViewPath?.('options', 7, { hasExtensionFile: hasV4File })).toBe(
+      'src/views/popup/main.html?Settings',
+    )
+    expect(profile.resolveQuickViewPath?.('panel', 7, { hasExtensionFile: hasV4File })).toBe(
+      'src/views/combatPanel/main.html',
+    )
+    expect(profile.getPopupDockKey?.('/src/views/popup/main.html?Settings')).toBe(
+      'tarouPopup:options',
+    )
+    expect(profile.getPopupDockKey?.('/src/views/options/main.html')).toBe('tarouPopup:options')
+    expect(profile.getPopupDockKey?.('/src/views/popup/main.html?Other&Settings=1')).toBe(
+      'tarouPopup:/src/views/popup/main.html?Other&Settings=1',
+    )
+    expect(profile.getPopupDefaultBounds?.('/src/views/popup/main.html?Settings')).toEqual({
+      width: 760,
+      height: 780,
+    })
+
+    const hasLegacyFile = makeHasFile([
+      'src/views/options/main.html',
+      'src/views/panel/main.html',
+      'src/views/popup/main.html',
+    ])
+    expect(profile.resolveQuickViewPath?.('options', 7, { hasExtensionFile: hasLegacyFile })).toBe(
+      'src/views/options/main.html',
+    )
+    expect(profile.resolveQuickViewPath?.('panel', 7, { hasExtensionFile: hasLegacyFile })).toBe(
+      'src/views/panel/main.html',
+    )
+
+    // Explicit manifest options_page takes priority when present (preserving query suffixes).
+    const hasCustomOptions = makeHasFile(['custom/settings.html'])
+    expect(
+      profile.resolveQuickViewPath?.('options', 7, {
+        optionsPath: '/custom/settings.html?tab=general',
+        hasExtensionFile: hasCustomOptions,
+      }),
+    ).toBe('custom/settings.html?tab=general')
+
+    // Missing manifest options_page falls back to probed defaults.
+    expect(
+      profile.resolveQuickViewPath?.('options', 7, {
+        optionsPath: 'custom/missing.html',
+        hasExtensionFile: hasV4File,
+      }),
+    ).toBe('src/views/popup/main.html?Settings')
+
+    // Unsafe manifest optionsPath values (external URLs / traversal / drive paths) are rejected.
+    expect(
+      profile.resolveQuickViewPath?.('options', 7, {
+        optionsPath: 'https://evil.example/options.html',
+      }),
+    ).toBe('src/views/popup/main.html?Settings')
+    expect(
+      profile.resolveQuickViewPath?.('options', 7, {
+        optionsPath: '../outside.html',
+      }),
+    ).toBe('src/views/popup/main.html?Settings')
+    expect(
+      profile.resolveQuickViewPath?.('options', 7, {
+        optionsPath: 'C:\\Windows\\win.ini',
+      }),
+    ).toBe('src/views/popup/main.html?Settings')
+
+    // When the host reports no matching options or popup asset, return null instead of opening 404.
+    const hasNone = makeHasFile([])
+    expect(profile.resolveQuickViewPath?.('options', 7, { hasExtensionFile: hasNone })).toBeNull()
+    expect(profile.resolveQuickViewPath?.('panel', 7, { hasExtensionFile: hasNone })).toBeNull()
+
+    // Without host file context, default to the current v4 Settings popup route.
+    expect(profile.resolveQuickViewPath?.('options', 7)).toBe('src/views/popup/main.html?Settings')
+  })
+
   it('attaches CDP on-demand only when debugger.attach / Network.enable is requested and detaches cleanly', async () => {
     const attachMock = vi.fn()
     const detachMock = vi.fn()

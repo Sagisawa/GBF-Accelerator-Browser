@@ -1985,4 +1985,147 @@ describe('notification icon fetching hardening', () => {
     const targetsJson = (await targetsResp.json()) as { result: Array<{ attached: boolean }> }
     expect(targetsJson.result[0]?.attached).toBe(false)
   })
+
+  it('probes extension assets via authoritative dir with cache invalidation on re-register and handles popup loadURL rejections', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-quick-view-'))
+    tempDirs.push(tmp)
+
+    const v4Dir = path.join(tmp, 'tarou-v4')
+    fs.mkdirSync(path.join(v4Dir, 'src', 'views', 'popup'), { recursive: true })
+    fs.writeFileSync(path.join(v4Dir, 'src', 'views', 'popup', 'main.html'), '<html></html>')
+
+    const legacyDir = path.join(tmp, 'tarou-legacy')
+    fs.mkdirSync(path.join(legacyDir, 'src', 'views', 'options'), { recursive: true })
+    fs.writeFileSync(path.join(legacyDir, 'src', 'views', 'options', 'main.html'), '<html></html>')
+
+    const dirCollision = path.join(tmp, 'tarou-dir-collision')
+    fs.mkdirSync(path.join(dirCollision, 'src', 'views', 'options', 'main.html'), {
+      recursive: true,
+    })
+    fs.mkdirSync(path.join(dirCollision, 'src', 'views', 'popup'), { recursive: true })
+    fs.writeFileSync(path.join(dirCollision, 'src', 'views', 'popup', 'main.html'), '<html></html>')
+
+    const failingWin = {
+      id: 901,
+      isDestroyed: () => false,
+      isMinimized: () => false,
+      isFocused: () => true,
+      isMaximized: () => false,
+      isFullScreen: () => false,
+      restore: vi.fn(),
+      show: vi.fn(),
+      showInactive: vi.fn(),
+      focus: vi.fn(),
+      close: vi.fn(),
+      setAlwaysOnTop: vi.fn(),
+      getBounds: () => ({ x: 100, y: 100, width: 760, height: 780 }),
+      on: vi.fn(),
+      loadURL: vi.fn(async () => {
+        throw new Error('ERR_FILE_NOT_FOUND')
+      }),
+      webContents: {
+        id: 1901,
+        getURL: () => '',
+        setBackgroundThrottling: vi.fn(),
+        setAudioMuted: vi.fn(),
+        setWindowOpenHandler: vi.fn(),
+        on: vi.fn(),
+        once: vi.fn(),
+        isDestroyed: () => false,
+      },
+    }
+    vi.mocked(BrowserWindow).mockImplementationOnce((() => failingWin) as never)
+
+    const bridge = new ExtensionHostBridge({
+      getGameTabInfo: () => ({
+        id: 42,
+        windowId: 1,
+        url: 'https://game.granbluefantasy.jp/',
+        title: 'GBF',
+      }),
+      getGameWebContents: () => null,
+      getGameSession: () => ({}) as never,
+      getMainWindow: () => null,
+      navigateGame: () => {},
+      getSidePanelInfo: () => ({ mounted: false, url: null }),
+      openSidePanel: () => {},
+      playAudioInExtension: () => {},
+    })
+    await bridge.start()
+    activeBridges.push(bridge)
+
+    // Authoritative staged extDir (v4) must not fall through to a legacy extSourceDir.
+    bridge.registerExtension(
+      {
+        extensionId: 'tarou-v4',
+        extBaseUrl: 'chrome-extension://tarou-v4/',
+        extensionDir: v4Dir,
+        extensionSourceDir: legacyDir,
+        extensionName: 'Tarou',
+        compatProfile: createTarouCompatProfile(),
+      },
+      { primary: true },
+    )
+    bridge.registerExtension({
+      extensionId: 'tarou-legacy',
+      extBaseUrl: 'chrome-extension://tarou-legacy/',
+      extensionDir: legacyDir,
+      extensionSourceDir: legacyDir,
+      extensionName: 'Tarou',
+      compatProfile: createTarouCompatProfile(),
+    })
+    bridge.registerExtension({
+      extensionId: 'tarou-collision',
+      extBaseUrl: 'chrome-extension://tarou-collision/',
+      extensionDir: dirCollision,
+      extensionSourceDir: dirCollision,
+      extensionName: 'Tarou',
+      compatProfile: createTarouCompatProfile(),
+    })
+
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-v4')).toBe(
+      'src/views/popup/main.html?Settings',
+    )
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-legacy')).toBe(
+      'src/views/options/main.html',
+    )
+    // Directory at options/main.html must not pass as a loadable file.
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-collision')).toBe(
+      'src/views/popup/main.html?Settings',
+    )
+
+    // Repeated calls reuse the per-extension asset existence cache; re-registering invalidates it.
+    fs.rmSync(path.join(legacyDir, 'src', 'views', 'options', 'main.html'))
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-legacy')).toBe(
+      'src/views/options/main.html',
+    )
+    bridge.registerExtension({
+      extensionId: 'tarou-legacy',
+      extBaseUrl: 'chrome-extension://tarou-legacy/',
+      extensionDir: v4Dir,
+      extensionSourceDir: v4Dir,
+      extensionName: 'Tarou',
+      compatProfile: createTarouCompatProfile(),
+    })
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-legacy')).toBe(
+      'src/views/popup/main.html?Settings',
+    )
+
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason)
+    }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const opened = bridge.openExtensionPopup('src/views/popup/main.html?Settings', 'tarou-v4')
+      expect(opened.url).toBe('chrome-extension://tarou-v4/src/views/popup/main.html?Settings')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(failingWin.loadURL).toHaveBeenCalledWith(
+        'chrome-extension://tarou-v4/src/views/popup/main.html?Settings',
+      )
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
 })

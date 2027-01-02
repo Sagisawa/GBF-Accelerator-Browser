@@ -112,6 +112,8 @@ export interface BridgeExtensionState {
   badgeText: string
   badgeIconDataUrl: string | null | undefined
   notificationIconCache: Map<string, string>
+  /** Memoized per-extension file-existence checks for quick-view routing; reset on re-registration. */
+  assetExistenceCache: Map<string, boolean>
   audioEnabled: boolean
   compatProfile: ExtensionCompatProfile
   isPrimary?: boolean
@@ -140,6 +142,7 @@ export const MAX_WS_FRAME_BYTES = DEFAULT_MAX_WS_FRAME_BYTES
 export const MAX_WS_BUFFER_BYTES = DEFAULT_MAX_WS_BUFFER_BYTES
 export const MAX_NOTIFICATION_ICON_BYTES = 2 * 1024 * 1024
 export const MAX_NOTIFICATION_ICON_CACHE = 64
+export const MAX_ASSET_EXISTENCE_CACHE = 128
 export const MAX_SCRIPTING_SOURCE_BYTES = 4 * 1024 * 1024
 export const MIN_POPUP_AUTOSIZE_WIDTH = 320
 export const MAX_POPUP_AUTOSIZE_WIDTH = 900
@@ -199,6 +202,7 @@ export function createEmptyExtensionState(
     badgeText: '',
     badgeIconDataUrl: undefined,
     notificationIconCache: new Map<string, string>(),
+    assetExistenceCache: new Map<string, boolean>(),
     audioEnabled,
     compatProfile,
     menuItems: new Map<string, ExtensionContextMenuItem>(),

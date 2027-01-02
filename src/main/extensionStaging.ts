@@ -38,6 +38,7 @@ export {
 export {
   extractMv3ManifestMetadata,
   normalizeExtensionRelPath,
+  normalizeExtensionViewPath,
   validateMv3ExtensionDir,
   validateMv3ExtensionDirAsync,
 } from './extensionStaging/manifest'

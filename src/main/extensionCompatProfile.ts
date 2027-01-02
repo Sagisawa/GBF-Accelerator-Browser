@@ -15,6 +15,12 @@ export interface CompatProfileMatchInfo {
   dir?: string | null
 }
 
+export interface ExtensionQuickViewContext {
+  optionsPath?: string | null
+  /** Host-supplied relative file existence check against the extension's active directory. */
+  hasExtensionFile?: (relPath: string) => boolean
+}
+
 export interface ExtensionPopupContext {
   popupKey: string
   metaUrl: string
@@ -61,7 +67,11 @@ export interface ExtensionCompatProfile {
    * or recreated game WebContents), fall back to the active game tab instead of failing.
    */
   readonly fallbackStaleTabIdToGameTab?: boolean
-  resolveQuickViewPath?(target: string, gameTabId: number): string | null
+  resolveQuickViewPath?(
+    target: string,
+    gameTabId: number,
+    context?: ExtensionQuickViewContext,
+  ): string | null
   getDefaultContextMenus?(language: AppLanguage): ExtensionContextMenuItem[]
   dispatchContextMenuClick?(params: ExtensionContextMenuDispatchParams): boolean
   isExclusivePopup?(entry: { metaUrl: string; liveUrl: string }): boolean

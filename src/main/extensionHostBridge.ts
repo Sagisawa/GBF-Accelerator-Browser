@@ -49,6 +49,7 @@ export { encodeWsFrame, encodeWsTextFrame }
 export type TarouContextMenuItem = ExtensionContextMenuItem
 
 import {
+  MAX_ASSET_EXISTENCE_CACHE,
   MAX_NOTIFICATION_ICON_CACHE,
   MAX_NOTIFICATION_ICON_BYTES,
   MAX_POPUP_AUTOSIZE_HEIGHT,
@@ -69,6 +70,7 @@ import {
   buildFrameDetails,
   extractExtensionIdFromUrl,
   getExtensionOrigin,
+  isExistingDirectory,
   matchesChromeUrlPattern,
   normalizeStartNavigation,
   readImageFileAsDataUrl,
@@ -339,6 +341,7 @@ export class ExtensionHostBridge {
     state.dynamicSidePanelPath = reg.sidePanelPath ?? null
     state.optionsPath = reg.optionsPath ?? null
     state.badgeIconDataUrl = undefined
+    state.assetExistenceCache.clear()
     if (reg.permissions !== undefined) {
       state.permissions = reg.permissions.filter((p): p is string => typeof p === 'string' && !!p.trim())
     }
@@ -418,6 +421,7 @@ export class ExtensionHostBridge {
     state.wsClients.clear()
     state.menuItems.clear()
     state.notificationIconCache.clear()
+    state.assetExistenceCache.clear()
     state.scriptingActiveTabGrants.clear()
     state.scriptingWorldId = null
     if (state.offscreenWindow && !state.offscreenWindow.isDestroyed()) {
@@ -756,6 +760,7 @@ export class ExtensionHostBridge {
         this.primaryExtensionId = null
       }
       this.defaultState.badgeIconDataUrl = undefined
+      this.defaultState.assetExistenceCache.clear()
       this.defaultState.extBaseUrl = ''
       this.defaultState.extOrigin = ''
       this.defaultState.extDir = null
@@ -769,6 +774,7 @@ export class ExtensionHostBridge {
     if (extId === '__default__') {
       const baseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
       this.defaultState.badgeIconDataUrl = undefined
+      this.defaultState.assetExistenceCache.clear()
       this.defaultState.extBaseUrl = baseUrl
       this.defaultState.extOrigin = getExtensionOrigin(baseUrl)
       this.defaultState.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
@@ -1609,13 +1615,49 @@ export class ExtensionHostBridge {
     return { id: created.id, url: created.url }
   }
 
+  private resolveAuthoritativeExtensionDir(state: BridgeExtensionState): string | null {
+    if (isExistingDirectory(state.extDir)) return state.extDir
+    if (isExistingDirectory(state.extSourceDir)) return state.extSourceDir
+    return null
+  }
+
+  private hasExtensionAssetFile(
+    state: BridgeExtensionState,
+    rootDir: string,
+    rawRelPath: string,
+  ): boolean {
+    const normalized = normalizeExtensionRelPath(rawRelPath)
+    if (!normalized) return false
+    const cached = state.assetExistenceCache.get(normalized)
+    if (cached !== undefined) return cached
+    const exists = Boolean(
+      resolveExtensionAssetFilePath(rootDir, normalized, [state.extSourceDir]),
+    )
+    if (state.assetExistenceCache.size >= MAX_ASSET_EXISTENCE_CACHE) {
+      state.assetExistenceCache.clear()
+    }
+    state.assetExistenceCache.set(normalized, exists)
+    return exists
+  }
+
   resolveQuickViewPath(
     target: string,
     gameTabId = this.adapter.getGameTabInfo().id,
     extensionId?: string,
   ): string | null {
     const state = this.resolveExtensionState({ extensionId })
-    return state.compatProfile.resolveQuickViewPath?.(target, gameTabId) ?? null
+    const rootDir = this.resolveAuthoritativeExtensionDir(state)
+    return (
+      state.compatProfile.resolveQuickViewPath?.(target, gameTabId, {
+        optionsPath: state.optionsPath,
+        ...(rootDir
+          ? {
+              hasExtensionFile: (relPath: string) =>
+                this.hasExtensionAssetFile(state, rootDir, relPath),
+            }
+          : {}),
+      }) ?? null
+    )
   }
 
   getSidePanelPath(extensionId?: string): string | null {
@@ -3175,7 +3217,9 @@ export class ExtensionHostBridge {
       this.broadcastEvent({ type: 'windows.onRemoved', windowId: winId })
     })
 
-    void win.loadURL(fullUrl)
+    // Swallow rejected loadURL promises (e.g. missing extension asset or immediate redirect ERR_ABORTED)
+    // so the main process never emits an unhandledRejection.
+    void Promise.resolve(win.loadURL(fullUrl)).catch(() => {})
     const b = win.getBounds()
     const createdWindow = {
       id: winId,
