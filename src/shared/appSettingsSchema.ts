@@ -81,7 +81,7 @@ export type WindowSettingsKey =
   | 'companionAudioMode'
   | 'windowOpacity'
   | 'windowOpacityOnlyWhenUnfocused'
-  | 'disableDirectComposition'
+  | 'useAngleOpenGL'
   | 'toolPanelAttachment'
 
 export type InputSettingsKey =
@@ -236,45 +236,15 @@ export function sanitizeWindowOpacity(raw: unknown): number {
 }
 
 /**
- * Extracts the Windows build number from `os.release()` (e.g. `10.0.19045` -> `19045`,
- * `10.0.26200` -> `26200`), returning `null` when unavailable or malformed.
+ * Windows-only opt-in setting: forced `false` outside win32 and defaults to `false` everywhere
+ * so unaffected GPUs stay on Chromium's default ANGLE D3D11 backend.
  */
-export function parseWindowsBuildNumber(osRelease?: string): number | null {
-  if (typeof osRelease !== 'string') return null
-  const match = /^\d+\.\d+\.(\d+)/.exec(osRelease.trim())
-  if (!match) return null
-  const build = Number(match[1])
-  if (!Number.isInteger(build) || build <= 0) return null
-  return build
-}
-
-/**
- * Scheme B default: disable DirectComposition out of the box on Windows 10 (build < 22000)
- * where DWM + partial swap drops alpha on transparent overlays, while keeping Windows 11 and
- * non-Windows platforms at their native default (`false`).
- */
-export function defaultDisableDirectComposition(
-  platform?: NodeJS.Platform,
-  osRelease?: string,
-): boolean {
-  if (getRuntimePlatform(platform) !== 'win32' || typeof osRelease !== 'string') return false
-  const majorMatch = /^(\d+)\./.exec(osRelease.trim())
-  if (!majorMatch || Number(majorMatch[1]) !== 10) return false
-  const build = parseWindowsBuildNumber(osRelease)
-  return build !== null && build < 22000
-}
-
-/**
- * Windows-only setting: forced `false` outside win32 so imported configs or mocks never leave
- * an inactive compatibility switch enabled on macOS/Linux.
- */
-export function sanitizeDisableDirectComposition(
+export function sanitizeUseAngleOpenGL(
   raw: unknown,
   platform?: NodeJS.Platform,
-  osRelease?: string,
 ): boolean {
   if (getRuntimePlatform(platform) !== 'win32') return false
-  return typeof raw === 'boolean' ? raw : defaultDisableDirectComposition(platform, osRelease)
+  return typeof raw === 'boolean' ? raw : false
 }
 
 export function sanitizeAppTheme(raw: unknown): AppTheme {
@@ -377,7 +347,6 @@ type ExpectedFieldPatchable<K extends AppSettingsPersistedFieldKey> =
 
 export interface AppSettingsEnvContext {
   platform?: NodeJS.Platform
-  osRelease?: string
 }
 
 interface AppSettingsFieldSpec<K extends AppSettingsPersistedFieldKey> {
@@ -470,11 +439,10 @@ export const APP_SETTINGS_FIELD_SPECS: {
     sanitize: (raw) => sanitizeWindowOpacity(raw),
   },
   windowOpacityOnlyWhenUnfocused: booleanFieldSpec('window'),
-  disableDirectComposition: {
+  useAngleOpenGL: {
     group: 'window',
     exportable: false,
-    sanitize: (raw, _fallback, env) =>
-      sanitizeDisableDirectComposition(raw, env?.platform, env?.osRelease),
+    sanitize: (raw, _fallback, env) => sanitizeUseAngleOpenGL(raw, env?.platform),
   },
   toolPanelAttachment: {
     group: 'window',
@@ -587,14 +555,10 @@ for (const key of PERSISTED_FIELD_KEYS) {
   }
 }
 
-export function createDefaultAppSettings(
-  platform?: NodeJS.Platform,
-  osRelease?: string,
-): AppSettings {
+export function createDefaultAppSettings(platform?: NodeJS.Platform): AppSettings {
   return {
     ...DEFAULT_APP_SETTINGS,
     trackpadSwipeEnabled: defaultTrackpadSwipeEnabled(platform),
-    disableDirectComposition: defaultDisableDirectComposition(platform, osRelease),
     bossKey: { ...DEFAULT_BOSS_KEY_CONFIG },
     bossKeyRegistered: false,
     bossKeyError: null,
@@ -667,7 +631,7 @@ export function sanitizeAppSettings(
   raw: unknown,
   options?: AppSettingsEnvContext,
 ): AppSettings {
-  const defaults = createDefaultAppSettings(options?.platform, options?.osRelease)
+  const defaults = createDefaultAppSettings(options?.platform)
   if (!raw || typeof raw !== 'object') {
     return defaults
   }
@@ -819,7 +783,7 @@ export type ExportableAppSettings = Omit<
   | 'onboardingCompleted'
   | 'ignoredUpdateVersion'
   | 'debugMode'
-  | 'disableDirectComposition'
+  | 'useAngleOpenGL'
   | 'bossKeyRegistered'
   | 'bossKeyError'
 >
@@ -845,7 +809,7 @@ export function extractImportedAppSettingsPatch(
   raw: Record<string, unknown>,
   options?: AppSettingsEnvContext,
 ): AppSettingsPatch {
-  const defaults = createDefaultAppSettings(options?.platform, options?.osRelease)
+  const defaults = createDefaultAppSettings(options?.platform)
   const patch: Record<string, unknown> = {}
   for (const key of PERSISTED_FIELD_KEYS) {
     if (key === 'topToolbar') continue

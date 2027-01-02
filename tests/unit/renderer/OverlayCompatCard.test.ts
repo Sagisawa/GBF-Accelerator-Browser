@@ -15,22 +15,24 @@ vi.mock('@renderer/i18n', () => ({
 }))
 
 function createStore(overrides?: {
-  disableDirectComposition?: boolean
-  directCompositionDisabled?: boolean | undefined
-  directCompositionDisabledByCli?: boolean
+  useAngleOpenGL?: boolean
+  angleOpenGLEnabled?: boolean | undefined
+  angleOpenGLOverriddenByCli?: boolean
+  angleCliFlag?: string | null
 }) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const store = useShellStore(pinia)
   store.appSettings = reactive({
     ...DEFAULT_APP_SETTINGS,
-    disableDirectComposition: overrides?.disableDirectComposition ?? false,
+    useAngleOpenGL: overrides?.useAngleOpenGL ?? false,
   })
   store.appMeta = reactive({
     ...store.appMeta,
     platform: 'win32' as const,
-    directCompositionDisabled: overrides?.directCompositionDisabled,
-    directCompositionDisabledByCli: overrides?.directCompositionDisabledByCli,
+    angleOpenGLEnabled: overrides?.angleOpenGLEnabled,
+    angleOpenGLOverriddenByCli: overrides?.angleOpenGLOverriddenByCli,
+    angleCliFlag: overrides?.angleCliFlag,
   })
   const patchWindowSettings = vi.spyOn(store, 'patchWindowSettings').mockResolvedValue(store.appSettings)
   const restartApp = vi.spyOn(store, 'restartApp').mockResolvedValue(undefined)
@@ -42,20 +44,20 @@ describe('OverlayCompatCard.vue', () => {
     setActivePinia(createPinia())
   })
 
-  it('does not flash restart or CLI notices before appMeta reports directCompositionDisabled', () => {
+  it('does not flash restart or CLI notices before appMeta reports angleOpenGLEnabled', () => {
     const { pinia } = createStore({
-      disableDirectComposition: true,
-      directCompositionDisabled: undefined,
+      useAngleOpenGL: true,
+      angleOpenGLEnabled: undefined,
     })
     const wrapper = mount(OverlayCompatCard, { global: { plugins: [pinia] } })
-    expect(wrapper.find('[data-testid="disable-direct-composition-restart-notice"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="disable-direct-composition-cli-notice"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="use-angle-opengl-cli-notice"]').exists()).toBe(false)
   })
 
-  it('patches disableDirectComposition when toggled and handles restart with pending/error states', async () => {
+  it('renders a single toggle, patches useAngleOpenGL, and handles restart pending/error states', async () => {
     const { pinia, store, patchWindowSettings, restartApp } = createStore({
-      disableDirectComposition: false,
-      directCompositionDisabled: false,
+      useAngleOpenGL: false,
+      angleOpenGLEnabled: false,
     })
     let rejectRestart: ((err: Error) => void) | null = null
     restartApp.mockImplementationOnce(
@@ -66,16 +68,17 @@ describe('OverlayCompatCard.vue', () => {
     )
 
     const wrapper = mount(OverlayCompatCard, { global: { plugins: [pinia] } })
-    expect(wrapper.find('[data-testid="disable-direct-composition-restart-notice"]').exists()).toBe(false)
+    expect(wrapper.findAll('[role="switch"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
 
-    await wrapper.get('[data-testid="disable-direct-composition-toggle"]').trigger('click')
-    expect(patchWindowSettings).toHaveBeenCalledWith({ disableDirectComposition: true })
+    await wrapper.get('[data-testid="use-angle-opengl-toggle"]').trigger('click')
+    expect(patchWindowSettings).toHaveBeenCalledWith({ useAngleOpenGL: true })
 
     // Simulate updated setting awaiting restart
-    store.appSettings.disableDirectComposition = true
+    store.appSettings.useAngleOpenGL = true
     await wrapper.vm.$nextTick()
 
-    const restartBtn = wrapper.get('[data-testid="disable-direct-composition-restart-btn"]')
+    const restartBtn = wrapper.get('[data-testid="overlay-compat-restart-btn"]')
     await restartBtn.trigger('click')
     expect(restartApp).toHaveBeenCalledTimes(1)
     expect(restartBtn.attributes('disabled')).toBeDefined()
@@ -90,23 +93,59 @@ describe('OverlayCompatCard.vue', () => {
     expect(restartBtn.attributes('disabled')).toBeUndefined()
   })
 
-  it('shows CLI override notice only when forced on by CLI while setting is turned off', () => {
-    const forced = createStore({
-      disableDirectComposition: false,
-      directCompositionDisabled: true,
-      directCompositionDisabledByCli: true,
+  it('shows CLI override notices for --use-angle=gl and other backends only when CLI conflicts with toggle', () => {
+    const forcedOn = createStore({
+      useAngleOpenGL: false,
+      angleOpenGLEnabled: true,
+      angleOpenGLOverriddenByCli: true,
+      angleCliFlag: '--use-angle=gl',
     })
-    const forcedWrapper = mount(OverlayCompatCard, { global: { plugins: [forced.pinia] } })
-    expect(forcedWrapper.find('[data-testid="disable-direct-composition-cli-notice"]').exists()).toBe(true)
-    expect(forcedWrapper.find('[data-testid="disable-direct-composition-restart-notice"]').exists()).toBe(false)
+    const forcedOnWrapper = mount(OverlayCompatCard, { global: { plugins: [forcedOn.pinia] } })
+    expect(forcedOnWrapper.find('[data-testid="use-angle-opengl-cli-notice"]').text()).toContain('--use-angle=gl')
+    expect(forcedOnWrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
 
     const aligned = createStore({
-      disableDirectComposition: true,
-      directCompositionDisabled: true,
-      directCompositionDisabledByCli: true,
+      useAngleOpenGL: true,
+      angleOpenGLEnabled: true,
+      angleOpenGLOverriddenByCli: true,
+      angleCliFlag: '--use-angle=gl',
     })
     const alignedWrapper = mount(OverlayCompatCard, { global: { plugins: [aligned.pinia] } })
-    expect(alignedWrapper.find('[data-testid="disable-direct-composition-cli-notice"]').exists()).toBe(false)
-    expect(alignedWrapper.find('[data-testid="disable-direct-composition-restart-notice"]').exists()).toBe(false)
+    expect(alignedWrapper.find('[data-testid="use-angle-opengl-cli-notice"]').exists()).toBe(false)
+    expect(alignedWrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
+
+    const blockedByOther = createStore({
+      useAngleOpenGL: true,
+      angleOpenGLEnabled: false,
+      angleOpenGLOverriddenByCli: true,
+      angleCliFlag: '--use-angle=d3d11',
+    })
+    const blockedWrapper = mount(OverlayCompatCard, { global: { plugins: [blockedByOther.pinia] } })
+    expect(blockedWrapper.find('[data-testid="use-angle-opengl-cli-notice"]').text()).toContain('--use-angle=d3d11')
+    expect(blockedWrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
+
+    // Bare `--use-angle` (empty value) renders `--use-angle` rather than `--use-angle=default`
+    const blockedByBare = createStore({
+      useAngleOpenGL: true,
+      angleOpenGLEnabled: false,
+      angleOpenGLOverriddenByCli: true,
+      angleCliFlag: '--use-angle',
+    })
+    const bareWrapper = mount(OverlayCompatCard, { global: { plugins: [blockedByBare.pinia] } })
+    const bareNoticeText = bareWrapper.find('[data-testid="use-angle-opengl-cli-notice"]').text()
+    expect(bareNoticeText).toContain('--use-angle')
+    expect(bareNoticeText).not.toContain('--use-angle=default')
+    expect(bareWrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
+
+    // Non-gl CLI flag does not warn while toggle remains off
+    const otherAlignedOff = createStore({
+      useAngleOpenGL: false,
+      angleOpenGLEnabled: false,
+      angleOpenGLOverriddenByCli: true,
+      angleCliFlag: '--use-angle=d3d11',
+    })
+    const otherOffWrapper = mount(OverlayCompatCard, { global: { plugins: [otherAlignedOff.pinia] } })
+    expect(otherOffWrapper.find('[data-testid="use-angle-opengl-cli-notice"]').exists()).toBe(false)
+    expect(otherOffWrapper.find('[data-testid="overlay-compat-restart-notice"]').exists()).toBe(false)
   })
 })

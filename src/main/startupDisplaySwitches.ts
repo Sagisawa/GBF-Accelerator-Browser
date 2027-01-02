@@ -1,60 +1,72 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { sanitizeDisableDirectComposition } from '@shared/appSettingsSchema'
+import { sanitizeUseAngleOpenGL } from '@shared/appSettingsSchema'
 
-export interface StartupDisableDirectCompositionResolution {
+export const ANGLE_SWITCH_NAME = 'use-angle'
+export const ANGLE_OPENGL_BACKEND = 'gl'
+
+export interface StartupUseAngleOpenGLResolution {
   shouldAppendSwitch: boolean
-  effectiveDisabled: boolean
+  effectiveEnabled: boolean
   overriddenByCli: boolean
+  cliBackend: string | null
+  cliFlag: string | null
 }
 
 /**
- * Reads `disableDirectComposition` from `app-settings.json` strictly read-only before
- * `app.whenReady()`. Never writes or quarantines corrupt files; atomic quarantine remains
- * owned by `AppSettingsManager`.
+ * Reads `useAngleOpenGL` from `app-settings.json` strictly read-only before `app.whenReady()`.
+ * Never writes or quarantines corrupt files; atomic quarantine remains owned by
+ * `AppSettingsManager`.
  */
-export function readPersistedDisableDirectComposition(userDataDir: string): boolean | null {
+export function readPersistedUseAngleOpenGL(userDataDir: string): boolean | null {
   try {
     const raw = fs.readFileSync(path.join(userDataDir, 'app-settings.json'), 'utf8')
-    const parsed = JSON.parse(raw) as unknown
+    // Tolerate a UTF-8 BOM written by external editors on Windows (matching atomicFile.ts).
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return null
     }
-    const value = (parsed as Record<string, unknown>).disableDirectComposition
+    const value = (parsed as Record<string, unknown>).useAngleOpenGL
     return typeof value === 'boolean' ? value : null
   } catch {
     return null
   }
 }
 
-export function resolveStartupDisableDirectComposition(options: {
+export function resolveStartupUseAngleOpenGL(options: {
   platform: NodeJS.Platform
-  osRelease: string
   cliHasSwitch: boolean
+  cliSwitchValue?: string | null
   persistedSetting: boolean | null
-}): StartupDisableDirectCompositionResolution {
+}): StartupUseAngleOpenGLResolution {
   if (options.platform !== 'win32') {
     return {
       shouldAppendSwitch: false,
-      effectiveDisabled: false,
+      effectiveEnabled: false,
       overriddenByCli: false,
+      cliBackend: null,
+      cliFlag: null,
     }
   }
   if (options.cliHasSwitch) {
+    const normalized =
+      typeof options.cliSwitchValue === 'string' ? options.cliSwitchValue.trim().toLowerCase() : ''
+    const isOpenGL = normalized === ANGLE_OPENGL_BACKEND
+    const cliBackend = normalized.length > 0 ? normalized : null
     return {
       shouldAppendSwitch: false,
-      effectiveDisabled: true,
+      effectiveEnabled: isOpenGL,
       overriddenByCli: true,
+      cliBackend,
+      cliFlag: cliBackend ? `--${ANGLE_SWITCH_NAME}=${cliBackend}` : `--${ANGLE_SWITCH_NAME}`,
     }
   }
-  const effectiveDisabled = sanitizeDisableDirectComposition(
-    options.persistedSetting,
-    options.platform,
-    options.osRelease,
-  )
+  const effectiveEnabled = sanitizeUseAngleOpenGL(options.persistedSetting, options.platform)
   return {
-    shouldAppendSwitch: effectiveDisabled,
-    effectiveDisabled,
+    shouldAppendSwitch: effectiveEnabled,
+    effectiveEnabled,
     overriddenByCli: false,
+    cliBackend: null,
+    cliFlag: null,
   }
 }

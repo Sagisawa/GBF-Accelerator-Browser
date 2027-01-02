@@ -93,8 +93,10 @@ import { ExtensionNotificationOverlay } from './extensionNotificationOverlay'
 import { QuickSiteFaviconService } from './quickSiteFaviconService'
 import { diffAppSettingsChanges, shouldResyncImmersiveHandle } from './settingsSyncDiff'
 import {
-  readPersistedDisableDirectComposition,
-  resolveStartupDisableDirectComposition,
+  ANGLE_OPENGL_BACKEND,
+  ANGLE_SWITCH_NAME,
+  readPersistedUseAngleOpenGL,
+  resolveStartupUseAngleOpenGL,
 } from './startupDisplaySwitches'
 import { UpdateDialogWindow } from './updateDialogWindow'
 import { createElectronManualRedirectFetch } from './electronFetch'
@@ -131,14 +133,14 @@ const isWindowsPortableBuild =
   (Boolean(portableDataDir) || !hasWindowsNsisUninstaller(path.dirname(process.execPath)))
 const benchProbe = createBenchProbeSession({ isPackaged: app.isPackaged })
 
-const directCompositionStartupState = resolveStartupDisableDirectComposition({
+const angleOpenGLStartupState = resolveStartupUseAngleOpenGL({
   platform: process.platform,
-  osRelease: os.release(),
-  cliHasSwitch: app.commandLine.hasSwitch('disable-direct-composition'),
-  persistedSetting: readPersistedDisableDirectComposition(app.getPath('userData')),
+  cliHasSwitch: app.commandLine.hasSwitch(ANGLE_SWITCH_NAME),
+  cliSwitchValue: app.commandLine.getSwitchValue(ANGLE_SWITCH_NAME),
+  persistedSetting: readPersistedUseAngleOpenGL(app.getPath('userData')),
 })
-if (directCompositionStartupState.shouldAppendSwitch) {
-  app.commandLine.appendSwitch('disable-direct-composition')
+if (angleOpenGLStartupState.shouldAppendSwitch) {
+  app.commandLine.appendSwitch(ANGLE_SWITCH_NAME, ANGLE_OPENGL_BACKEND)
 }
 
 app.commandLine.appendSwitch('silent-debugger-extension-api')
@@ -314,8 +316,10 @@ function buildDiagnosticsEnvironment(): DiagnosticsEnvironment {
     trackpadSwipeBackDirection: settings?.trackpadSwipeBackDirection ?? null,
     swipeMonitorActive: isMacScrollSwipeMonitorActive(),
     systemSwipeBetweenPages: isSystemSwipeBetweenPagesEnabled(),
-    directCompositionDisabled: directCompositionStartupState.effectiveDisabled,
-    directCompositionDisabledSetting: settings?.disableDirectComposition ?? null,
+    directCompositionDisabled: app.commandLine.hasSwitch('disable-direct-composition'),
+    angleOpenGLEnabled: angleOpenGLStartupState.effectiveEnabled,
+    angleOpenGLSetting: settings?.useAngleOpenGL ?? null,
+    angleCliBackend: angleOpenGLStartupState.cliBackend,
     crashReporterEnabled: crashDumpSummary.enabled,
     crashDumpsPath: safeCrashDumpsPath,
     crashDumpCount: crashDumpSummary.count,
@@ -1715,7 +1719,7 @@ async function bootstrap(): Promise<void> {
       buildFeedbackEnvironmentInput(senderWindow, senderRuntime),
     exportDiagnosticsReport: (senderWindow) => diagnostics.saveReportToDialog(senderWindow),
     getGpuStatus: (options) => gpuStatusCollector.getStatus(options),
-    getDirectCompositionStartupState: () => directCompositionStartupState,
+    getAngleOpenGLStartupState: () => angleOpenGLStartupState,
     onRestartApp: () => {
       void restartApplication()
     },

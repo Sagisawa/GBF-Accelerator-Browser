@@ -132,7 +132,7 @@ export function registerSystemIpc(ctx: IpcContext): void {
     ctx,
     IPC_CHANNELS.APP_GET_META,
     (): AppMeta => {
-      const dcState = ctx.getDirectCompositionStartupState?.()
+      const angleState = ctx.getAngleOpenGLStartupState?.()
       return {
         name: APP_FULL_NAME,
         shortName: APP_SHORT_NAME,
@@ -143,10 +143,11 @@ export function registerSystemIpc(ctx: IpcContext): void {
         qqGroupNumber: APP_QQ_GROUP_NUMBER,
         ngaThreadUrl: APP_NGA_THREAD_URL,
         platform: process.platform,
-        ...(dcState
+        ...(angleState
           ? {
-              directCompositionDisabled: dcState.effectiveDisabled,
-              directCompositionDisabledByCli: dcState.overriddenByCli,
+              angleOpenGLEnabled: angleState.effectiveEnabled,
+              angleOpenGLOverriddenByCli: angleState.overriddenByCli,
+              angleCliFlag: angleState.cliFlag,
             }
           : {}),
       }

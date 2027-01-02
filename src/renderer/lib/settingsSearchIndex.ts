@@ -315,8 +315,9 @@ function buildSettingsSectionItems(
             keywords: [
               'direct composition', 'dcomp', 'overlay', 'black screen', 'flicker',
               'compatibility', 'transparent', 'windows', 'win10', 'win11',
-              '透明浮层', '兼容模式', '黑屏', '屏闪', '渲染兼容',
-              '透過オーバーレイ', '黒画面', 'ちらつき', '互換モード',
+              'opengl', 'angle', 'use-angle',
+              '透明浮层', '兼容模式', '黑屏', '屏闪', '渲染兼容', '渲染后端',
+              '透過オーバーレイ', '黒画面', 'ちらつき', '互換モード', 'レンダラー',
             ],
             tab: 'experimental' as const,
             subTab: 'extensions' as const,
