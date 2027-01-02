@@ -12,15 +12,6 @@ export function inferImageMimeFromPathOrUrl(raw: string): string {
   return 'image/png'
 }
 
-export function isExistingDirectory(dirPath: string | null | undefined): dirPath is string {
-  if (!dirPath) return false
-  try {
-    return fs.statSync(dirPath).isDirectory()
-  } catch {
-    return false
-  }
-}
-
 export function readImageFileAsDataUrl(filePath: string): string | undefined {
   try {
     if (!fs.existsSync(filePath)) return undefined

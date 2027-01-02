@@ -112,6 +112,8 @@ export interface BridgeExtensionState {
   badgeText: string
   badgeIconDataUrl: string | null | undefined
   notificationIconCache: Map<string, string>
+  /** Cached authoritative extension root directory (`undefined` = not probed yet). */
+  resolvedExtDir: string | null | undefined
   /** Memoized per-extension file-existence checks for quick-view routing; reset on re-registration. */
   assetExistenceCache: Map<string, boolean>
   audioEnabled: boolean
@@ -202,6 +204,7 @@ export function createEmptyExtensionState(
     badgeText: '',
     badgeIconDataUrl: undefined,
     notificationIconCache: new Map<string, string>(),
+    resolvedExtDir: undefined,
     assetExistenceCache: new Map<string, boolean>(),
     audioEnabled,
     compatProfile,

@@ -32,6 +32,7 @@ export {
 } from './extensionStaging/shimBuilder'
 export {
   cleanStagedDirectorySafely,
+  isExistingDirectory,
   isMacTccProtectedPath,
   readStagedSourceDir,
 } from './extensionStaging/fsStaging'

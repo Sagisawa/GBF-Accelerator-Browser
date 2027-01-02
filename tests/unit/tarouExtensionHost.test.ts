@@ -953,14 +953,15 @@ describe('ExtensionHostBridge RPC and WebSocket protocol', () => {
       'src/views/panel/main.html',
     )
 
-    // Explicit manifest options_page takes priority when present (preserving query suffixes).
+    // Explicit manifest options_page takes priority when present (preserving query suffixes,
+    // including query values that happen to contain URLs).
     const hasCustomOptions = makeHasFile(['custom/settings.html'])
     expect(
       profile.resolveQuickViewPath?.('options', 7, {
-        optionsPath: '/custom/settings.html?tab=general',
+        optionsPath: '/custom/settings.html?tab=general&from=https://example.com',
         hasExtensionFile: hasCustomOptions,
       }),
-    ).toBe('custom/settings.html?tab=general')
+    ).toBe('custom/settings.html?tab=general&from=https://example.com')
 
     // Missing manifest options_page falls back to probed defaults.
     expect(

@@ -32,7 +32,7 @@ import {
   captureWindowBossKeyVisibility,
   restoreWindowBossKeyVisibility,
 } from './lifecycle'
-import { normalizeExtensionRelPath } from './extensionStaging'
+import { isExistingDirectory, normalizeExtensionRelPath } from './extensionStaging'
 import { pickSafePort } from './extensionBridge/netPorts'
 import { ScriptingGateExecutor } from './extensionBridge/scriptingGateExecutor'
 import { SharedCdpSessionManager } from './extensionBridge/sharedCdpManager'
@@ -70,7 +70,6 @@ import {
   buildFrameDetails,
   extractExtensionIdFromUrl,
   getExtensionOrigin,
-  isExistingDirectory,
   matchesChromeUrlPattern,
   normalizeStartNavigation,
   readImageFileAsDataUrl,
@@ -341,7 +340,7 @@ export class ExtensionHostBridge {
     state.dynamicSidePanelPath = reg.sidePanelPath ?? null
     state.optionsPath = reg.optionsPath ?? null
     state.badgeIconDataUrl = undefined
-    state.assetExistenceCache.clear()
+    this.resetExtensionAssetCache(state)
     if (reg.permissions !== undefined) {
       state.permissions = reg.permissions.filter((p): p is string => typeof p === 'string' && !!p.trim())
     }
@@ -421,7 +420,7 @@ export class ExtensionHostBridge {
     state.wsClients.clear()
     state.menuItems.clear()
     state.notificationIconCache.clear()
-    state.assetExistenceCache.clear()
+    this.resetExtensionAssetCache(state)
     state.scriptingActiveTabGrants.clear()
     state.scriptingWorldId = null
     if (state.offscreenWindow && !state.offscreenWindow.isDestroyed()) {
@@ -760,7 +759,7 @@ export class ExtensionHostBridge {
         this.primaryExtensionId = null
       }
       this.defaultState.badgeIconDataUrl = undefined
-      this.defaultState.assetExistenceCache.clear()
+      this.resetExtensionAssetCache(this.defaultState)
       this.defaultState.extBaseUrl = ''
       this.defaultState.extOrigin = ''
       this.defaultState.extDir = null
@@ -774,7 +773,7 @@ export class ExtensionHostBridge {
     if (extId === '__default__') {
       const baseUrl = extUrl.endsWith('/') ? extUrl : `${extUrl}/`
       this.defaultState.badgeIconDataUrl = undefined
-      this.defaultState.assetExistenceCache.clear()
+      this.resetExtensionAssetCache(this.defaultState)
       this.defaultState.extBaseUrl = baseUrl
       this.defaultState.extOrigin = getExtensionOrigin(baseUrl)
       this.defaultState.extDir = options?.extensionDir ? path.resolve(options.extensionDir) : null
@@ -928,6 +927,7 @@ export class ExtensionHostBridge {
       state.swClients.clear()
       state.wsClients.clear()
       state.notificationIconCache.clear()
+      this.resetExtensionAssetCache(state)
       state.badgeIconDataUrl = undefined
     }
     this.closeAllPopups()
@@ -1615,10 +1615,20 @@ export class ExtensionHostBridge {
     return { id: created.id, url: created.url }
   }
 
+  private resetExtensionAssetCache(state: BridgeExtensionState): void {
+    state.resolvedExtDir = undefined
+    state.assetExistenceCache.clear()
+  }
+
   private resolveAuthoritativeExtensionDir(state: BridgeExtensionState): string | null {
-    if (isExistingDirectory(state.extDir)) return state.extDir
-    if (isExistingDirectory(state.extSourceDir)) return state.extSourceDir
-    return null
+    if (state.resolvedExtDir !== undefined) return state.resolvedExtDir
+    const resolved = isExistingDirectory(state.extDir)
+      ? state.extDir
+      : isExistingDirectory(state.extSourceDir)
+        ? state.extSourceDir
+        : null
+    state.resolvedExtDir = resolved
+    return resolved
   }
 
   private hasExtensionAssetFile(
@@ -1630,9 +1640,9 @@ export class ExtensionHostBridge {
     if (!normalized) return false
     const cached = state.assetExistenceCache.get(normalized)
     if (cached !== undefined) return cached
-    const exists = Boolean(
-      resolveExtensionAssetFilePath(rootDir, normalized, [state.extSourceDir]),
-    )
+    const extraRoots =
+      state.extSourceDir && state.extSourceDir !== rootDir ? [state.extSourceDir] : undefined
+    const exists = Boolean(resolveExtensionAssetFilePath(rootDir, normalized, extraRoots))
     if (state.assetExistenceCache.size >= MAX_ASSET_EXISTENCE_CACHE) {
       state.assetExistenceCache.clear()
     }
@@ -1646,9 +1656,11 @@ export class ExtensionHostBridge {
     extensionId?: string,
   ): string | null {
     const state = this.resolveExtensionState({ extensionId })
+    const resolver = state.compatProfile.resolveQuickViewPath
+    if (!resolver) return null
     const rootDir = this.resolveAuthoritativeExtensionDir(state)
     return (
-      state.compatProfile.resolveQuickViewPath?.(target, gameTabId, {
+      resolver.call(state.compatProfile, target, gameTabId, {
         optionsPath: state.optionsPath,
         ...(rootDir
           ? {

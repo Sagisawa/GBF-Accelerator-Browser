@@ -332,6 +332,15 @@ export function copyDirectoryWithHtmlShim(
   }
 }
 
+export function isExistingDirectory(dirPath: string | null | undefined): dirPath is string {
+  if (!dirPath) return false
+  try {
+    return fs.statSync(dirPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 export function isDirectoryReadable(dirPath: string): boolean {
   try {
     fs.readdirSync(dirPath)

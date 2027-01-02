@@ -193,13 +193,11 @@ function resolveLocalePlaceholders(
 export function normalizeExtensionRelPath(rawPath: unknown): string | null {
   if (typeof rawPath !== 'string') return null
   const trimmed = rawPath.trim()
-  if (!trimmed || trimmed.includes('://') || /^[a-zA-Z]:/.test(trimmed)) {
+  const basePart = trimmed.split(/[?#]/, 1)[0] ?? ''
+  if (!basePart || basePart.includes('://') || /^[a-zA-Z]:/.test(basePart)) {
     return null
   }
-  const clean = trimmed
-    .split(/[?#]/)[0]
-    .replace(/\\/g, '/')
-    .replace(/^(?:\.\/|\/)+/, '')
+  const clean = basePart.replace(/\\/g, '/').replace(/^(?:\.\/|\/)+/, '')
   if (!clean) return null
   const parts = clean.split('/').filter((segment) => segment.length > 0 && segment !== '.')
   if (parts.length === 0 || parts.some((segment) => segment === '..')) {

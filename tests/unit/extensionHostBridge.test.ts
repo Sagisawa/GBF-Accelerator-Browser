@@ -2094,8 +2094,9 @@ describe('notification icon fetching hardening', () => {
       'src/views/popup/main.html?Settings',
     )
 
-    // Repeated calls reuse the per-extension asset existence cache; re-registering invalidates it.
-    fs.rmSync(path.join(legacyDir, 'src', 'views', 'options', 'main.html'))
+    // Repeated calls reuse both the cached authoritative dir and file-existence cache even if
+    // the directory disappears on disk; re-registering invalidates both caches.
+    fs.rmSync(legacyDir, { recursive: true, force: true })
     expect(bridge.resolveQuickViewPath('options', 42, 'tarou-legacy')).toBe(
       'src/views/options/main.html',
     )
@@ -2109,6 +2110,19 @@ describe('notification icon fetching hardening', () => {
     })
     expect(bridge.resolveQuickViewPath('options', 42, 'tarou-legacy')).toBe(
       'src/views/popup/main.html?Settings',
+    )
+
+    // Stopping the bridge clears both cached authoritative dir and asset-existence entries.
+    fs.rmSync(dirCollision, { recursive: true, force: true })
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-collision')).toBe(
+      'src/views/popup/main.html?Settings',
+    )
+    await bridge.stop()
+    await bridge.start()
+    fs.mkdirSync(path.join(dirCollision, 'src', 'views', 'options'), { recursive: true })
+    fs.writeFileSync(path.join(dirCollision, 'src', 'views', 'options', 'main.html'), '<html></html>')
+    expect(bridge.resolveQuickViewPath('options', 42, 'tarou-collision')).toBe(
+      'src/views/options/main.html',
     )
 
     const unhandled: unknown[] = []
